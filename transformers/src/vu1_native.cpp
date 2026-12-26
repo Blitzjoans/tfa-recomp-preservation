@@ -30,7 +30,11 @@ namespace nr
     }
 }
 
+#if defined(USE_SSE2NEON) // (ARM: android/android.cmake)
+#include "sse2neon.h"
+#else
 #include <immintrin.h>
+#endif
 
 #include <algorithm>
 #include <array>

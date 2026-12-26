@@ -18,6 +18,11 @@ if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_compile_options(-msse4.1)
 endif()
 
+# Android (arm64): sse2neon and the flags that keep the arithmetic as on x86 (android/android.cmake).
+if(ANDROID)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/android/android.cmake")
+endif()
+
 set(PS2RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/PS2Recomp")
 if(NOT EXISTS "${PS2RECOMP_DIR}/ps2xRuntime/CMakeLists.txt")
     message(FATAL_ERROR "PS2Recomp submodule is missing. Run: git submodule update --init --recursive")

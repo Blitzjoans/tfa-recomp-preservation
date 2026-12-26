@@ -2819,13 +2819,22 @@ namespace nr
         // they are reported (the counter's rate measured against steady_clock since the start).
         struct CaptureClock
         {
+#if defined(__aarch64__)
+            static uint64_t now() // (ARM's own counter: 19-1000 MHz, the same for every core)
+            {
+                uint64_t t;
+                __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+                return t;
+            }
+#else
             static uint64_t now() { return __rdtsc(); }
+#endif
             static double msPerTick()
             {
                 static const auto t0 = std::chrono::steady_clock::now();
-                static const uint64_t c0 = __rdtsc();
+                static const uint64_t c0 = now();
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                const uint64_t ticks = __rdtsc() - c0;
+                const uint64_t ticks = now() - c0;
                 return ticks ? ms / static_cast<double>(ticks) : 0.0;
             }
         };

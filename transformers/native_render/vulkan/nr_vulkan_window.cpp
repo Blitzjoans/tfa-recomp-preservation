@@ -172,6 +172,8 @@ namespace nr::vk::window
             std::vector<Retired> retired; // (let go by the window after its frames in flight)
             // the window's own (the main thread)
             bool imguiReady = false;
+            void *nativeWindow = nullptr; // (Android: the window the surface was made on, and the surface lost - surfaceReady)
+            bool surfaceLost = false, surfaceTold = false;
             VkSwapchainKHR swapchain = VK_NULL_HANDLE;
             VkFormat format = VK_FORMAT_UNDEFINED;
             VkExtent2D extent{};
@@ -357,12 +359,72 @@ namespace nr::vk::window
             }
         }
 
+        // The swapchain no longer the window's best: made again. Not on Android, where it only says that the compositor turns
+        // the picture (a new size is seen by the window's own, present()).
+        bool suboptimal(VkResult r)
+        {
+#if defined(__ANDROID__)
+            (void)r;
+            return false;
+#else
+            return r == VK_SUBOPTIMAL_KHR;
+#endif
+        }
+
+#if defined(__ANDROID__)
+        // Android takes the window's surface away when the app leaves the screen, and gives another one when it comes back
+        // or the phone is folded or opened: the swapchain and its surface let go, and made again on the new one. False: there
+        // is none now - nothing is presented.
+        bool surfaceReady()
+        {
+            State &s = S();
+            void *now = SDL_GetPointerProperty(SDL_GetWindowProperties(s.window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+            if (!s.nativeWindow)
+                s.nativeWindow = now; // (the first: the device's own surface is on it)
+            if (now && now == s.nativeWindow && !s.surfaceLost && s.dev.surface)
+                return true;
+            if (s.dev.surface)
+            {
+                {
+                    std::lock_guard<std::mutex> q(s.queueMutex);
+                    vkQueueWaitIdle(s.dev.queue);
+                }
+                dropSwapchainParts();
+                if (s.swapchain)
+                    vkDestroySwapchainKHR(s.dev.device, s.swapchain, nullptr);
+                s.swapchain = VK_NULL_HANDLE;
+                s.presentId = 0u;
+                vkDestroySurfaceKHR(s.dev.instance, s.dev.surface, nullptr);
+                s.dev.surface = VK_NULL_HANDLE;
+                std::fprintf(stderr, "[vulkan window] the window's surface is gone\n");
+            }
+            if (!now)
+                return false;
+            VkSurfaceKHR made = VK_NULL_HANDLE;
+            if (!SDL_Vulkan_CreateSurface(s.window, s.dev.instance, nullptr, &made))
+            {
+                if (!s.surfaceTold)
+                    std::fprintf(stderr, "[vulkan window] no surface for the window: %s\n", SDL_GetError());
+                s.surfaceTold = true;
+                return false; // (tried again at the next picture)
+            }
+            s.dev.surface = made;
+            s.nativeWindow = now;
+            s.surfaceLost = s.surfaceTold = false;
+            std::fprintf(stderr, "[vulkan window] a new surface for the window\n");
+            return true;
+        }
+#endif
+
         bool makeSwapchain(uint32_t width, uint32_t height)
         {
             State &s = S();
             VkSurfaceCapabilitiesKHR caps{};
-            if (!ok(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.dev.phys, s.dev.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"))
+            if (const VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.dev.phys, s.dev.surface, &caps); !ok(r, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"))
+            {
+                s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
                 return false;
+            }
             VkExtent2D extent = caps.currentExtent.width != 0xFFFFFFFFu ? caps.currentExtent : VkExtent2D{width, height};
             if (extent.width == 0u || extent.height == 0u)
                 return false; // (minimised)
@@ -397,7 +459,13 @@ namespace nr::vk::window
             ci.imageArrayLayers = 1u;
             ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (s.transferSrc ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
             ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+#if defined(__ANDROID__)
+            // (a phone held on its side: Android turns the picture itself - drawn turned, it would have to be the game's
+            // work - and tells so at every present, VK_SUBOPTIMAL_KHR: see suboptimal())
+            ci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
+#else
             ci.preTransform = caps.currentTransform;
+#endif
             ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                                                                                                     : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
             ci.presentMode = s.mode;
@@ -416,7 +484,10 @@ namespace nr::vk::window
                 s.swapchain = VK_NULL_HANDLE;
             }
             if (!ok(r, "vkCreateSwapchainKHR"))
+            {
+                s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
                 return false;
+            }
             s.swapchain = made;
             uint32_t n = 0;
             vkGetSwapchainImagesKHR(s.dev.device, made, &n, nullptr);
@@ -937,6 +1008,13 @@ namespace nr::vk::window
             VkImageView targetView = VK_NULL_HANDLE;
             VkExtent2D extent{};
             bool acquired = false;
+#if defined(__ANDROID__)
+            if (!unseen && !surfaceReady())
+            {
+                ++s.notPresented;
+                return;
+            }
+#endif
             if (!unseen)
             {
                 if (s.swapchain && (s.stale || s.extent.width != static_cast<uint32_t>(pw) || s.extent.height != static_cast<uint32_t>(ph) ||
@@ -974,7 +1052,7 @@ namespace nr::vk::window
                     if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)
                     {
                         acquired = true;
-                        s.stale = r == VK_SUBOPTIMAL_KHR;
+                        s.stale = suboptimal(r);
                         target = s.images[imageIndex];
                         targetView = s.views[imageIndex];
                         extent = s.extent;
@@ -982,7 +1060,10 @@ namespace nr::vk::window
                     else if (r == VK_ERROR_OUT_OF_DATE_KHR)
                         s.stale = true;
                     else if (r != VK_TIMEOUT && r != VK_NOT_READY)
+                    {
                         ok(r, "vkAcquireNextImageKHR (window)");
+                        s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
+                    }
                 }
                 if (!acquired)
                 {
@@ -1121,10 +1202,13 @@ namespace nr::vk::window
                 const VkResult r = vkQueuePresentKHR(s.dev.queue, &pi);
                 if (s.dev.presentId)
                     s.presentId = id;
-                if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
+                if (r == VK_ERROR_OUT_OF_DATE_KHR || suboptimal(r))
                     s.stale = true;
-                else if (r != VK_SUCCESS)
+                else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+                {
                     ok(r, "vkQueuePresentKHR (window)");
+                    s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
+                }
                 ++s.presented;
             }
         }

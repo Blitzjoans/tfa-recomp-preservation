@@ -1041,7 +1041,11 @@ namespace updates
                 error = "could not start the updater: " + std::string(std::strerror(status));
                 return false;
             }
+#if defined(__ANDROID__)
+            status = ENOSYS; // (an app is not updated by a script)
+#else
             status = posix_spawn_file_actions_addchdir_np(&actions, port.c_str());
+#endif
             if (!status) status = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
             // (update.sh writes update.log itself)
             if (!status) status = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);

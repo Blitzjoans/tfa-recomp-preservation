@@ -132,7 +132,32 @@ endif()
 list(LENGTH TF_BATCH_SOURCES TF_BATCH_COUNT)
 message(STATUS "Transformers: ${TF_BATCH_COUNT} batches of generated code")
 
-add_executable(TransformersRecomp
+# (Android) A library that SDL's activity loads (libmain.so, its SDL_main in android/android_main.cpp), not a program.
+set(TF_ANDROID_SOURCES "")
+if(ANDROID)
+    add_library(TransformersRecomp SHARED)
+    set_target_properties(TransformersRecomp PROPERTIES OUTPUT_NAME main)
+    file(GLOB TF_ANDROID_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/android/*.cpp")
+    set_source_files_properties(${TF_ANDROID_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    target_link_libraries(TransformersRecomp PRIVATE SDL3::SDL3-static log android)
+    # (GLFW's header alone: android/glfw_none.cpp stands for its functions)
+    target_link_options(TransformersRecomp PRIVATE "-Wl,--version-script=${CMAKE_SOURCE_DIR}/android/exports.map" -Wl,--gc-sections)
+    set_property(TARGET TransformersRecomp APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/android/exports.map")
+    include(FetchContent)
+    FetchContent_GetProperties(raylib SOURCE_DIR _tf_raylib_dir) # (the runtime's CMakeLists.txt fetched it)
+    target_include_directories(TransformersRecomp PRIVATE "${_tf_raylib_dir}/src/external/glfw/include")
+    # (register_functions.cpp's one huge constructor as a table: Clang takes seconds for it instead of many minutes)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(_tf_function_table "${CMAKE_CURRENT_BINARY_DIR}/register_functions_table.cpp")
+    add_custom_command(OUTPUT "${_tf_function_table}"
+        COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/android/function_table.py" "${TF_REGISTER_FUNCTIONS}" "${_tf_function_table}"
+        DEPENDS "${TF_REGISTER_FUNCTIONS}" "${CMAKE_SOURCE_DIR}/android/function_table.py" VERBATIM)
+    set(TF_REGISTER_FUNCTIONS "${_tf_function_table}")
+else()
+    add_executable(TransformersRecomp)
+endif()
+target_sources(TransformersRecomp PRIVATE
+    ${TF_ANDROID_SOURCES}
     ${TF_BATCH_SOURCES}
     "${TF_REGISTER_FUNCTIONS}"
     ${TF_GAME_SOURCES}
@@ -233,8 +258,8 @@ endif()
 # Linux: the movie decoding comes from the FFmpeg the build found (pkg-config), so the executable asks the loader for
 # that build's libavcodec ABI. The libraries travel beside the executable and it looks there first, so a build made in
 # a distribution container (a Steam Deck's tfa-build: Ubuntu 24.04, libavcodec.so.60) runs on SteamOS, which has no
-# FFmpeg or another ABI. Nothing is copied when FFmpeg is linked statically.
-if(NOT WIN32)
+# FFmpeg or another ABI. Nothing is copied when FFmpeg is linked statically. (Android: libmain.so holds everything.)
+if(NOT WIN32 AND NOT ANDROID)
     set_target_properties(TransformersRecomp PROPERTIES BUILD_RPATH "\$ORIGIN")
     # DT_RPATH, not DT_RUNPATH: the loader then searches the game's own folder for the dependencies of the bundled
     # libraries too - libavcodec asks for libswresample and the like, and a RUNPATH is used only for the executable's
@@ -329,6 +354,7 @@ if(TF_VULKAN)
     # Without a compiler for this system (DXC is fetched for Windows and x86-64 Linux) the table is empty and the backend
     # says so at start.
     set(TF_VK_BAKED "${TF_VK_GEN}/nr_spirv_baked.cpp")
+    set(TF_SPIRV_BAKED "" CACHE FILEPATH "A nr_spirv_baked.cpp made by a PC's build, for a system without DXC (Android); empty: none")
     if(WIN32)
         set(TF_DXC_LIBRARY "${tf_dxc_SOURCE_DIR}/bin/x64/dxcompiler.dll")
         set(TF_DXC_INCLUDE "${tf_dxc_SOURCE_DIR}/inc")
@@ -363,6 +389,9 @@ if(TF_VULKAN)
             COMMAND tf_vulkan_bake "${TF_DXC_LIBRARY}" "${TF_VK_BAKED}"
             DEPENDS tf_vulkan_bake "${TF_DXC_LIBRARY}" "${TF_DXC_STAMP}"
             COMMENT "Vulkan backend: its shaders compiled to SPIR-V (every variant)")
+    elseif(TF_SPIRV_BAKED)
+        # (a build for another system, Android: the table a PC's build of the same sources baked - SPIR-V is the same anywhere)
+        configure_file("${TF_SPIRV_BAKED}" "${TF_VK_BAKED}" COPYONLY)
     elseif(NOT EXISTS "${TF_VK_BAKED}")
         file(WRITE "${TF_VK_BAKED}" "// No SPIR-V: no shader compiler for this system yet (transformers/CMakeLists.txt).
 #include \"nr_vulkan_shaders.h\"

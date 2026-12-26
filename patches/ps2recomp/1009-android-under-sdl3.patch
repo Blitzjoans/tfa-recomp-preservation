@@ -1,0 +1,197 @@
+Subject: [PATCH] The runtime for Android under SDL3's window
+
+The port's Android build (android/README.md in the port) runs the desktop runtime under SDL3's platform instead of
+raylib's Android one: PS2X_SDL3=ON there takes raylib as a static library over SDL (its window is never made), ImGui and
+rlImGui as on the desktop. Two small headers stand for SDL2's names raylib's SDL file includes. ps2_android.h holds what
+only the app knows: how it starts again after a setting that needs it (an app has no program to spawn), and that it is
+off the screen - the game then stands still at its next VBlank. Nothing changes in the other systems' builds.
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 7ebb4e1..16f4217 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -75,19 +75,33 @@ else()
+         set(PLATFORM "Android" CACHE STRING "" FORCE)
+     endif()
+ 
++    # (Android under SDL3's window, PS2X_SDL3: raylib's sources in a library of this file's, below - its Android platform
++    # wants to be the application itself. Without PS2X_SDL3: raylib's Android platform, as before.)
++    set(PS2X_ANDROID_SDL3 OFF)
++    if(PS2X_IS_ANDROID AND PS2X_SDL3)
++        set(PS2X_ANDROID_SDL3 ON)
++    endif()
++
+     FetchContent_Declare(
+         raylib
+         GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
+         GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
+         GIT_PROGRESS TRUE
+     )
+-    FetchContent_MakeAvailable(raylib)
++    if(PS2X_ANDROID_SDL3)
++        FetchContent_GetProperties(raylib)
++        if(NOT raylib_POPULATED)
++            FetchContent_Populate(raylib)
++        endif()
++    else()
++        FetchContent_MakeAvailable(raylib)
++    endif()
+     # (TODO 202) The window's OpenGL context made robust ("lose context on reset"): when Windows resets a GPU that
+     # fell too far behind, the driver tells the program (glGetGraphicsResetStatus) instead of ending it - NVIDIA's
+     # OpenGL driver ends a program with a non-robust context there (0xC0000409). The GS renderer's own context shares
+     # with this one and asks the same (gs_gpu.cpp). raylib has no option for it, so its window hints get one line,
+     # added once to the fetched source; PS2X_GL_ROBUST=0 at run time leaves the context as raylib makes it.
+-    if(DEFINED raylib_SOURCE_DIR AND EXISTS "${raylib_SOURCE_DIR}/src/platforms/rcore_desktop_glfw.c")
++    if(NOT PS2X_ANDROID_SDL3 AND DEFINED raylib_SOURCE_DIR AND EXISTS "${raylib_SOURCE_DIR}/src/platforms/rcore_desktop_glfw.c")
+         set(_ps2x_rcore "${raylib_SOURCE_DIR}/src/platforms/rcore_desktop_glfw.c")
+         file(READ "${_ps2x_rcore}" _ps2x_rcore_text)
+         if(NOT _ps2x_rcore_text MATCHES "PS2X_GL_ROBUST")
+@@ -220,7 +234,7 @@ static int ps2xJoysticksOnThread(void)
+         endif()
+     endif()
+ 
+-    if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
++    if(PS2X_ENABLE_DEBUG_UI AND (NOT PS2X_IS_ANDROID OR PS2X_ANDROID_SDL3))
+         FetchContent_Declare(
+             imgui
+             GIT_REPOSITORY https://github.com/ocornut/imgui.git
+@@ -271,7 +285,7 @@ static int ps2xJoysticksOnThread(void)
+     # runtime answers them (ps2_platform.cpp): raylib's own by default, SDL3's under PS2X_PLATFORM=sdl3.
+     option(PS2X_SDL3 "SDL3 as the window and its input at run time (PS2X_PLATFORM=sdl3)" OFF)
+     if(PS2X_SDL3)
+-        if(NOT PS2X_ENABLE_DEBUG_UI OR PS2X_IS_ANDROID)
++        if(NOT PS2X_ENABLE_DEBUG_UI)
+             message(FATAL_ERROR "PS2X_SDL3 draws its overlays with the debug UI's ImGui: it needs PS2X_ENABLE_DEBUG_UI")
+         endif()
+         if(NOT TARGET SDL3::SDL3-static)
+@@ -292,15 +306,31 @@ static int ps2xJoysticksOnThread(void)
+             "${PS2X_IMGUI_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp")
+         target_include_directories(ps2x_imgui_sdl3 PUBLIC "${PS2X_IMGUI_SOURCE_DIR}")
+         target_link_libraries(ps2x_imgui_sdl3 PUBLIC imgui SDL3::SDL3-static)
++        if(PS2X_ANDROID_SDL3)
++            # raylib for its images, fonts, audio (miniaudio: AAudio) and types; its own window never opens (SDL3's does),
++            # so any platform of it that builds here will do: SDL's.
++            add_library(raylib STATIC
++                "${raylib_SOURCE_DIR}/src/raudio.c" "${raylib_SOURCE_DIR}/src/rcore.c" "${raylib_SOURCE_DIR}/src/rmodels.c"
++                "${raylib_SOURCE_DIR}/src/rshapes.c" "${raylib_SOURCE_DIR}/src/rtext.c" "${raylib_SOURCE_DIR}/src/rtextures.c"
++                "${raylib_SOURCE_DIR}/src/utils.c")
++            target_include_directories(raylib PUBLIC "${raylib_SOURCE_DIR}/src"
++                PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/android" "${raylib_SOURCE_DIR}/src/external/glfw/include")
++            target_compile_definitions(raylib PRIVATE PLATFORM_DESKTOP_SDL GRAPHICS_API_OPENGL_33)
++            target_link_libraries(raylib PUBLIC SDL3::SDL3-static)
++        endif()
+         set(_ps2x_raylib_calls "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/ps2_raylib_calls.h")
++        set(_ps2x_raylib_dir "${raylib_SOURCE_DIR}/src")
++        if(PS2X_ANDROID_SDL3) # (its target is this folder's)
++            set(_ps2x_raylib_dir "${CMAKE_CURRENT_SOURCE_DIR}")
++        endif()
+         foreach(_ps2x_rl rcore.c rshapes.c rtextures.c rtext.c)
+-            set_property(SOURCE "${raylib_SOURCE_DIR}/src/${_ps2x_rl}" DIRECTORY "${raylib_SOURCE_DIR}/src"
++            set_property(SOURCE "${raylib_SOURCE_DIR}/src/${_ps2x_rl}" DIRECTORY "${_ps2x_raylib_dir}"
+                 APPEND PROPERTY COMPILE_DEFINITIONS PS2X_RAYLIB_RENAME=1)
+             if(MSVC)
+-                set_property(SOURCE "${raylib_SOURCE_DIR}/src/${_ps2x_rl}" DIRECTORY "${raylib_SOURCE_DIR}/src"
++                set_property(SOURCE "${raylib_SOURCE_DIR}/src/${_ps2x_rl}" DIRECTORY "${_ps2x_raylib_dir}"
+                     APPEND PROPERTY COMPILE_OPTIONS "/FI${_ps2x_raylib_calls}")
+             else()
+-                set_property(SOURCE "${raylib_SOURCE_DIR}/src/${_ps2x_rl}" DIRECTORY "${raylib_SOURCE_DIR}/src"
++                set_property(SOURCE "${raylib_SOURCE_DIR}/src/${_ps2x_rl}" DIRECTORY "${_ps2x_raylib_dir}"
+                     APPEND PROPERTY COMPILE_OPTIONS "-include" "${_ps2x_raylib_calls}")
+             endif()
+         endforeach()
+diff --git a/ps2xRuntime/include/runtime/ps2_android.h b/ps2xRuntime/include/runtime/ps2_android.h
+new file mode 100644
+index 0000000..672dd9c
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_android.h
+@@ -0,0 +1,16 @@
++// Android: what only the application's own start knows (the port's android_main.cpp).
++#pragma once
++
++#include <atomic>
++#include <string>
++#include <vector>
++
++namespace ps2_android
++{
++    // The game started again (ps2_settings' restart): an app is not a program that can be started by its path. Given the
++    // variables of the new process ("NAME=value"); true: it will start when this process has ended.
++    inline bool (*startAgain)(const std::vector<std::string> &variables) = nullptr;
++
++    // The app is off the screen (another app, the screen off): the game stands still at its next VBlank until it is back.
++    inline std::atomic<bool> background{false};
++}
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 5c93cf9..ba12329 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -5,6 +5,7 @@ void ps2CaptureFrameAtVSync(PS2Runtime &runtime, uint64_t tick);
+ 
+ #include "ps2_log.h"
+ #include "ps2_runtime_macros.h"
++#include "runtime/ps2_android.h"
+ #include "runtime/ps2_host_display.h"
+ #include "runtime/ps2_savestate.h"
+ #include "runtime/ps2_sony_pad.h"
+@@ -18,6 +19,7 @@ void ps2CaptureFrameAtVSync(PS2Runtime &runtime, uint64_t tick);
+ #include <iostream>
+ #include <limits>
+ #include <stdexcept>
++#include <thread>
+ 
+ namespace
+ {
+@@ -2238,6 +2240,11 @@ void EeScheduler::processDueDeadlines()
+         {
+             if (scheduled.event.type == EeEventType::VBlankStart)
+             {
++#if defined(__ANDROID__)
++                // (the time away is given up below, as any long delay is)
++                while (ps2_android::background.load(std::memory_order_acquire) && !m_stopRequested.load(std::memory_order_acquire))
++                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
++#endif
+                 const auto now = hostNow();
+                 const int maxLag = m_maxPacingLag.load(std::memory_order_relaxed) > 0 ? m_maxPacingLag.load(std::memory_order_relaxed) : kMaxPacingLagVBlanks;
+                 // PS2X_PACE_STATS=1: every 120 VBlanks, how late they came against the
+diff --git a/ps2xRuntime/src/lib/android/SDL.h b/ps2xRuntime/src/lib/android/SDL.h
+new file mode 100644
+index 0000000..8c0a14d
+--- /dev/null
++++ b/ps2xRuntime/src/lib/android/SDL.h
+@@ -0,0 +1,2 @@
++/* raylib's SDL platform (rcore_desktop_sdl.c) includes SDL 2's header name: SDL3's, for the Android build. */
++#include <SDL3/SDL.h>
+diff --git a/ps2xRuntime/src/lib/android/SDL_opengl.h b/ps2xRuntime/src/lib/android/SDL_opengl.h
+new file mode 100644
+index 0000000..3ea8afc
+--- /dev/null
++++ b/ps2xRuntime/src/lib/android/SDL_opengl.h
+@@ -0,0 +1 @@
++/* (raylib's SDL platform: the GL loader it draws with is glad, included by rlgl.h; nothing of SDL's is needed) */
+diff --git a/ps2xRuntime/src/lib/ps2_settings.cpp b/ps2xRuntime/src/lib/ps2_settings.cpp
+index c5b909d..1af47c0 100644
+--- a/ps2xRuntime/src/lib/ps2_settings.cpp
++++ b/ps2xRuntime/src/lib/ps2_settings.cpp
+@@ -1,6 +1,7 @@
+ // The settings' registry and settings.ini (ps2_settings.h); the panel is ps2_settings_panel.cpp.
+ 
+ #include "ps2_settings_internal.h"
++#include "runtime/ps2_android.h"
+ 
+ #include <algorithm>
+ #include <cctype>
+@@ -635,6 +636,14 @@ namespace ps2_settings
+             remove("PS2X_SETTINGS_RESTART"); // (the testing aid: once)
+             set("PS2X_LOAD_STATE", state.string());
+             set("PS2X_RESTART_STATE", state.string());
++#if defined(__ANDROID__)
++            if (!ps2_android::startAgain || !ps2_android::startAgain(variables))
++            {
++                error = "the app could not be started again";
++                return false;
++            }
++            return true;
++#endif
+             std::vector<char *> envp;
+             for (std::string &variable : variables)
+                 envp.push_back(variable.data());

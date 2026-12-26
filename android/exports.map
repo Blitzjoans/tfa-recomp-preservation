@@ -1,0 +1,10 @@
+/* What Android and SDL's Java call by name; everything else stays inside (direct calls between the game's functions, a
+   quicker load). */
+{
+global:
+    JNI_OnLoad;
+    SDL_main;
+    Java_*;
+local:
+    *;
+};
