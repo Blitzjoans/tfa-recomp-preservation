@@ -1253,6 +1253,18 @@ read-back from GS memory again instead of the native depth - nr_occlusion.cpp).
   1:1 (an exact copy, the bars exact), at render scales 75 % and 50 % and letterboxed 16:9 in a 21:9 window, bilinear and FSR 1,
   saving each (`present_<case>.bmp`, and the input as `present_input.bmp` for an offline compare with the GL side). Not used by
   the player build: nothing presents through the core yet.
+- `nr_grassgpu.h` (grassgpu, shared by both backends): the grass pass's records and limits. The blades are grown on the GPU,
+  one compute pass at the frame's start (count, scan, write) and one indirect draw a ground; the game's thread lists only the
+  triangles that give blades in this view and one thread for each packet of them (`work`), so nothing is sent or run for the
+  rest, and a ground without blades is neither grown nor drawn. Direct3D 12's is in nr_d3d.cpp, Vulkan's in
+  vulkan/nr_vulkan.cpp, from the same HLSL. `TF_GRASS_GPU_CHECK=<frames>`: every blade compared with the CPU's, in either.
+- FSR 1 under Vulkan (vulkan/nr_vulkan_window.cpp `upscale`): the window is SDL3's and has no OpenGL, so nr_present.cpp's EASU
+  and RCAS are run by the backend there (`Backend::upscaleWindowPicture`), at the same sizes and sharpness. FSR 3 / 4 is
+  Direct3D 12's alone: asked for where it cannot run, FSR 1 does it.
+- The forest's trees changing by a dither pattern (`TF_TREE_DITHER`, F1 > Graphics; off in the PS2 mode): overrides.cpp
+  `ditherTrees` gives each drawn tree its share, nr_frame.cpp `ditherTree` marks the passes of the forest's drawing
+  (`Draw::forest`) and the pixel shader (`dither`) gives each pixel to the picture or to the 3D tree. Tests:
+  `TF_TREE_DITHER_BAND=<share of the reach>`, `TF_TREE_DITHER_HOLD=<share>`.
 - `nr_devswap.cpp` (glue, nr_core S9c): `TF_NATIVE_SWAPCHAIN=1`, a developer switch (default off, never in settings.ini or the
   F1 menu) that shows the native pictures through the core's swap chain. The game window already presents through the
   runtime's own DXGI swap chain (one flip-model chain a window), so the core presents into a child window over its client

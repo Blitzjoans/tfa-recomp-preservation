@@ -134,6 +134,16 @@ int main(int argc, char **argv)
         for (int k = 0; k < 6; ++k)
             b.add(smaa.c_str(), smaa.size(), names[k], (k & 1) ? "ps_6_0" : "vs_6_0");
     }
+    // The window's FSR 1 (nr_vulkan_window.cpp): the present passes of nr_swapchain.cpp.
+    for (const char *entry : {"psEasu", "psRcas"})
+        b.add(kPresentShader, sizeof(kPresentShader) - 1u, entry, "ps_6_0");
+    b.add(kPresentShader, sizeof(kPresentShader) - 1u, "vsMain", "vs_6_0");
+    // The grass's compute pass (nr_vulkan.cpp grassgpu): its divisions in double, and in float for a GPU without doubles.
+    for (const char *entry : {"CsCount", "CsScan", "CsWrite"})
+    {
+        b.add(kGrassShader, sizeof(kGrassShader) - 1u, entry, "cs_6_0", {{"EXACT_DIV", "1"}});
+        b.add(kGrassShader, sizeof(kGrassShader) - 1u, entry, "cs_6_0");
+    }
     if (b.failed)
     {
         std::fprintf(stderr, "bake_spirv: %d shader(s) failed to compile (see above)\n", b.failed);

@@ -1,5 +1,6 @@
 // (TODO 299) The temporal upscaler's settings and the AMD FidelityFX SDK's loading - nr_taa.h.
 #include "nr_taa.h"
+#include "nr_backend.h" // (presentsWindow: under Vulkan the SDK cannot run)
 
 #include <atomic>
 #include <cmath>
@@ -51,6 +52,8 @@ namespace nr::taa
     {
 #if defined(_WIN32)
         static const bool present = [] {
+            if (backend().presentsWindow()) // (Vulkan: the SDK's DLLs are Direct3D 12's)
+                return false;
             wchar_t path[MAX_PATH] = {};
             const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
             if (n == 0 || n >= MAX_PATH)
@@ -82,7 +85,8 @@ namespace nr::taa
             const char *setting = std::getenv("TF_NATIVE_UPSCALER");
             const bool wanted = (taa && *taa == '1') || (setting && std::strcmp(setting, "fsr") == 0);
             if (wanted && !sdkPresent())
-                std::fprintf(stderr, "[taa] FSR 3 / 4 asked for, but the FidelityFX SDK's DLLs are not next to the game: off\n");
+                std::fprintf(stderr, "[taa] FSR 3 / 4 asked for, but %s: FSR 1 instead\n",
+                             backend().presentsWindow() ? "it needs Direct3D 12 (this is Vulkan)" : "the FidelityFX SDK's DLLs are not next to the game");
             return wanted && sdkPresent();
         }();
         return on && !g_failed.load(std::memory_order_relaxed);

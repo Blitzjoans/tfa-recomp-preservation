@@ -163,6 +163,8 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Sharp text | The game's fonts, redrawn sharp. |
 | Button prompts | Match device (your keys, or your controller's buttons), PlayStation, Xbox, or PS2 (original). |
 | Crosshair | The size of the aiming crosshair. |
+| Crosshair gap | The small cross: how far its four bars stand from the centre, 0% to 600% (100% is the first gap). |
+| Crosshair dot | The small cross: its middle dot, on or off. |
 | HQ menu panels | The size of the HQ's hologram menus. |
 | Speedrun timer | A timer with a split for each level. |
 
@@ -174,6 +176,7 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Renderer | Native (the new Direct3D 12 renderer, faster and sharper) or Emulated (the PS2's look). |
 | Draw distance | How far you see detail. Under Advanced: scenery, forest, far trees, grass and ground detail separately. |
 | Trees | Every tree as a full 3D model at any distance. Looks best, costs the most. |
+| Tree change: picture to 3D | How a far tree's flat picture turns into its 3D model as you come nearer. Dithered: pixel by pixel over a longer stretch, as newer games do it (the PC mode's). See-through (PS2): the console's own short fade. |
 | Enemy detail | How detailed enemies look at a distance and in crowds. |
 | Anti-aliasing | Smooths jagged edges: edge filter, multisampling (up to 8x) and supersampling (1.5x). |
 | Texture quality | Texture sharpness and filtering. Low suits 4 GB graphics cards. |

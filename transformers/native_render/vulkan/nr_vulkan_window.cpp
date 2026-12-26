@@ -18,6 +18,7 @@ namespace nr::vk::window
     void published(int, uint64_t, bool, uint64_t, int64_t, int64_t) {}
     uint64_t nextValue() { return 0u; }
     bool latest(unsigned int &, int &, int &, uint64_t &, bool &, uint64_t &, int64_t &, int64_t &) { return false; }
+    bool upscale(unsigned int, const float[4], int, int, float, bool, unsigned int &) { return false; }
     bool waitNewer(uint64_t, int64_t, int64_t &) { return false; }
     void takeCounts(uint64_t &presented, uint64_t &notPresented) { presented = notPresented = 0u; }
     double refreshMs() { return 0.0; }
@@ -25,6 +26,9 @@ namespace nr::vk::window
 #elif defined(TF_VULKAN)
 
 #include "nr_vulkan_window.h"
+
+#include "nr_hlsl_sources.h" // (generated: FSR 1's passes, kPresentShader)
+#include "nr_vulkan_shaders.h"
 
 #include "runtime/ps2_host_present.h"
 #include "runtime/ps2_platform.h"
@@ -110,6 +114,45 @@ namespace nr::vk::window
             bool fresh = true; // (its image UNDEFINED yet)
         };
 
+        // FSR 1 (upscale()): EASU's picture and RCAS's, made again at another size, and this frame's request.
+        struct PassImage
+        {
+            VkImage image = VK_NULL_HANDLE;
+            VmaAllocation alloc = nullptr;
+            VkImageView view = VK_NULL_HANDLE;
+            uint32_t w = 0, h = 0;
+        };
+        struct Fsr
+        {
+            bool tried = false, ok = false;
+            VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+            VkPipelineLayout layout = VK_NULL_HANDLE;
+            VkPipeline easu = VK_NULL_HANDLE, rcas = VK_NULL_HANDLE;
+            VkDescriptorPool pool = VK_NULL_HANDLE;
+            VkDescriptorSet sets[2][2] = {}; // (a frame in flight's: EASU's, RCAS's)
+            VkBuffer constants = VK_NULL_HANDLE;
+            VmaAllocation constantsAlloc = nullptr;
+            void *mapped = nullptr;
+            PassImage mid, out;
+            VkDescriptorSet outSet = VK_NULL_HANDLE; // (`out` for ImGui)
+            bool outStretched = false;
+            unsigned int texture = 0u; // (the platform's id of outSet)
+            // this frame's request, and what `out` holds (the same picture shown again: not enlarged again)
+            bool asked = false, valid = false;
+            uint64_t value = 0;
+            float src[4] = {}, sharp = 0.0f;
+            uint64_t doneValue = 0;
+            float doneSrc[4] = {}, doneSharp = 0.0f;
+            // its time on the GPU (TF_NATIVE_PROFILE=1)
+            VkQueryPool stamps = VK_NULL_HANDLE;
+            float period = 0.0f;
+            bool stamped[2] = {};
+            double ms = 0.0;
+            uint32_t timed = 0;
+            int64_t toldNs = 0;
+            uint32_t toldSizes = 0;
+        };
+
         struct State
         {
             bool wanted = false;
@@ -167,6 +210,7 @@ namespace nr::vk::window
             bool shotTaken[kInFlight] = {}, shotBgra[kInFlight] = {};
             std::vector<uint8_t> last;
             int lastW = 0, lastH = 0;
+            Fsr fsr;
             // presents and their times on the screen (present_wait)
             uint64_t presentId = 0;
             std::deque<int64_t> shownNs;
@@ -481,6 +525,24 @@ namespace nr::vk::window
                     if (p.heldBy == f)
                         p.heldBy = -1;
             }
+            if (s.fsr.stamped[f])
+            {
+                s.fsr.stamped[f] = false;
+                uint64_t t[2] = {};
+                if (vkGetQueryPoolResults(s.dev.device, s.fsr.stamps, 2u * f, 2u, sizeof(t), t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] >= t[0])
+                {
+                    s.fsr.ms += static_cast<double>(t[1] - t[0]) * s.fsr.period / 1.0e6;
+                    ++s.fsr.timed;
+                }
+                if (const int64_t now = nowNs(); s.fsr.timed && now - s.fsr.toldNs > 10000000000ll)
+                {
+                    if (s.fsr.toldNs)
+                        std::fprintf(stderr, "[vulkan window] FSR 1: %.3f ms a picture on the GPU (%u pictures, %ux%u)\n", s.fsr.ms / s.fsr.timed, s.fsr.timed, s.fsr.out.w, s.fsr.out.h);
+                    s.fsr.toldNs = now;
+                    s.fsr.ms = 0.0;
+                    s.fsr.timed = 0u;
+                }
+            }
             // (the shot this frame read back, as RGBA rows)
             if (s.shotTaken[f] && s.shotMapped[f])
             {
@@ -497,6 +559,280 @@ namespace nr::vk::window
                 s.lastW = static_cast<int>(w);
                 s.lastH = static_cast<int>(h);
             }
+        }
+
+        // ---- FSR 1 (TODO 295): nr_swapchain.cpp's EASU and RCAS, each a triangle over a picture of the output's size -----
+        void dropPass(PassImage &p)
+        {
+            State &s = S();
+            if (p.view)
+                vkDestroyImageView(s.dev.device, p.view, nullptr);
+            if (p.image)
+                vmaDestroyImage(s.dev.vma, p.image, p.alloc);
+            p = PassImage{};
+        }
+
+        void dropFsr()
+        {
+            State &s = S();
+            Fsr &u = s.fsr;
+            if (u.outSet && s.imguiReady)
+                ImGui_ImplVulkan_RemoveTexture(u.outSet);
+            dropPass(u.mid);
+            dropPass(u.out);
+            if (u.constants)
+                vmaDestroyBuffer(s.dev.vma, u.constants, u.constantsAlloc);
+            if (u.stamps)
+                vkDestroyQueryPool(s.dev.device, u.stamps, nullptr);
+            for (VkPipeline x : {u.easu, u.rcas})
+                if (x)
+                    vkDestroyPipeline(s.dev.device, x, nullptr);
+            if (u.pool)
+                vkDestroyDescriptorPool(s.dev.device, u.pool, nullptr);
+            if (u.layout)
+                vkDestroyPipelineLayout(s.dev.device, u.layout, nullptr);
+            if (u.setLayout)
+                vkDestroyDescriptorSetLayout(s.dev.device, u.setLayout, nullptr);
+            u = Fsr{};
+            u.tried = true; // (the window is going: not made again)
+        }
+
+        VkShaderModule fsrModule(const char *entry, const char *profile)
+        {
+            namespace sh = nr::vulkan::shaders;
+            using nr::vulkan::hlsl::kPresentShader;
+            const sh::Baked *b = sh::find(sh::keyOf(kPresentShader, sizeof(kPresentShader) - 1u, entry, profile, {}));
+            VkShaderModule m = VK_NULL_HANDLE;
+            if (!b)
+            {
+                std::fprintf(stderr, "[vulkan window] FSR 1: its shader %s is not built in\n", entry);
+                return m;
+            }
+            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            ci.codeSize = static_cast<size_t>(b->count) * 4u;
+            ci.pCode = b->words;
+            ok(vkCreateShaderModule(S().dev.device, &ci, nullptr, &m), "vkCreateShaderModule (FSR 1)");
+            return m;
+        }
+
+        VkPipeline fsrPipeline(VkShaderModule vs, VkShaderModule ps, const char *entry)
+        {
+            State &s = S();
+            VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+            stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+            stages[0].module = vs;
+            stages[0].pName = "vsMain";
+            stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+            stages[1].module = ps;
+            stages[1].pName = entry;
+            VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+            ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+            vp.viewportCount = vp.scissorCount = 1u;
+            VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+            rs.polygonMode = VK_POLYGON_MODE_FILL;
+            rs.cullMode = VK_CULL_MODE_NONE;
+            rs.lineWidth = 1.0f;
+            VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+            ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+            VkPipelineColorBlendAttachmentState ba{};
+            ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+            cb.attachmentCount = 1u;
+            cb.pAttachments = &ba;
+            const VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+            VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+            ds.dynamicStateCount = 2u;
+            ds.pDynamicStates = dyn;
+            const VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+            VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+            ri.colorAttachmentCount = 1u;
+            ri.pColorAttachmentFormats = &format;
+            VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            ci.pNext = &ri;
+            ci.stageCount = 2u;
+            ci.pStages = stages;
+            ci.pVertexInputState = &vi;
+            ci.pInputAssemblyState = &ia;
+            ci.pViewportState = &vp;
+            ci.pRasterizationState = &rs;
+            ci.pMultisampleState = &ms;
+            ci.pColorBlendState = &cb;
+            ci.pDynamicState = &ds;
+            ci.layout = s.fsr.layout;
+            VkPipeline p = VK_NULL_HANDLE;
+            ok(vkCreateGraphicsPipelines(s.dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &p), "vkCreateGraphicsPipelines (FSR 1)");
+            return p;
+        }
+
+        // The passes' constants (cbuffer PresentPass) of a frame in flight's pass, a uniform buffer's largest alignment apart.
+        constexpr VkDeviceSize kFsrConstants = 256u;
+
+        bool fsrReady()
+        {
+            State &s = S();
+            Fsr &u = s.fsr;
+            if (u.tried)
+                return u.ok;
+            u.tried = true;
+            // (the registers as the backend's shaders have them - nr_vulkan_shaders.h: b0 at 0, t0 at 10)
+            VkDescriptorSetLayoutBinding b[2] = {};
+            b[0].binding = 0u;
+            b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            b[1].binding = 10u;
+            b[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            for (VkDescriptorSetLayoutBinding &x : b)
+            {
+                x.descriptorCount = 1u;
+                x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+            }
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            li.bindingCount = 2u;
+            li.pBindings = b;
+            const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2u * kInFlight}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2u * kInFlight}};
+            VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            pi.maxSets = 2u * kInFlight;
+            pi.poolSizeCount = 2u;
+            pi.pPoolSizes = sizes;
+            bool good = ok(vkCreateDescriptorSetLayout(s.dev.device, &li, nullptr, &u.setLayout), "vkCreateDescriptorSetLayout (FSR 1)") &&
+                        ok(vkCreateDescriptorPool(s.dev.device, &pi, nullptr, &u.pool), "vkCreateDescriptorPool (FSR 1)");
+            VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            pl.setLayoutCount = 1u;
+            pl.pSetLayouts = &u.setLayout;
+            good = good && ok(vkCreatePipelineLayout(s.dev.device, &pl, nullptr, &u.layout), "vkCreatePipelineLayout (FSR 1)") &&
+                   makeHostBuffer(kFsrConstants * 2u * kInFlight, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, false, u.constants, u.constantsAlloc, u.mapped);
+            for (int f = 0; good && f < kInFlight; ++f)
+            {
+                const VkDescriptorSetLayout two[2] = {u.setLayout, u.setLayout};
+                VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                ai.descriptorPool = u.pool;
+                ai.descriptorSetCount = 2u;
+                ai.pSetLayouts = two;
+                good = ok(vkAllocateDescriptorSets(s.dev.device, &ai, u.sets[f]), "vkAllocateDescriptorSets (FSR 1)");
+            }
+            if (good)
+            {
+                const VkShaderModule vs = fsrModule("vsMain", "vs_6_0"), easu = fsrModule("psEasu", "ps_6_0"), rcas = fsrModule("psRcas", "ps_6_0");
+                if (vs && easu && rcas)
+                {
+                    u.easu = fsrPipeline(vs, easu, "psEasu");
+                    u.rcas = fsrPipeline(vs, rcas, "psRcas");
+                }
+                for (VkShaderModule m : {vs, easu, rcas})
+                    if (m)
+                        vkDestroyShaderModule(s.dev.device, m, nullptr);
+            }
+            u.ok = good && u.easu && u.rcas;
+            const char *profile = std::getenv("TF_NATIVE_PROFILE");
+            if (u.ok && profile && *profile == '1')
+            {
+                VkPhysicalDeviceProperties props{};
+                vkGetPhysicalDeviceProperties(s.dev.phys, &props);
+                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qi.queryCount = 2u * kInFlight;
+                if (props.limits.timestampPeriod > 0.0f && ok(vkCreateQueryPool(s.dev.device, &qi, nullptr, &u.stamps), "vkCreateQueryPool (FSR 1)"))
+                    u.period = props.limits.timestampPeriod;
+            }
+            std::fprintf(stderr, "[vulkan window] FSR 1 upscaler: %s\n", u.ok ? "ready (EASU + RCAS)" : "its passes could not be made - the window's stretch is used");
+            return u.ok;
+        }
+
+        bool fsrImage(PassImage &p, uint32_t w, uint32_t h)
+        {
+            if (p.image && p.w == w && p.h == h)
+                return true;
+            dropPass(p); // (in a frame just begun: the frames before are done - newFrame)
+            S().fsr.valid = false;
+            if (!makeImage(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, p.image, p.alloc))
+            {
+                p = PassImage{};
+                return false;
+            }
+            p.view = makeView(p.image, VK_FORMAT_R8G8B8A8_UNORM);
+            p.w = w;
+            p.h = h;
+            return p.view != VK_NULL_HANDLE;
+        }
+
+        void fsrPass(VkCommandBuffer c, int f, int which, VkPipeline pipeline, VkImageView from, const float src[4], PassImage &to)
+        {
+            State &s = S();
+            Fsr &u = s.fsr;
+            const VkDeviceSize at = kFsrConstants * static_cast<VkDeviceSize>(2 * f + which);
+            const float constants[8] = {src[0], src[1], src[2], src[3], u.sharp, 0.0f, 0.0f, 0.0f};
+            std::memcpy(static_cast<uint8_t *>(u.mapped) + at, constants, sizeof(constants));
+            vmaFlushAllocation(s.dev.vma, u.constantsAlloc, at, sizeof(constants));
+            const VkDescriptorBufferInfo bi{u.constants, at, sizeof(constants)};
+            const VkDescriptorImageInfo ii{VK_NULL_HANDLE, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            w[0].dstSet = w[1].dstSet = u.sets[f][which];
+            w[0].descriptorCount = w[1].descriptorCount = 1u;
+            w[0].dstBinding = 0u;
+            w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            w[0].pBufferInfo = &bi;
+            w[1].dstBinding = 10u;
+            w[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            w[1].pImageInfo = &ii;
+            vkUpdateDescriptorSets(s.dev.device, 2u, w, 0u, nullptr);
+            barrier(c, to.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+            VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            att.imageView = to.view;
+            att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ri.renderArea = {{0, 0}, {to.w, to.h}};
+            ri.layerCount = 1u;
+            ri.colorAttachmentCount = 1u;
+            ri.pColorAttachments = &att;
+            vkCmdBeginRendering(c, &ri);
+            // (Direct3D's Y up in the shader: the viewport turned over, as the backend's own - nr_vulkan.cpp setViewport)
+            const VkViewport vp{0.0f, static_cast<float>(to.h), static_cast<float>(to.w), -static_cast<float>(to.h), 0.0f, 1.0f};
+            vkCmdSetViewport(c, 0u, 1u, &vp);
+            vkCmdSetScissor(c, 0u, 1u, &ri.renderArea);
+            vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, u.layout, 0u, 1u, &u.sets[f][which], 0u, nullptr);
+            vkCmdDraw(c, 3u, 1u, 0u, 0u);
+            vkCmdEndRendering(c);
+            barrier(c, to.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        }
+
+        // This frame's request, recorded before the window's drawing (the submit waits for the picture at the fragment shader).
+        void fsrRecord(VkCommandBuffer c, int f)
+        {
+            State &s = S();
+            Fsr &u = s.fsr;
+            if (!u.asked || s.drawn < 0)
+                return;
+            u.asked = false;
+            if (u.valid && u.doneValue == u.value && u.doneSharp == u.sharp && std::memcmp(u.doneSrc, u.src, sizeof(u.src)) == 0)
+                return; // (the same picture again: its enlarged one is still there)
+            VkImageView from = VK_NULL_HANDLE;
+            {
+                std::lock_guard<std::mutex> lock(s.picMutex);
+                from = s.pics[s.drawn].view;
+            }
+            if (u.stamps)
+            {
+                vkCmdResetQueryPool(c, u.stamps, 2u * f, 2u);
+                vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, u.stamps, 2u * f);
+            }
+            const float whole[4] = {0.0f, 0.0f, static_cast<float>(u.mid.w), static_cast<float>(u.mid.h)};
+            fsrPass(c, f, 0, u.easu, from, u.src, u.mid);
+            fsrPass(c, f, 1, u.rcas, u.mid.view, whole, u.out);
+            if (u.stamps)
+            {
+                vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, u.stamps, 2u * f + 1u);
+                u.stamped[f] = true;
+            }
+            u.valid = true;
+            u.doneValue = u.value;
+            u.doneSharp = u.sharp;
+            std::memcpy(u.doneSrc, u.src, sizeof(u.src));
         }
 
         // ---- the platform's presenter -------------------------------------------------------------------------------
@@ -532,6 +868,7 @@ namespace nr::vk::window
             }
             s.drawn = -1;
             s.drawnValue = 0;
+            s.fsr.asked = false;
             s.frameOpen = true;
             ImGui_ImplVulkan_NewFrame();
             return true;
@@ -671,6 +1008,7 @@ namespace nr::vk::window
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(c, &bi);
             uploadTextures(c);
+            fsrRecord(c, f);
             barrier(c, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
             VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -952,6 +1290,7 @@ namespace nr::vk::window
         }
         for (int f = 0; f < kInFlight; ++f)
             frameDone(f);
+        dropFsr();
         if (s.imguiReady)
             ImGui_ImplVulkan_Shutdown(); // (its descriptor sets go with its pool: nothing is drawn any more)
         s.imguiReady = false;
@@ -1096,6 +1435,45 @@ namespace nr::vk::window
         dueNs = copy.dueNs;
         readyNs = copy.readyNs;
         return texture != 0u;
+    }
+
+    bool upscale(unsigned int texture, const float src[4], int outWidth, int outHeight, float sharpness, bool stretched, unsigned int &out)
+    {
+        State &s = S();
+        Fsr &u = s.fsr;
+        // (only the picture this frame draws, on the window's thread, between its newFrame and its present)
+        if (!s.imguiReady || !s.frameOpen || s.drawn < 0 || !texture || texture != s.pictureTexture || outWidth <= 0 || outHeight <= 0 || !fsrReady())
+            return false;
+        const uint32_t w = static_cast<uint32_t>(outWidth), h = static_cast<uint32_t>(outHeight);
+        const bool again = !u.out.image || u.out.w != w || u.out.h != h || u.outStretched != stretched || !u.outSet;
+        if (again && u.outSet)
+        {
+            ImGui_ImplVulkan_RemoveTexture(u.outSet);
+            u.outSet = VK_NULL_HANDLE;
+        }
+        if (!fsrImage(u.mid, w, h) || !fsrImage(u.out, w, h))
+            return false;
+        if (again)
+        {
+            u.outSet = ImGui_ImplVulkan_AddTexture(stretched ? s.linear : s.nearest, u.out.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            u.outStretched = stretched;
+            const uint64_t set = reinterpret_cast<uint64_t>(u.outSet);
+            if (!u.texture)
+                u.texture = ps2_platform::registerExternalTexture(set, outWidth, outHeight);
+            else
+                ps2_platform::updateExternalTexture(u.texture, set, outWidth, outHeight);
+        }
+        u.asked = true;
+        u.value = s.drawnValue;
+        std::memcpy(u.src, src, sizeof(u.src));
+        u.sharp = sharpness;
+        if (again && u.toldSizes < 8u)
+        {
+            ++u.toldSizes;
+            std::fprintf(stderr, "[vulkan window] FSR 1: %.0fx%.0f -> %dx%d%s\n", src[2], src[3], outWidth, outHeight, stretched ? " (stretched to the window)" : "");
+        }
+        out = u.texture;
+        return out != 0u;
     }
 
     bool waitNewer(uint64_t serial, int64_t untilNs, int64_t &lastNs)

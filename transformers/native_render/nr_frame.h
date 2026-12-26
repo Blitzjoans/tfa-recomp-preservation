@@ -293,7 +293,7 @@ namespace nr::frame
     inline void setSharpen(int mode) { g_sharpen.store(std::clamp(mode, 0, 2), std::memory_order_relaxed); }
     // (TODO 295) The window's upscaler (TF_NATIVE_UPSCALER, the F1 setting, live): 0 bilinear (the window's stretch, as
     // before; the default until the CPU-path pacing is fixed and FSR's cost re-measured - your call, 2026-11-12), 1 auto
-    // (FSR 1 whenever the picture is smaller than the window), 2 FSR 1. nr_present.cpp draws
+    // (FSR 1 whenever the picture is smaller than the window), 2 FSR 1, 3 FSR 3 / 4. nr_present.cpp draws
     // it (fsr::draw) only when the picture is enlarged - at 100% nothing changes.
     inline std::atomic<int> g_upscaler{-1};
     inline int upscalerMode()
@@ -303,8 +303,10 @@ namespace nr::frame
         {
             const char *e = std::getenv("TF_NATIVE_UPSCALER");
             int expected = -1;
-            // (fsr: FSR 3 / 4, the temporal upscaler - nr_taa.h; the picture is then at the window's lines, FSR 1 never needed)
-            g_upscaler.compare_exchange_strong(expected, !e || !*e || std::strcmp(e, "bilinear") == 0 || std::strcmp(e, "fsr") == 0 || *e == '0' ? 0
+            // (fsr: FSR 3 / 4, the temporal upscaler - nr_taa.h; the picture is then at the window's lines, FSR 1 never needed -
+            // unless it cannot run here: Vulkan, no DLLs, a card that refuses it. Then FSR 1, rather than the plain stretch.)
+            g_upscaler.compare_exchange_strong(expected, e && std::strcmp(e, "fsr") == 0                                                ? 3
+                                                         : !e || !*e || std::strcmp(e, "bilinear") == 0 || *e == '0'                    ? 0
                                                          : std::strcmp(e, "auto") == 0                                                  ? 1
                                                                                                                                          : 2);
             v = g_upscaler.load(std::memory_order_relaxed);
@@ -312,7 +314,7 @@ namespace nr::frame
         return v;
     }
     inline void setUpscaler(int mode) { g_upscaler.store(std::clamp(mode, 0, 2), std::memory_order_relaxed); }
-    inline bool fsrOn() { return upscalerMode() != 0; }
+    inline bool fsrOn() { return upscalerMode() == 3 ? !taa::upscalerOn() : upscalerMode() != 0; }
     // (perf/core-igpu) FSR 1's output held to at most this many lines (TF_NATIVE_UPSCALE_LINES, the F1 setting "Upscaler
     // output", live; 0 = the window's full size, as before). Above it the upscaled picture is stretched to the window by the
     // screen's plain bilinear step: on built-in graphics FSR's two passes at the window's full size (2434x1369 on a 1440p

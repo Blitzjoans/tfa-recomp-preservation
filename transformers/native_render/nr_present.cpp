@@ -18,6 +18,7 @@
 #include "runtime/gs/gs_gpu.h"
 #include "runtime/ps2_host_display.h"
 #include "runtime/ps2_host_present.h"
+#include "runtime/ps2_platform.h" // (the window's platform: no OpenGL under SDL3)
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -742,6 +743,8 @@ namespace nr
     // read with texelFetch - GL 3.3 has no textureGather) into a texture of the window's size, then RCAS (its
     // sharpening) onto the window. PR #23's CAS in the FXAA pass is skipped meanwhile (frame::sharpenAmount: one
     // sharpening, not two). Not enlarged (100%), Bilinear, or the shaders not made: the window's own stretch, as before.
+    // Where the backend presents the window itself (Vulkan in SDL3's window: no OpenGL there) the backend does the two
+    // passes (Backend::upscaleWindowPicture) at the same sizes and sharpness, and only its result is drawn here.
     namespace fsr
     {
         const char *const kEasu = R"(#version 330
@@ -866,6 +869,11 @@ void main()
             if (g_tried)
                 return g_ok;
             g_tried = true;
+            if (ps2_platform::sdl3()) // (SDL3's window has no OpenGL: raylib's shader calls would jump to address 0)
+            {
+                std::fprintf(stderr, "[native render] FSR 1 upscaler: not in this window (SDL3 without Vulkan) - the window's stretch is used\n");
+                return false;
+            }
             g_easu = LoadShaderFromMemory(nullptr, kEasu);
             g_rcas = LoadShaderFromMemory(nullptr, kRcas);
             const unsigned int fallback = rlGetShaderIdDefault();
@@ -885,12 +893,26 @@ void main()
         bool draw(unsigned int texture, int width, int height, float srcX, float srcY, float srcW, float srcH, float dstX, float dstY,
                   float dstW, float dstH)
         {
-            if (!frame::fsrOn() || dstW <= srcW * 1.01f || dstH <= srcH * 1.01f || !ready())
+            static const bool byBackend = backend().presentsWindow();
+            if (!frame::fsrOn() || dstW <= srcW * 1.01f || dstH <= srcH * 1.01f || (!byBackend && !ready()))
                 return false;
             int ow = 0, oh = 0;
             if (!frame::upscaleOutput(srcW, srcH, dstW, dstH, ow, oh))
                 return false;
             const bool held = ow != static_cast<int>(std::lround(dstW)) || oh != static_cast<int>(std::lround(dstH));
+            // (RCAS's sharpness in stops, 0 = the most: AMD's default 0.2; TF_NATIVE_FSR_SHARPNESS=<stops>)
+            static const float sharp = std::exp2(-(std::getenv("TF_NATIVE_FSR_SHARPNESS") ? static_cast<float>(std::atof(std::getenv("TF_NATIVE_FSR_SHARPNESS"))) : 0.2f));
+            if (byBackend)
+            {
+                const float src[4] = {srcX, srcY, srcW, srcH};
+                unsigned int up = 0u;
+                if (!backend().upscaleWindowPicture(texture, src, ow, oh, sharp, held, up))
+                    return false;
+                const Texture2D enlarged{up, ow, oh, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                DrawTexturePro(enlarged, Rectangle{0.0f, 0.0f, static_cast<float>(ow), static_cast<float>(oh)}, Rectangle{dstX, dstY, dstW, dstH},
+                               Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+                return true;
+            }
             auto sized = [](RenderTexture2D &rt, int w, int h, bool bilinear) {
                 if (rt.id != 0u && rt.texture.width == w && rt.texture.height == h)
                     return true;
@@ -917,8 +939,6 @@ void main()
             EndShaderMode();
             EndTextureMode();
             gltime::end();
-            // (RCAS's sharpness in stops, 0 = the most: AMD's default 0.2; TF_NATIVE_FSR_SHARPNESS=<stops>)
-            static const float sharp = std::exp2(-(std::getenv("TF_NATIVE_FSR_SHARPNESS") ? static_cast<float>(std::atof(std::getenv("TF_NATIVE_FSR_SHARPNESS"))) : 0.2f));
             gltime::begin(gltime::Rcas);
             if (held)
                 BeginTextureMode(g_out);

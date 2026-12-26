@@ -234,6 +234,7 @@ namespace nr
         // (the newest mouse and stick) applies to it - the scene's 3D.
         bool hasB = false, hasClipB = false, turned = false;
         bool sceneMotion = false; // (TODO 299) the scene's 3D for the temporal upscaler: jittered, its motion written (poses::assign)
+        bool forest = false;      // drawn by the forest's own drawing (0x429510): its fades may be dithered (setTreeDither)
         uint8_t camera = 255; // (N9's turn for every picture: the camera matrices it was made with - view_turn.h's index)
         float matrixB[16] = {}, clipB[16] = {};
         std::vector<float> instB;
@@ -620,6 +621,9 @@ namespace nr
         float lightsB[3][4] = {}; // (N9 stage 3: p[8..10] - the lights and eye in the mesh's space, 0x21f0 - in that pose)
         bool turned = false;    // (N9 stage 3: the camera's turn of each picture applies - Draw::turned)
         bool sceneMotion = false; // (TODO 299: Draw::sceneMotion)
+        // A forest tree's change between its flat picture and its 3D model, dithered (the shader's `dither`): x 0 not, 1 the
+        // picture (y its share), 2 the 3D tree (its strength in its colour's alpha).
+        float dither[2] = {};
     };
     void buildPasses(const Draw &draw, std::vector<Pass> &out);
     // (TODO 305 (7)) The motion trail's look (the 0x2220 after-image of flyers and dashes; TF_MOTION_TRAILS): 0 the

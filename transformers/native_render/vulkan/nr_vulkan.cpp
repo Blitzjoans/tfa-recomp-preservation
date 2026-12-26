@@ -12,8 +12,9 @@
 // one descriptor set, dynamic rendering begun at the first draw after a target is set (and ended before any copy, clear
 // or layout change outside it), snapshot, the pixel shader's variants (on a thread, as D3D12's psv::), and the effects
 // FXAA, SMAA, the probe, the sparks, the bloom, the tone mapping and the local contrast.
-// Left for milestone 4: the extra moment pictures (TF_POSES), predication, pipeline statistics, the GPU grass and the
-// pipeline cache on disk.
+// The GPU grass: the Direct3D 12 backend's compute pass (its HLSL, the same records: nr_grassgpu.h), run on the frame's
+// upload list and drawn indirectly (grassgpu below); TF_GRASS_GPU=0 keeps the blades on the CPU.
+// Left for milestone 4: the extra moment pictures (TF_POSES), predication and pipeline statistics.
 // Milestone 3: under SDL3's window (PS2X_PLATFORM=sdl3, PS2Recomp's ps2_platform.h) the game's own window is Vulkan's -
 // nr_vulkan_window.h presents it on the main thread, in a submit of its own, the frame's picture copied into a window
 // picture at the frame's end and waited for on the GPU (a timeline semaphore); Vulkan draws the game (drawsPictures()).
@@ -39,6 +40,7 @@
 #include "nr_device.h"
 #include "nr_frame.h"
 #include "nr_glshare.h" // (d3d::SharedPicture: the hand-over's metadata)
+#include "nr_grassgpu.h"
 #include "nr_hlsl_sources.h" // (generated at build time from nr_d3d.cpp: extract_hlsl.cmake)
 #if defined(__linux__)
 #include "nr_picture_mailbox.h" // (Published: the TF_VK_ALONE CPU hand-over, tested by tests/vulkan_picture_tests.cpp)
@@ -271,6 +273,7 @@ namespace nr::vulkan
             bool canDraw = false;    // Vulkan 1.3 (dynamic rendering), clip distances, the shaders compiled
             bool geometry = false;   // the clipping geometry shader
             bool anisotropy = false, bc7 = false;
+            bool compute = false, float64 = false; // (the GPU grass: its pass, and its divisions in double)
             // ---- milestone 3: the game's window presented here (nr_vulkan_window.h) ----
             VkSemaphore timeline = VK_NULL_HANDLE; // (each window picture's value, signalled by its frame's submit)
             bool presentId = false, presentWait = false;
@@ -351,6 +354,7 @@ namespace nr::vulkan
             gfx::TextureId tex[3] = {};        // bindTextures'
             uint32_t b0 = 0;                   // bindDrawConstants': its offset in the ring
             Stream vb, vbB, ib;
+            uint32_t instanceFirst = 0;        // (drawIndirect: the entry its instance stream starts at - its arguments' is 0)
             VkPipeline boundPipeline = VK_NULL_HANDLE;
             bool boundHasStreams = false, streamsDirty = true, indexDirty = true;
             VkDescriptorSet boundSet = VK_NULL_HANDLE;
@@ -1958,6 +1962,7 @@ namespace nr::vulkan
                 std::vector<VkQueueFamilyProperties> fams(m);
                 vkGetPhysicalDeviceQueueFamilyProperties(g.phys, &m, fams.data());
                 g.timestampBits = fams[g.family].timestampValidBits;
+                g.compute = (fams[g.family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
             }
             // ---- the device: Vulkan 1.3's dynamic rendering and the features the draws use ----
             vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &n, nullptr);
@@ -2003,15 +2008,15 @@ namespace nr::vulkan
                 }
             }
             vkGetPhysicalDeviceFeatures2(g.phys, &haveF);
-            // (kayliox's Linux note: the grass compute's divisions are doubles - a GPU without shaderFloat64 needs its float
-            // path when the GPU grass comes to Vulkan; told here so a report shows it)
-            if (!haveF.features.shaderFloat64)
-                std::fprintf(stderr, "[vulkan] this GPU has no shaderFloat64: the GPU grass (not in Vulkan yet) would need its float path\n");
+            // (kayliox's Linux note: the grass compute's divisions are doubles - a GPU without shaderFloat64 takes its float path)
+            g.float64 = haveF.features.shaderFloat64;
             VkPhysicalDeviceVulkan13Features want13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
             want13.dynamicRendering = have13.dynamicRendering;
             want13.shaderDemoteToHelperInvocation = have13.shaderDemoteToHelperInvocation; // (discard as Direct3D's: nr_vulkan_shaders.h)
             VkPhysicalDeviceVulkan12Features want12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
             want12.timelineSemaphore = have12.timelineSemaphore; // (the window pictures' values: nr_vulkan_window.h)
+            want12.scalarBlockLayout = have12.scalarBlockLayout;  // (the GPU grass's records, packed as Direct3D packs them)
+            g.compute = g.compute && have12.scalarBlockLayout;
             want13.pNext = &want12;
             VkPhysicalDevicePresentIdFeaturesKHR wantPid{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
             VkPhysicalDevicePresentWaitFeaturesKHR wantPw{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
@@ -2030,6 +2035,7 @@ namespace nr::vulkan
             wantF.features.geometryShader = haveF.features.geometryShader;
             wantF.features.shaderClipDistance = haveF.features.shaderClipDistance;
             wantF.features.textureCompressionBC = haveF.features.textureCompressionBC;
+            wantF.features.shaderFloat64 = haveF.features.shaderFloat64;
             if (is13)
                 wantF.pNext = &want13;
             g.anisotropy = haveF.features.samplerAnisotropy;
@@ -2197,6 +2203,11 @@ namespace nr::vulkan
             return true;
         }
 
+        namespace grassgpu
+        {
+            void start(); // (below: its pipelines on a thread of their own)
+        }
+
         bool start()
         {
             std::lock_guard<std::mutex> lock(g_startMutex);
@@ -2210,6 +2221,7 @@ namespace nr::vulkan
             }
             g.failed = false;
             g.ready = true;
+            grassgpu::start();
             return true;
         }
 
@@ -2568,6 +2580,320 @@ namespace nr::vulkan
             g.later.swap(keep);
         }
 
+        // ---- grassgpu: the grass's blades grown on the GPU (nr_d3d.cpp's grassgpu, the same shaders and records) ----------
+        // Recorded on the frame's upload list, which runs once just before the frame's own: the grounds' threads count their
+        // blades, the counts are summed, the blades written as quads; each ground then drawn by the arguments the pass wrote.
+        // Its pipelines are made on a thread of their own: the blades are the CPU's until they are ready (the same blades,
+        // to the bit: TF_GRASS_GPU_CHECK=<frames>).
+        namespace grassgpu
+        {
+            using namespace grasspass;
+            constexpr VkDeviceSize kGroundsAt = VkDeviceSize(kTriCap) * kTriBytes, kWorkAt = kGroundsAt + VkDeviceSize(kGroundCap) * kGroundBytes,
+                                   kTotalsAt = kWorkAt + VkDeviceSize(kWorkCap) * 4u, kUpBytes = kTotalsAt + 256u;
+            constexpr VkDeviceSize kBladeBytes = VkDeviceSize(kBladeCap) * 4u * sizeof(Vertex), kIndexBytes = VkDeviceSize(kBladeCap) * 6u * 4u;
+            static_assert(kGroundsAt % 256u == 0u && kWorkAt % 256u == 0u && kTotalsAt % 256u == 0u, "the parts' offsets");
+            struct Slot
+            {
+                Buffer up;                   // (the triangles, the grounds, the threads' work, b0: written here, read by the pass)
+                Buffer counts, blades, args; // (the GPU's)
+                Buffer readback;             // (TF_GRASS_GPU_CHECK: the blades and the arguments copied out)
+                VkDescriptorSet set = VK_NULL_HANDLE;
+                std::vector<std::shared_ptr<const Mesh>> checks; // (this frame's CPU blades, by ground)
+                std::vector<uint32_t> workCounts;                // (and its threads)
+                bool checking = false, timed = false;
+            };
+            Slot g_slots[kSlots];
+            Buffer g_indices; // (0 1 2 2 1 3, 4 5 6 6 5 7 ...: a blade's quad)
+            bool g_indicesUp = false;
+            VkDescriptorSetLayout g_setLayout = VK_NULL_HANDLE;
+            VkDescriptorPool g_pool = VK_NULL_HANDLE;
+            VkPipelineLayout g_layout = VK_NULL_HANDLE;
+            VkPipeline g_pipelines[3] = {};
+            VkQueryPool g_stamps = VK_NULL_HANDLE;
+            std::atomic<bool> g_ready{false};
+            std::unordered_map<uint64_t, uint32_t> g_grounds; // (this frame's grounds, by their mesh's id: their arguments' place)
+            uint64_t g_frames = 0, g_groundsAll = 0, g_tris = 0, g_trisIn = 0, g_work = 0, g_dropped = 0, g_gpuTimed = 0;
+            double g_gpuMs = 0.0, g_gpuMsMax = 0.0;
+
+            bool gpuBuffer(Buffer &b, VkDeviceSize size, VkBufferUsageFlags usage)
+            {
+                b = Buffer{};
+                VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+                bi.size = size;
+                bi.usage = usage;
+                bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                VmaAllocationCreateInfo ac{};
+                ac.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                ac.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+                if (!ok(vmaCreateBuffer(g.vma, &bi, &ac, &b.buffer, &b.alloc, nullptr), "vmaCreateBuffer (the grass)"))
+                {
+                    b = Buffer{};
+                    return false;
+                }
+                b.size = size;
+                return true;
+            }
+
+            bool make()
+            {
+                const VkPhysicalDeviceLimits &lim = g.props.limits;
+                if (!g.canDraw || !g.compute || lim.maxComputeWorkGroupInvocations < 1024u || lim.maxComputeWorkGroupSize[0] < 1024u ||
+                    lim.maxComputeSharedMemorySize < 4096u || lim.maxStorageBufferRange < kBladeBytes)
+                {
+                    std::fprintf(stderr, "[vulkan] grass on the GPU: this GPU's compute cannot run the pass - the blades stay the CPU's\n");
+                    return false;
+                }
+                // The bindings (bake_spirv's shifts: b at 0, t at 10, u at 30): its counts (b0), the triangles, grounds and work
+                // (t0 - t2), the counts, blades and arguments (u0 - u2).
+                VkDescriptorSetLayoutBinding b[7]{};
+                const uint32_t at[7] = {0u, 10u, 11u, 12u, 30u, 31u, 32u};
+                for (int k = 0; k < 7; ++k)
+                    b[k] = {at[k], k == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+                VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+                li.bindingCount = 7u;
+                li.pBindings = b;
+                VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                pi.setLayoutCount = 1u;
+                pi.pSetLayouts = &g_setLayout;
+                const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSlots}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6u * kSlots}};
+                VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+                di.maxSets = kSlots;
+                di.poolSizeCount = 2u;
+                di.pPoolSizes = sizes;
+                if (!ok(vkCreateDescriptorSetLayout(g.device, &li, nullptr, &g_setLayout), "vkCreateDescriptorSetLayout (the grass)") ||
+                    !ok(vkCreatePipelineLayout(g.device, &pi, nullptr, &g_layout), "vkCreatePipelineLayout (the grass)") ||
+                    !ok(vkCreateDescriptorPool(g.device, &di, nullptr, &g_pool), "vkCreateDescriptorPool (the grass)"))
+                    return false;
+                const bool exact = g.float64 && !std::getenv("TF_GRASS_GPU_FLOATDIV");
+                const shaders::Defines defines = exact ? shaders::Defines{{"EXACT_DIV", "1"}} : shaders::Defines{};
+                const char *const entries[3] = {"CsCount", "CsScan", "CsWrite"};
+                for (int k = 0; k < 3; ++k)
+                {
+                    Shader s;
+                    if (!makeShader(s, hlsl::kGrassShader, sizeof(hlsl::kGrassShader) - 1u, entries[k], "cs_6_0", defines))
+                        return false;
+                    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+                    ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+                    ci.stage.module = s.module;
+                    ci.stage.pName = entries[k];
+                    ci.layout = g_layout;
+                    const bool made = ok(vkCreateComputePipelines(g.device, g.cache, 1u, &ci, nullptr, &g_pipelines[k]), "vkCreateComputePipelines");
+                    vkDestroyShaderModule(g.device, s.module, nullptr);
+                    if (!made)
+                        return false;
+                    g_pipelinesMade.fetch_add(1u, std::memory_order_relaxed);
+                }
+                const bool check = std::getenv("TF_GRASS_GPU_CHECK") != nullptr;
+                const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, out = check ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0u;
+                if (!gpuBuffer(g_indices, kIndexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+                    return false;
+                for (Slot &s : g_slots)
+                {
+                    if (!makeBuffer(s.up, kUpBytes, storage | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, false) ||
+                        !gpuBuffer(s.counts, (VkDeviceSize(kWorkCap) + 1u) * 4u, storage) ||
+                        !gpuBuffer(s.blades, kBladeBytes, storage | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | out) ||
+                        !gpuBuffer(s.args, VkDeviceSize(kGroundCap) * kArgBytes, storage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | out) ||
+                        (check && !makeBuffer(s.readback, kBladeBytes + VkDeviceSize(kGroundCap) * kArgBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)))
+                        return false;
+                    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                    ai.descriptorPool = g_pool;
+                    ai.descriptorSetCount = 1u;
+                    ai.pSetLayouts = &g_setLayout;
+                    if (!ok(vkAllocateDescriptorSets(g.device, &ai, &s.set), "vkAllocateDescriptorSets (the grass)"))
+                        return false;
+                    const VkDescriptorBufferInfo info[7] = {{s.up.buffer, kTotalsAt, 16u},
+                                                            {s.up.buffer, 0u, kGroundsAt},
+                                                            {s.up.buffer, kGroundsAt, kWorkAt - kGroundsAt},
+                                                            {s.up.buffer, kWorkAt, kTotalsAt - kWorkAt},
+                                                            {s.counts.buffer, 0u, VK_WHOLE_SIZE},
+                                                            {s.blades.buffer, 0u, VK_WHOLE_SIZE},
+                                                            {s.args.buffer, 0u, VK_WHOLE_SIZE}};
+                    VkWriteDescriptorSet w[7]{};
+                    for (int k = 0; k < 7; ++k)
+                    {
+                        w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                        w[k].dstSet = s.set;
+                        w[k].dstBinding = at[k];
+                        w[k].descriptorCount = 1u;
+                        w[k].descriptorType = b[k].descriptorType;
+                        w[k].pBufferInfo = &info[k];
+                    }
+                    vkUpdateDescriptorSets(g.device, 7u, w, 0u, nullptr);
+                }
+                if (g.timestampBits)
+                {
+                    VkQueryPoolCreateInfo qp{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                    qp.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                    qp.queryCount = kSlots * 2u;
+                    if (!ok(vkCreateQueryPool(g.device, &qp, nullptr, &g_stamps), "vkCreateQueryPool (the grass)"))
+                        g_stamps = VK_NULL_HANDLE;
+                }
+                std::fprintf(stderr, "[vulkan] grass on the GPU: ready (its divisions %s; room for %u blades, %u triangles a frame)\n",
+                             exact ? "in double, as the CPU's" : "in float", kBladeCap, kTriCap);
+                return true;
+            }
+
+            void start()
+            {
+                if (envIs("TF_GRASS_GPU", "0") || !g.canDraw)
+                    return;
+                std::thread([] {
+                    if (make())
+                        g_ready.store(true, std::memory_order_release);
+                }).detach();
+            }
+
+            // The frame's grounds grown: on its upload list, before any draw.
+            void record(const Frame &input)
+            {
+                g_grounds.clear();
+                if (!g_ready.load(std::memory_order_acquire))
+                    return;
+                Slot &s = g_slots[g.slot];
+                s.checks.clear();
+                s.workCounts.clear();
+                s.checking = false;
+                if (s.timed)
+                {
+                    // (this slot's last pass: its frame done - finishSlot waited for it)
+                    s.timed = false;
+                    uint64_t t[2] = {};
+                    if (vkGetQueryPoolResults(g.device, g_stamps, g.slot * 2u, 2u, sizeof(t), t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                    {
+                        const uint64_t mask = g.timestampBits >= 64u ? ~0ull : (1ull << g.timestampBits) - 1ull;
+                        const double ms = static_cast<double>(((t[1] & mask) - (t[0] & mask)) & mask) * static_cast<double>(g.props.limits.timestampPeriod) / 1.0e6;
+                        if (ms > 0.0 && ms < 1000.0)
+                        {
+                            g_gpuMs += ms;
+                            g_gpuMsMax = std::max(g_gpuMsMax, ms);
+                            ++g_gpuTimed;
+                        }
+                    }
+                }
+                Records r;
+                r.tris = reinterpret_cast<TriRec *>(s.up.mapped);
+                r.grounds = reinterpret_cast<GroundRec *>(s.up.mapped + kGroundsAt);
+                r.work = reinterpret_cast<uint32_t *>(s.up.mapped + kWorkAt);
+                for (const Draw &d : input.draws)
+                {
+                    if (!d.mesh || !d.mesh->gpuGrass || g_grounds.count(d.mesh->id))
+                        continue;
+                    const GpuGrass &gg = *d.mesh->gpuGrass;
+                    const uint32_t gi = r.groundCount, work0 = r.workCount;
+                    if (!addGround(gg, r))
+                    {
+                        ++g_dropped;
+                        continue; // (not drawn: more grass than the pass's room - counted in its line)
+                    }
+                    if (r.workCount == work0 && !gg.cpu)
+                    {
+                        --r.groundCount; // (no blade to give: neither grown nor drawn)
+                        continue;
+                    }
+                    g_grounds[d.mesh->id] = gi;
+                    if (gg.cpu)
+                    {
+                        s.checks.resize(gi + 1u);
+                        s.checks[gi] = gg.cpu;
+                        s.workCounts.resize(gi + 1u);
+                        s.workCounts[gi] = r.workCount - work0;
+                        s.checking = s.readback.mapped != nullptr;
+                    }
+                }
+                if (r.groundCount == 0u)
+                    return;
+                const VkCommandBuffer u = upList();
+                if (!u)
+                {
+                    g_grounds.clear();
+                    return;
+                }
+                ++g_frames;
+                g_groundsAll += r.groundCount;
+                g_tris += r.triCount;
+                g_trisIn += r.trisIn;
+                g_work += r.workCount;
+                const uint32_t totals[4] = {r.workCount, r.groundCount, kBladeCap, 0u};
+                std::memcpy(s.up.mapped + kTotalsAt, totals, sizeof(totals));
+                auto barrier = [u](VkPipelineStageFlags from, VkAccessFlags wrote, VkPipelineStageFlags to, VkAccessFlags reads) {
+                    VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    m.srcAccessMask = wrote;
+                    m.dstAccessMask = reads;
+                    vkCmdPipelineBarrier(u, from, to, 0, 1, &m, 0, nullptr, 0, nullptr);
+                };
+                if (!g_indicesUp)
+                {
+                    std::vector<uint32_t> ix(size_t(kBladeCap) * 6u);
+                    writeIndices(ix.data());
+                    VkBuffer from = VK_NULL_HANDLE;
+                    VkDeviceSize offset = 0;
+                    if (!stage(ix.data(), static_cast<size_t>(kIndexBytes), from, offset))
+                    {
+                        g_grounds.clear();
+                        return;
+                    }
+                    const VkBufferCopy copy{offset, 0u, kIndexBytes};
+                    vkCmdCopyBuffer(u, from, g_indices.buffer, 1u, &copy);
+                    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_INDEX_READ_BIT);
+                    g_indicesUp = true;
+                }
+                if (g_stamps)
+                {
+                    vkCmdResetQueryPool(u, g_stamps, g.slot * 2u, 2u);
+                    vkCmdWriteTimestamp(u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, g_stamps, g.slot * 2u);
+                }
+                constexpr VkPipelineStageFlags kCs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+                constexpr VkAccessFlags kWrote = VK_ACCESS_SHADER_WRITE_BIT, kBoth = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                vkCmdBindDescriptorSets(u, VK_PIPELINE_BIND_POINT_COMPUTE, g_layout, 0u, 1u, &s.set, 0u, nullptr);
+                vkCmdBindPipeline(u, VK_PIPELINE_BIND_POINT_COMPUTE, g_pipelines[0]);
+                vkCmdDispatch(u, (r.workCount + 63u) / 64u, 1u, 1u);
+                barrier(kCs, kWrote, kCs, kBoth);
+                vkCmdBindPipeline(u, VK_PIPELINE_BIND_POINT_COMPUTE, g_pipelines[1]);
+                vkCmdDispatch(u, 1u, 1u, 1u);
+                barrier(kCs, kWrote, kCs, kBoth);
+                vkCmdBindPipeline(u, VK_PIPELINE_BIND_POINT_COMPUTE, g_pipelines[2]);
+                vkCmdDispatch(u, (r.workCount + 63u) / 64u, 1u, 1u);
+                barrier(kCs, kWrote, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+                if (g_stamps)
+                {
+                    vkCmdWriteTimestamp(u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, g_stamps, g.slot * 2u + 1u);
+                    s.timed = true;
+                }
+                if (s.checking)
+                {
+                    const VkBufferCopy all{0u, 0u, kBladeBytes}, args{0u, kBladeBytes, VkDeviceSize(r.groundCount) * kArgBytes};
+                    vkCmdCopyBuffer(u, s.blades.buffer, s.readback.buffer, 1u, &all);
+                    vkCmdCopyBuffer(u, s.args.buffer, s.readback.buffer, 1u, &args);
+                    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+                }
+                static auto since = Clock::now();
+                if (Clock::now() - since > std::chrono::seconds(10))
+                {
+                    const double n = static_cast<double>(std::max<uint64_t>(1u, g_frames));
+                    std::fprintf(stderr, "[vulkan] grass on the GPU: %llu frames, %.1f grounds, %.0f of %.0f triangles and %.0f threads a frame; the pass %.3f ms of GPU time a frame, %.3f at worst%s\n",
+                                 static_cast<unsigned long long>(g_frames), static_cast<double>(g_groundsAll) / n, static_cast<double>(g_tris) / n,
+                                 static_cast<double>(g_trisIn) / n, static_cast<double>(g_work) / n, g_gpuMs / static_cast<double>(std::max<uint64_t>(1u, g_gpuTimed)),
+                                 g_gpuMsMax, g_dropped ? " - some grounds left out: no room" : "");
+                    g_frames = g_groundsAll = g_tris = g_trisIn = g_work = g_dropped = g_gpuTimed = 0;
+                    g_gpuMs = g_gpuMsMax = 0.0;
+                    since = Clock::now();
+                }
+            }
+
+            // (TF_GRASS_GPU_CHECK) A checked frame's blades, its slot's frame done, against the CPU's.
+            void check(uint32_t slot)
+            {
+                Slot &s = g_slots[slot];
+                if (!s.checking || g.inFlight[slot])
+                    return;
+                s.checking = false;
+                compare(reinterpret_cast<const Vertex *>(s.readback.mapped), reinterpret_cast<const uint32_t *>(s.readback.mapped + kBladeBytes), s.checks,
+                        s.workCounts);
+            }
+        }
+
         // ---- the device ----------------------------------------------------------------------------------------------
         class VulkanDevice final : public gfx::Device
         {
@@ -2649,6 +2975,7 @@ namespace nr::vulkan
                 g.tex[0] = g.tex[1] = g.tex[2] = 0u;
                 g.b0 = 0u;
                 g.vb = g.ib = Stream{};
+                g.instanceFirst = 0u;
                 g.vbB = Stream{g.ringRead, g.ringBase[2] + static_cast<uint64_t>(s) * kRingBytes[2], 0u};
                 g.boundPipeline = VK_NULL_HANDLE;
                 g.boundHasStreams = false;
@@ -2954,8 +3281,9 @@ namespace nr::vulkan
                 }
                 else
                     ++g.notPresented;
-                if (end.waitForGpu || shotRead)
+                if (end.waitForGpu || shotRead || grassgpu::g_slots[s].checking)
                     finishSlot(s);
+                grassgpu::check(s);
                 if (shotRead)
                 {
                     gfx::Readback rb;
@@ -3542,9 +3870,27 @@ namespace nr::vulkan
                     ++g.drawsThisFrame;
                 }
             }
-            void drawIndirect(uint64_t, uint32_t) override {}  // (the GPU grass: milestone 4 - grassGpuReady() is false)
-            void growGrass(const Frame &) override {}
-            bool grassMesh(uint64_t) override { return false; }
+            // --- the GPU grass (grassgpu): a ground's stretch of the frame's blades, by the arguments its pass wrote ---
+            void drawIndirect(uint64_t groundMeshId, uint32_t firstInstance) override
+            {
+                const auto it = grassgpu::g_grounds.find(groundMeshId);
+                if (it == grassgpu::g_grounds.end())
+                    return;
+                const grassgpu::Slot &s = grassgpu::g_slots[g.slot];
+                g.vb = Stream{s.blades.buffer, 0u, sizeof(Vertex)};
+                g.ib = Stream{grassgpu::g_indices.buffer, 0u, 4u};
+                g.instanceFirst = firstInstance;
+                g.streamsDirty = g.indexDirty = true;
+                if (flush(true))
+                {
+                    vkCmdDrawIndexedIndirect(g.cmd[g.slot], s.args.buffer, VkDeviceSize(it->second) * grasspass::kArgBytes, 1u, grasspass::kArgBytes);
+                    ++g.drawsThisFrame;
+                }
+                g.instanceFirst = 0u; // (the instance stream back at the ring's start for the next draw)
+                g.streamsDirty = true;
+            }
+            void growGrass(const Frame &frame) override { grassgpu::record(frame); }
+            bool grassMesh(uint64_t groundMeshId) override { return grassgpu::g_grounds.count(groundMeshId) != 0; }
 
             // --- copies ---
             void copyWhole(gfx::TargetId dst, gfx::TargetId src) override
@@ -3810,7 +4156,8 @@ namespace nr::vulkan
                 if (g.streamsDirty && g.boundHasStreams)
                 {
                     const VkBuffer buffers[3] = {g.vb.buffer ? g.vb.buffer : g.ringRead, g.ringRead, g.vbB.buffer ? g.vbB.buffer : g.ringRead};
-                    const VkDeviceSize offsets[3] = {g.vb.buffer ? g.vb.offset : 0u, g.ringBase[1], g.vbB.offset};
+                    const VkDeviceSize offsets[3] = {g.vb.buffer ? g.vb.offset : 0u,
+                                                     g.ringBase[1] + static_cast<uint64_t>(g.instanceFirst) * frame::kInstanceStride, g.vbB.offset};
                     const VkDeviceSize strides[3] = {g.vb.buffer ? g.vb.stride : sizeof(Vertex), frame::kInstanceStride, g.vbB.stride};
                     // (the same streams as the list has - a mesh drawn again, a pipeline changed between - left as they are)
                     if (std::memcmp(buffers, g.boundBuffers, sizeof(buffers)) != 0 || std::memcmp(offsets, g.boundOffsets, sizeof(offsets)) != 0 ||
@@ -3870,7 +4217,7 @@ namespace nr::vulkan
                 return (alone() || vk::window::on()) && g_starting.load(std::memory_order_acquire) == 2 && g.ready && g.canDraw && !g_lost.load(std::memory_order_relaxed);
             }
             bool deviceLost() override { return g_lost.load(std::memory_order_relaxed); }
-            bool grassGpuReady() override { return false; }
+            bool grassGpuReady() override { return grassgpu::g_ready.load(std::memory_order_acquire) && !g_lost.load(std::memory_order_relaxed); }
 
             double waitForFrameSlot() override
             {
@@ -3950,6 +4297,11 @@ namespace nr::vulkan
             bool latestWindowPicture(WindowPicture &out) override
             {
                 return vk::window::on() && vk::window::latest(out.texture, out.width, out.height, out.serial, out.has3D, out.tick, out.dueNs, out.readyNs);
+            }
+            bool upscaleWindowPicture(unsigned int texture, const float src[4], int outWidth, int outHeight, float sharpness, bool stretched,
+                                      unsigned int &out) override
+            {
+                return vk::window::on() && vk::window::upscale(texture, src, outWidth, outHeight, sharpness, stretched, out);
             }
 
 #if defined(__linux__)

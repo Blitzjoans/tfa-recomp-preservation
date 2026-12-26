@@ -194,12 +194,15 @@ namespace small_crosshair
             thick = std::max(1.5f, thick * std::sqrt(k));
             gap = std::max(2.0f, gap * k);
         }
+        // (The Crosshair gap row's multiple, on whatever the size made of it; 1, the default: as before. At 0 the bars meet the dot.)
+        gap = std::max(thick * 0.5f, gap * crosshair_row::gap());
         const float outline = addOn ? std::max(1.5f, thick * 0.8f) : std::max(1.0f, thick * 0.5f);
         const Color fill{240, 246, 255, 235};
         bar(x - thick * 0.5f, y - gap - length, thick, length, outline, fill, edge); // up
         bar(x - thick * 0.5f, y + gap, thick, length, outline, fill, edge);          // down
         bar(x - gap - length, y - thick * 0.5f, length, thick, outline, fill, edge); // left
         bar(x + gap, y - thick * 0.5f, length, thick, outline, fill, edge);          // right
-        bar(x - thick * 0.5f, y - thick * 0.5f, thick, thick, outline * 0.6f, fill, edge);
+        if (crosshair_row::dot())
+            bar(x - thick * 0.5f, y - thick * 0.5f, thick, thick, outline * 0.6f, fill, edge);
     }
 }

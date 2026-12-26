@@ -84,6 +84,11 @@ namespace nr::vk::window
     // size and serial: false when there is none (yet, or the device lost).
     bool latest(unsigned int &texture, int &width, int &height, uint64_t &serial, bool &has3D, uint64_t &tick, int64_t &dueNs,
                 int64_t &readyNs);
+    // FSR 1 (TODO 295) on the picture latest() just gave (`texture`): asked here, its two passes - EASU into a picture of
+    // outWidth x outHeight, RCAS from it into a second one - recorded before the window's drawing (the HLSL of
+    // nr_swapchain.cpp, as Direct3D 12's window draws in GLSL). `out`: the second picture as a texture, read 1:1 or bilinear
+    // (`stretched`: the output held to fewer lines than the window's). False: not done.
+    bool upscale(unsigned int texture, const float src[4], int outWidth, int outHeight, float sharpness, bool stretched, unsigned int &out);
     // Waits until a picture newer than `serial` is published, or until `untilNs` (steady clock): true when one is. lastNs:
     // when the last one was.
     bool waitNewer(uint64_t serial, int64_t untilNs, int64_t &lastNs);

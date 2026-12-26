@@ -136,6 +136,11 @@ namespace nr
         // (the newest; each window picture asks), not as shared textures or CPU pixels. Direct3D 12: never.
         virtual bool presentsWindow() { return false; }
         virtual bool latestWindowPicture(WindowPicture &) { return false; }
+        // (TODO 295) FSR 1 on the window picture just taken (its `texture`): its source rect (x, y, w, h in pixels) enlarged
+        // to outWidth x outHeight (EASU + RCAS, `sharpness` = 2 ^ -stops) before the window draws; `out` is the result as a
+        // texture for DrawTexturePro, read 1:1 - or, `stretched`, bilinear. False: not done (the window's own stretch).
+        virtual bool upscaleWindowPicture(unsigned int /*texture*/, const float /*src*/[4], int /*outWidth*/, int /*outHeight*/, float /*sharpness*/,
+                                          bool /*stretched*/, unsigned int & /*out*/) { return false; }
 
         // ---- settings (any thread, from the next frame) ----
 #if defined(__linux__)

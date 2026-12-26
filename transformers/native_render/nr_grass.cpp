@@ -17,6 +17,7 @@
 // corner, a prefix sum, a vertex shader making the quads).
 #include "nr_types.h"
 
+#include "nr_grassgpu.h"
 #include "nr_install.h"
 
 #include <algorithm>
@@ -168,6 +169,127 @@ namespace nr
                     tufts(g, q, area2 * 0.25f, 2.0f, depth + 1);
             }
         }
+    }
+
+    // ---- grassgpu: what the GPU's pass has to do, worked out here (nr_grassgpu.h) ----
+    namespace
+    {
+        // A node (the triangle, or a part of it) as `tufts` above sees it: its three corners' packets, whether it splits.
+        // False: wholly outside the view.
+        bool nodeOf(const Qword *block, const Corner t[3], float area2, float sub, float thin, int packets[3], bool &split)
+        {
+            packets[0] = packets[1] = packets[2] = 0;
+            split = false;
+            if ((outside(block, t[0].p) & outside(block, t[1].p) & outside(block, t[2].p)) != 0u)
+                return false;
+            const float *q23 = block[23].v;
+            for (int k = 0; k < 3; ++k)
+            {
+                const Corner &c = t[(k + 2) % 3];
+                float n = std::trunc(q23[2] * c.density * area2) / (1.0f + thin * std::max(c.p[3] - q23[0], 0.0f));
+                n -= sub;
+                const float capped = std::min(n, 8.0f);
+                packets[k] = static_cast<int>(std::trunc(std::max(capped, 0.0f)));
+                const float excess = n - capped;
+                const float frac = excess == 0.0f ? n - std::trunc(n) : 0.0f;
+                split = split || excess != 0.0f;
+                if (frac > 0.1f && packets[k] < 8)
+                    ++packets[k]; // (the part-packet)
+            }
+            return true;
+        }
+
+        void quartersOf(const Corner t[3], Corner quarters[4][3])
+        {
+            const Corner m01 = mid(t[0], t[1]), m12 = mid(t[1], t[2]), m02 = mid(t[0], t[2]);
+            const Corner q[4][3] = {{m12, m01, m02}, {t[0], m01, m02}, {m01, t[1], m12}, {m02, m12, t[2]}};
+            std::memcpy(quarters, q, sizeof(q));
+        }
+    }
+
+    bool grasspass::addGround(const GpuGrass &gg, Records &r)
+    {
+        const Mesh &ground = *gg.ground;
+        if (r.groundCount >= kGroundCap)
+            return false;
+        const float *m = gg.block[3].v; // q3-q6: field A's matrix
+        const uint32_t tri0 = r.triCount, work0 = r.workCount;
+        for (size_t i = 0; i + 2 < ground.indices.size(); i += 3)
+        {
+            const uint32_t i0 = ground.indices[i], i1 = ground.indices[i + 1], i2 = ground.indices[i + 2];
+            if (i0 >= ground.vertices.size() || i1 >= ground.vertices.size() || i2 >= ground.vertices.size())
+                continue;
+            ++r.trisIn;
+            const Vertex *v[3] = {&ground.vertices[i0], &ground.vertices[i1], &ground.vertices[i2]};
+            // (grassBlades' area and corners, in its own steps)
+            const float ax = v[0]->x - v[2]->x, ay = v[0]->y - v[2]->y, az = v[0]->z - v[2]->z;
+            const float bx = v[1]->x - v[2]->x, by = v[1]->y - v[2]->y, bz = v[1]->z - v[2]->z;
+            const float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+            const float area2 = std::sqrt(cx * cx + cy * cy + cz * cz);
+            Corner t[3];
+            for (int k = 0; k < 3; ++k)
+            {
+                for (int q = 0; q < 4; ++q)
+                    t[k].p[q] = m[q] * v[k]->x + m[4 + q] * v[k]->y + m[8 + q] * v[k]->z + m[12 + q];
+                t[k].rgb[0] = t[k].rgb[1] = t[k].rgb[2] = 0.0f; // (not needed here)
+                t[k].density = static_cast<float>((v[k]->colour >> 24) & 0x7Fu) / 127.0f;
+            }
+            int packets[3];
+            bool split = false;
+            if (!nodeOf(gg.block, t, area2, 0.0f, gg.thinning, packets, split) || (!split && packets[0] + packets[1] + packets[2] == 0))
+                continue;
+            if (r.triCount >= kTriCap || r.workCount + 44u > kWorkCap)
+            {
+                r.triCount = tri0;
+                r.workCount = work0;
+                return false;
+            }
+            const uint32_t key = r.triCount << 6;
+            for (uint32_t k = 0; k < 3u; ++k)
+                for (int p = 0; p < packets[k]; ++p)
+                    r.work[r.workCount++] = key | (8u * k + static_cast<uint32_t>(p));
+            if (split)
+            {
+                Corner q[4][3], q2[4][3];
+                quartersOf(t, q);
+                for (uint32_t c = 0; c < 4u; ++c)
+                {
+                    bool splitQ = false;
+                    if (!nodeOf(gg.block, q[c], area2 * 0.25f, 2.0f, gg.thinning, packets, splitQ))
+                        continue;
+                    if (packets[0] + packets[1] + packets[2] != 0)
+                        r.work[r.workCount++] = key | (24u + 5u * c);
+                    if (!splitQ)
+                        continue;
+                    quartersOf(q[c], q2);
+                    for (uint32_t j = 0; j < 4u; ++j)
+                    {
+                        bool splitQ2 = false;
+                        if (nodeOf(gg.block, q2[j], area2 * 0.25f * 0.25f, 2.0f, gg.thinning, packets, splitQ2) &&
+                            (splitQ2 || packets[0] + packets[1] + packets[2] != 0))
+                            r.work[r.workCount++] = key | (25u + 5u * c + j);
+                    }
+                }
+            }
+            TriRec &o = r.tris[r.triCount++];
+            o.p0[0] = v[0]->x, o.p0[1] = v[0]->y, o.p0[2] = v[0]->z, o.c0 = v[0]->colour;
+            o.p1[0] = v[1]->x, o.p1[1] = v[1]->y, o.p1[2] = v[1]->z, o.c1 = v[1]->colour;
+            o.p2[0] = v[2]->x, o.p2[1] = v[2]->y, o.p2[2] = v[2]->z, o.c2 = v[2]->colour;
+            o.area2 = area2;
+            o.ground = r.groundCount;
+        }
+        GroundRec &gr = r.grounds[r.groundCount++];
+        std::memcpy(gr.m, gg.block[3].v, 64u);
+        std::memcpy(gr.b0, gg.block[0].v, 16u);
+        std::memcpy(gr.b1, gg.block[1].v, 16u);
+        std::memcpy(gr.b2, gg.block[2].v, 16u);
+        std::memcpy(gr.q23, gg.block[23].v, 16u);
+        std::memcpy(gr.pts, gg.block[24].v, sizeof(gr.pts));
+        gr.thin = gg.thinning;
+        gr.firstWork = work0;
+        gr.workCount = r.workCount - work0;
+        gr.pad = 0u;
+        return true;
     }
 
     void setGrassReach(float factor) { g_grassReach.store(std::max(1.0f, factor), std::memory_order_relaxed); }

@@ -43,6 +43,7 @@
 #include "static_aim.h"
 #include "crisp_text.h"
 #include "crosshair_row.h"
+#include "play_mode.h" // (the PS2 mode keeps the console's tree change)
 #include "sound_nodes.h"
 #include "sound_trace.h"
 #include "sirens_trace.h"
@@ -6784,11 +6785,12 @@ namespace
     void forestDiagLeaf(uint8_t *rdram, R5900Context *ctx);
     PS2Runtime::RecompiledFunction g_fdSecondary = nullptr, g_fdLod = nullptr, g_fdLevel = nullptr, g_fdAfterDraw = nullptr;
     // (inside the drawing: from 0x429510's entry to ecoQuadtree::Render's next call, 0x241600 - the drawing may stop at
-    // a checkpoint and go on later, outside ecoTimed's count)
+    // a checkpoint and go on later, outside ecoTimed's count) The renderer is told as well: these draws are the forest's.
     bool g_fdInDraw = false;
     void forestDiagAfterDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g_fdInDraw = false;
+        nr::setForestDrawing(false);
         g_fdAfterDraw(rdram, ctx, runtime);
     }
     void forestDiagSecondary(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
@@ -6810,8 +6812,11 @@ namespace
         const auto start = std::chrono::steady_clock::now();
         if (Which == 0 && g_forestDiag && ctx->pc == TF_GA(0x00430190u)) // (not a resumed call)
             forestDiagLeaf(rdram, ctx);
-        if (Which == 1 && g_forestDiag && ctx->pc == TF_GA(0x00429510u))
-            g_fdInDraw = true;
+        if (Which == 1 && ctx->pc == TF_GA(0x00429510u))
+        {
+            g_fdInDraw = g_forestDiag;
+            nr::setForestDrawing(g_fdAfterDraw != nullptr);
+        }
         g_forestDepth += Which;
         (Which == 0 ? g_ecoLeafTrees : g_ecoDraw)(rdram, ctx, runtime);
         g_forestDepth -= Which;
@@ -7598,10 +7603,96 @@ namespace
     std::unordered_set<uint64_t> g_trunkGiven; // (the keys of the trees TF_FOREST_TRUNK_LEAVES gave layout 1)
     PS2Runtime::RecompiledFunction g_trunkSort = nullptr;
     uint32_t g_trunkSoftened = 0u;
+    // The F1 row "Tree change" (TF_TREE_DITHER): Dithered, the PC mode's. The console's hand-over shows the picture through
+    // the whole 3D tree first and then fades the tree out by its alpha: with "3D to the edge" all in the outer seventh of the
+    // reach, where the leaves (their alpha test fails under half strength) go at once and little of a fade is left to see;
+    // and the trees that change nearer - the trunk-only ones at the console's own reach, those made late (the 32 a frame,
+    // the cap) - had none. Dithered, one share does both: the picture has `share` of the pixels, the 3D tree the others
+    // (nr_frame.cpp ditherTree), from kDitherFrom to where a tree is made 3D and dropped (the hysteresis; a trunk-only
+    // tree's swap), and a tree that was a picture on screen and is made 3D late comes in over kDitherSeconds of the
+    // forest's clock. Written into the drawing's records as the trunks' cross-fade is, so the game's distances, its
+    // instances and its order are its own. Tests: TF_TREE_DITHER_BAND=<share of the reach> (the band's width),
+    // TF_TREE_DITHER_HOLD=<share> (every tree held at that share).
+    std::atomic<bool> g_treeDitherOn{false};
+    constexpr float kDitherBand = 0.25f;
+    constexpr double kDitherSeconds = 0.35;
+    std::unordered_map<uint64_t, double> g_treeAsPicture; // (asked for as 3D and left a picture for now: when last)
+    std::unordered_map<uint64_t, double> g_treeMadeLate;  // (made 3D right after that: when)
+    void treeLeftPicture(const uint8_t *rdram, uint32_t candidate)
+    {
+        if (g_treeDitherOn.load(std::memory_order_relaxed) && g_treeAsPicture.size() < 8192u)
+            g_treeAsPicture[ecoKey(rdram, candidate + kEcoCandidateKey)] = g_forestClock;
+    }
+    void treeMade3D(const uint8_t *rdram, uint32_t candidate)
+    {
+        if (g_treeAsPicture.empty())
+            return;
+        const auto e = g_treeAsPicture.find(ecoKey(rdram, candidate + kEcoCandidateKey));
+        if (e == g_treeAsPicture.end())
+            return;
+        if (g_forestClock - e->second < 0.25)
+            g_treeMadeLate[e->first] = g_forestClock;
+        g_treeAsPicture.erase(e);
+    }
+    void treeDitherFrame() // (each frame of the forest: what is over forgotten)
+    {
+        for (auto e = g_treeAsPicture.begin(); e != g_treeAsPicture.end();)
+            e = g_forestClock - e->second > 0.25 || g_forestClock < e->second ? g_treeAsPicture.erase(e) : std::next(e);
+        for (auto e = g_treeMadeLate.begin(); e != g_treeMadeLate.end();)
+            e = g_forestClock - e->second > kDitherSeconds || g_forestClock < e->second ? g_treeMadeLate.erase(e) : std::next(e);
+    }
+    uint32_t g_treesDithered = 0u, g_treesDitheredLate = 0u;
+    void ditherTrees(uint8_t *rdram, uint32_t from, uint32_t to)
+    {
+        static const float band = [] { const char *e = std::getenv("TF_TREE_DITHER_BAND"); return e && *e ? std::clamp(static_cast<float>(std::atof(e)), 0.02f, 0.9f) : kDitherBand; }();
+        static const float hold = [] { const char *e = std::getenv("TF_TREE_DITHER_HOLD"); return e && *e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : -1.0f; }();
+        const float far0 = ecoLoadFloat(rdram, kEcoFar0), far1Word = ecoLoadFloat(rdram, kEcoFar1Word);
+        if (!(far0 > 0.0f))
+            return;
+        for (uint32_t at = from; at < to; at += 4u)
+        {
+            const uint32_t rec = ecoLoadWord(rdram, at);
+            if (rec < 0x00100000u || rec >= PS2_RAM_SIZE - 0x60u)
+                continue;
+            const uint32_t node = ecoLoadWord(rdram, rec + 8u) - 0x20u;
+            if (node < 0x00100000u || node >= PS2_RAM_SIZE - 0x120u)
+                continue;
+            const float f = ecoLoadFloat(rdram, rec + 4u);
+            float place = f / far0, edge = std::clamp(g_forestHysteresis, 0.5f, 1.0f);
+            if (const float console = ecoTrunkOnlyConsoleReach(rdram, node + kEcoNodePosition); console > 0.0f)
+            {
+                place = ecoDistance(rdram, node + kEcoNodePosition) / console;
+                edge = g_trunkSwap.load(std::memory_order_relaxed);
+            }
+            float share = std::clamp((place - (edge - band)) / band, 0.0f, 1.0f);
+            if (!g_treeMadeLate.empty())
+                if (const auto e = g_treeMadeLate.find(ecoKey(rdram, node + kEcoNodeKey)); e != g_treeMadeLate.end())
+                {
+                    const float late = 1.0f - static_cast<float>(std::clamp((g_forestClock - e->second) / kDitherSeconds, 0.0, 1.0));
+                    g_treesDitheredLate += late > share ? 1u : 0u;
+                    share = std::max(share, late);
+                }
+            if (hold >= 0.0f)
+                share = hold;
+            // (the strength the game gave it: the far fade, taken back out, times what fades a tree near the camera - kept)
+            const float fadeNow = far0 > far1Word ? std::clamp((far0 - f) / (far0 - far1Word), 0.0f, 1.0f) : 1.0f;
+            float strength = fadeNow > 0.0f ? ecoLoadFloat(rdram, rec + 0x10u) / fadeNow * (1.0f - share) : 0.0f;
+            std::memcpy(rdram + rec + 0x10u, &strength, sizeof(strength));
+            rdram[rec + 0x0Fu] = static_cast<uint8_t>(std::lround(255.0f * share));
+            g_treesDithered += share > 0.0f && share < 1.0f ? 1u : 0u;
+        }
+    }
     void trunkSort(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t from = getRegU32(ctx, 4), to = getRegU32(ctx, 5), cmp = getRegU32(ctx, 6);
         g_trunkSort(rdram, ctx, runtime);
+        if (g_treeDitherOn.load(std::memory_order_relaxed) && !g_forestOld)
+        {
+            // ("Every tree 3D" has no pictures to change to: its trees keep the level's own fade at the end of the view)
+            if (!g_forestFullNow && cmp == TF_GA(0x0042AA20u) && from >= 0x00100000u && to >= from && to - from <= 0x10000u * 4u && to < PS2_RAM_SIZE)
+                ditherTrees(rdram, from, to);
+            return;
+        }
         if (!g_trunkSoft) // (always hooked: the F1 row turns it on and off)
             return;
         if (cmp != TF_GA(0x0042AA20u) || from < 0x00100000u || to < from || to - from > 0x10000u * 4u || to >= PS2_RAM_SIZE)
@@ -7695,6 +7786,7 @@ namespace
             if (g_forestMadeFrame >= g_forestMakePerFrame || (g_forestMakeGate > 0.0f && d > g_forestMakeGate))
             {
                 g_forestDeferred.push_back(d); // (stays the game's flat tree this frame; asked for again the next)
+                treeLeftPicture(rdram, candidate);
                 ctx->pc = getRegU32(ctx, 31);
                 return;
             }
@@ -7704,12 +7796,16 @@ namespace
             // (the game's own refusal - its compare is ==: a count over the word, after a lower cap, would pass)
             ++g_forestRefused;
             if (!g_forestOld)
+            {
                 g_forestRefusals.push_back({ecoKey(rdram, candidate + kEcoCandidateKey), ecoDistance(rdram, candidate)});
+                treeLeftPicture(rdram, candidate);
+            }
             ctx->pc = getRegU32(ctx, 31);
             return;
         }
         ++g_forestCreated;
         ++g_forestMadeFrame;
+        treeMade3D(rdram, candidate);
         if (madeInside)
             ++g_forestMadeInside;
         if (g_forestDiag)
@@ -8052,6 +8148,10 @@ namespace
                 std::fprintf(stderr, "[forest] trunk-only trees (layout 0) kept as their picture beyond the console's reach: %u held back, %u dropped at it in 2 s\n",
                              g_forestTrunksHeld, g_forestTrunksDropped);
             g_forestTrunksHeld = g_forestTrunksDropped = 0u;
+            if (g_treeDitherOn.load(std::memory_order_relaxed))
+                std::fprintf(stderr, "[forest] tree change: dithered, %u trees part picture part 3D in 2 s (%u of them made late)\n",
+                             g_treesDithered, g_treesDitheredLate);
+            g_treesDithered = g_treesDitheredLate = 0u;
             if (g_trunkSoft) // (the log line)
                 std::fprintf(stderr, "[forest] trunk test: %u draw records softened in 2 s\n", g_trunkSoftened);
             g_trunkSoftened = 0u;
@@ -8096,6 +8196,7 @@ namespace
         else
             g_forestMakeGate = 0.0f;
         g_forestDeferred.clear();
+        treeDitherFrame();
         g_ecoDeleteAll(rdram, ctx, runtime);
     }
 
@@ -8156,6 +8257,12 @@ namespace
             g_forestFps = std::clamp(std::atoi(f), 0, 1000);
         if (const char *full = std::getenv("TF_FOREST_FULL_DETAIL"); full && *full == '1')
             g_forestFull.store(true);
+        {
+            const char *dither = std::getenv("TF_TREE_DITHER");
+            const bool on = dither && *dither ? *dither != '0' : !play_mode::ps2(); // (the PC mode's unless chosen; not the console's)
+            g_treeDitherOn.store(on, std::memory_order_relaxed);
+            nr::setTreeDither(on);
+        }
         if (const char *near = std::getenv("TF_NEAR_TREES"); near && std::strcmp(near, "stay") == 0)
             g_nearTreesStay.store(true); // (TODO 275, setTreeFade)
         if (const char *leaves = std::getenv("TF_FOREST_FULL_LEAVES"); leaves && *leaves)
@@ -8196,9 +8303,9 @@ namespace
                 runtime.registerFunction(0x0026B260u, forestDiagLod);
             if ((g_fdLevel = runtime.lookupFunction(0x00213B30u)) != nullptr)
                 runtime.registerFunction(0x00213B30u, forestDiagLevel);
-            if ((g_fdAfterDraw = runtime.lookupFunction(0x00241600u)) != nullptr)
-                runtime.registerFunction(0x00241600u, forestDiagAfterDraw);
         }
+        if ((g_fdAfterDraw = runtime.lookupFunction(0x00241600u)) != nullptr) // (always: the end of the forest's draws)
+            runtime.registerFunction(0x00241600u, forestDiagAfterDraw);
         if (const char *split = std::getenv("TF_FOREST_SPLIT"); split && *split == '1')
         {
             g_layoutRender = runtime.lookupFunction(TF_GA(0x004332A0u));
@@ -10482,6 +10589,27 @@ namespace
                 s.apply = [](const std::string &value)
                 {
                     g_forestFull.store(value == "1");
+                    return true;
+                };
+                ps2_settings::add(s);
+            }
+            {
+                Setting s;
+                s.key = "TF_TREE_DITHER";
+                s.section = "Graphics";
+                s.label = "Tree change: picture to 3D";
+                s.order = 43;
+                s.help = "How a tree changes from its flat far-away picture to its 3D model as you come nearer, and how the trees "
+                         "in front of the camera go. Dithered: pixel by pixel in a fine pattern over a longer stretch, as newer "
+                         "games do it - no tree changes at once. See-through (PS2): the console's own fade, short and hard to "
+                         "notice. Dithered takes a little of the processor's time (about 4% of an unlimited frame rate). Live.";
+                s.choices.push_back(Choice{"1", "Dithered"});
+                s.choices.push_back(Choice{"0", "See-through (PS2)"});
+                s.defaultValue = play_mode::ps2() ? "0" : "1";
+                s.apply = [](const std::string &value)
+                {
+                    g_treeDitherOn.store(value != "0", std::memory_order_relaxed);
+                    nr::setTreeDither(value != "0");
                     return true;
                 };
                 ps2_settings::add(s);

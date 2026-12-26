@@ -2356,10 +2356,10 @@ namespace mod_menu
         const char *const kPlaced[] = {"PS2X_MOUSE_INVERT_Y", "PS2X_PRESENT_SYNC", "TF_SCREEN_SYNC_STATUS", "TF_NATIVE_BLOOM", "TF_FOG_STRENGTH",
             "PS2X_FULLSCREEN", "PS2X_MONITOR", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_SCREEN_SHAPE", "TF_FOV", "TF_HQ_FOV", "TF_FPS_CAP", "PS2X_SHOW_FPS",
             "TF_FRAME_RATE", "TF_FPS_LOCK", "TF_FRAME_PACING", "TF_CRISP_TEXT", "TF_BUTTON_SYMBOLS", "TF_KEY_PROMPTS", "TF_PAD_PROMPTS",
-            "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_STEADY", "TF_CROSSHAIR_SIZE", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
+            "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_STEADY", "TF_CROSSHAIR_SIZE", "TF_CROSSHAIR_GAP", "TF_CROSSHAIR_DOT", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
             "TF_DRAW_DISTANCE", "TF_SCENERY_DISTANCE", "TF_FOREST_DISTANCE", "TF_FOREST_SPRITES", "TF_GRASS_DISTANCE",
             "TF_TERRAIN_DETAIL", "TF_FOREST_ADAPTIVE", "TF_FOREST_FULL_DETAIL", "TF_ENEMY_DETAIL", "TF_NATIVE_AA", "PS2X_GPU_AA", "PS2X_GPU_MSAA",
-            "TF_FOREST_TRUNK_PICTURES", "TF_TRUNK_SOFT", "TF_FOREST_TRUNK_LEAVES", // (TODO 376 / 398)
+            "TF_TREE_DITHER", "TF_FOREST_TRUNK_PICTURES", "TF_TRUNK_SOFT", "TF_FOREST_TRUNK_LEAVES", // (TODO 376 / 398)
             "TF_NATIVE_SSAA", "TF_NATIVE_QUALITY", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES", "PS2X_TEXTURE_PACK", "PS2X_GPU_ANISOTROPY", "TF_HIRES",
             "TF_MOUSE", "PS2X_MOUSE_SENSITIVITY", "TF_MENU_MOUSE", "TF_RIGHT_AIM", "TF_FP_STEADY_EYE", "PS2X_SONYPAD_RUMBLE", "PS2X_SONYPAD_LIGHTBAR", "TF_LIGHTBAR_ALERTS", "TF_ADAPTIVE_TRIGGERS", "TF_TRIGGER_STRENGTH", "TF_PAD_SPEAKER", "TF_PAD_SPEAKER_VOLUME", "TF_PAD_SPEAKER_DELAY", "PS2X_GAMEPAD_BACKEND",
             "PS2X_STICK_LEFT_DEADZONE", "PS2X_STICK_RIGHT_DEADZONE",
@@ -2508,9 +2508,11 @@ namespace mod_menu
                       "cost frame rate, mostly processor time: in thick forest Far 3D draws a little fewer pictures a second "
                       "than Near 3D, Very far 3D and Full 3D up to half as many.",
                       trees(), true);
+            keyRow("TF_TREE_DITHER");
             // (TODO 376 / 398: the bare-trunk rows)
             keyRow("TF_FOREST_TRUNK_PICTURES");
-            keyRow("TF_TRUNK_SOFT");
+            if (ps2_settings::value("TF_TREE_DITHER") == "0") // (dithered, these trees change with all the others)
+                keyRow("TF_TRUNK_SOFT");
             keyRow("TF_FOREST_TRUNK_LEAVES");
             if (advanced("graphics-distance"))
             {
@@ -2838,6 +2840,8 @@ namespace mod_menu
             keyRow("TF_CROSSHAIR_STEADY");
             keyRow("TF_CROSSHAIR_SIZE");
             keyRow("TF_SMALL_CROSSHAIR");
+            keyRow("TF_CROSSHAIR_GAP"); // (the small cross's own, under its look)
+            keyRow("TF_CROSSHAIR_DOT");
             keyRow("TF_START_SCREENS");
             keyRow("TF_MENU_FADE_SPEED"); // (TODO 386: Menu speed, menu_fade_speed.h)
             keyRow("TF_SCOPE_SENSITIVITY"); // (TODO 396: Scope sensitivity, view_turn.h)

@@ -106,7 +106,10 @@ namespace game_menu_list
         {Page::F1Only, "TF_SCREEN_SYNC_STATUS", "Screen refresh status", kNone, nullptr},  // a status line (what the screen runs at), not a choice
         {Page::F1Only, "TF_CROSSHAIR_STEADY", "Steady crosshair", kNone, nullptr},         // (the same)
         {Page::F1Only, "TF_CROSSHAIR_SIZE", "Crosshair size", kNone, nullptr},             // a fine slider under Crosshair Mode; the Gameplay page holds seven rows
+        {Page::F1Only, "TF_CROSSHAIR_GAP", "Crosshair gap", kNone, nullptr},               // (the same)
+        {Page::F1Only, "TF_CROSSHAIR_DOT", "Crosshair dot", kNone, nullptr},               // (the same)
         {Page::F1Only, "TF_FOG_STRENGTH", "Distance haze", kNone, nullptr},                // the Graphics pages are full (preset members)
+        {Page::F1Only, "TF_TREE_DITHER", "Tree change", kNone, nullptr},                   // the tree rows follow "Trees" (above)
         {Page::F1Only, "TF_FOREST_TRUNK_PICTURES", "Trunk-only trees: picture to 3D", kNone, nullptr}, // the tree rows follow "Trees" (above)
         {Page::F1Only, "TF_TRUNK_SOFT", "Soft trunk-only trees", kNone, nullptr},          // (the same)
         {Page::F1Only, "TF_FOREST_TRUNK_LEAVES", "Leaves on trunk-only trees", kNone, nullptr}, // (the same)

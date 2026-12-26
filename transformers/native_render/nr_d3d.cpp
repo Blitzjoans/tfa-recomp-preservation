@@ -16,6 +16,7 @@
 #include "nr_frame.h"
 #include "nr_pace.h"
 #include "nr_glshare.h"
+#include "nr_grassgpu.h"
 #include "nr_policy.h"
 #include "nr_uma.h" // (TODO 471: built-in graphics' shared memory)
 #include "nr_taa.h"
@@ -113,6 +114,8 @@ cbuffer Draw : register(b0)
     float4 lightsB[3];             // (N9 stage 3) p[8..10] of 0x21f0 (the lights, the eye in the mesh's space) in the frame before's pose
     float4 clipRowsM[4];           // (TODO 101 a) clipRows halfway between the two poses, along the turn (nr_passes.cpp midPose)
     float4 fogx;                   // (TODO 399) x: a 3D tree takes the depth fog in its own shader (t1 = the fog's palette); y: the fog's strength, used when w is set
+    float4 dither;                 // a forest tree changing between its flat picture and its 3D model: x 0 not, 1 the picture (y its share),
+                                   // 2 the 3D tree (its strength the vertex's alpha); zw where the pattern lies (it moves under FSR 3 / 4)
 };
 // (N9 stage 3) The picture: one frame's recording drawn once for each picture between frames, these its own - where it lies
 // between the frame before's pose and this frame's (each matrix blended so), and the camera's turn since the frame's input.
@@ -920,6 +923,23 @@ float4 psColour(VsOut i)
     if (down.w > 0.5)
         t.rgb = floor(t.rgb * 255.0 + 0.002) / 255.0;
     float4 v = (clipOn.y > 0.5 && i.whole > 0.99999) ? i.colour : i.colourP;
+#if PSV_CULL
+    if (dither.x > 0.5)
+    {
+        // A pattern over the screen (interleaved gradient noise) shares the pixels out: the picture takes the ones under its
+        // share, the 3D tree the ones over it, each drawn whole. The two meet without a gap (a hair more than their sum,
+        // for the strength's rounding) and nothing is see-through, so no sorting and no thin double image.
+        const float th = frac(52.9829189 * frac(dot(floor(i.pos.xy) + dither.zw, float2(0.06711056, 0.00583715))));
+        if (dither.x > 1.5)
+        {
+            if (1.0 - th > v.a + 0.012)
+                discard;
+            v.a = max(v.a, 1.0);
+        }
+        else if (th >= dither.y)
+            discard;
+    }
+#endif
     int tfx = (int)flags.y;
     bool tcc = flags.z > 0.5;
     float4 c;
@@ -2240,9 +2260,9 @@ float4 smaaBlendPs(SmaaBlendOut i) : SV_Target
         // nr_grass.cpp's grassBlades as a compute pass, recorded when the frame's list begins into a list of its own that runs
         // once, before the frame's first picture (the frame's list itself runs again for each picture between frames: the pass
         // in it was run that many times - 2.5 ms a picture on the RX 5700 XT). Every ground of the frame given to the GPU (its
-        // triangles, each with the area the CPU works out - in the CPU's own sqrt - and its ground's block); 44 threads a
-        // triangle (the shader's kSegs: its own packets, one a thread, and its quarters' stretches) count their blades, the
-        // counts are summed into each one's place, then written there as the CPU's quads (4 vertices a blade, nr::Vertex's
+        // triangles, each with the area the CPU works out - in the CPU's own sqrt - and its ground's block); a thread for each
+        // packet of eight blades a triangle gives, and for each stretch below one that splits (nr_grass.cpp's addGround lists
+        // them: a triangle out of view, bare or too far takes none), counts its blades, the counts are summed into each one's place, then written there as the CPU's quads (4 vertices a blade, nr::Vertex's
         // layout); each ground's draw an indirect one of its stretch (6 indices a blade from a fixed index list, its first
         // vertex from the GPU's arguments). The render thread makes no blades and uploads none. The divisions in double where
         // the GPU has it (the CPU's float division rounded the same), every sum and product unfused: the CPU's blades to the
@@ -2252,9 +2272,11 @@ float4 smaaBlendPs(SmaaBlendOut i) : SV_Target
             const char kCs[] = R"HLSL(
 // (grassgpu) nr_grass.cpp's grassBlades on the GPU: the same packets of the same blades, in the same order. A ground
 // triangle's tufts are a tree - the triangle, its quarters while a corner has more than eight packets to give, down to
-// four levels - drawn in its depth-first order; here 44 threads share each triangle (kSegs): 24 for its own packets (three
-// corners, eight packets at most each - nearly all the blades are there), then its four quarters, and the sixteen
-// quarters' quarters with everything below them, each thread a stretch of that order.
+// four levels - drawn in its depth-first order, here cut into 44 stretches: 24 for its own packets (three corners, eight
+// packets at most each - nearly all the blades are there), then its four quarters, and the sixteen quarters' quarters with
+// everything below them. Which of them have a blade to give the CPU knows from the triangle's corners alone (nr_grass.cpp's
+// addGround): those are in the list of work, a thread each, in that order - triangles outside the view, bare or too far
+// away take none.
 // Every thread first only counts its stretch's blades (CsCount), then, once the counts are summed into each stretch's
 // place (CsScan, one group), writes them there (CsWrite). A node's corners are made from the triangle's by the same
 // midpoints the CPU takes, step by step - no stack. Every sum and product as the CPU makes it (precise: none fused) and
@@ -2273,7 +2295,7 @@ struct Ground
     float4 b0, b1, b2, q23; // q0, q1: the frustum test; q2: the blade's offset (x) and height (y); q23: the density
     float4 pts[32];         // q24-q55: the points' table, two points a qword
     float thin;             // q23.w over the grass's reach
-    uint firstTri, triCount, pad;
+    uint firstWork, workCount, pad;
 };
 struct Vtx
 {
@@ -2283,19 +2305,19 @@ struct Vtx
 };
 StructuredBuffer<Tri> tris : register(t0);
 StructuredBuffer<Ground> grounds : register(t1);
+StructuredBuffer<uint> work : register(t2); // (a thread's: its triangle << 6 | its stretch)
 RWStructuredBuffer<uint> counts : register(u0);
 RWStructuredBuffer<Vtx> blades : register(u1);
 RWStructuredBuffer<uint> args : register(u2);
 cbuffer Totals : register(b0)
 {
-    uint triCount;
+    uint workCount;
     uint groundCount;
     uint capacity;
     uint unused;
 };
 
 static const uint kRootPackets = 24u; // (the triangle's own packets: three corners, eight at most each)
-static const uint kSegs = 44u;        // (a triangle's threads: its own 24 packets, then 20 stretches below it)
 
 #ifdef EXACT_DIV
 float dv(float a, float b)
@@ -2439,8 +2461,8 @@ uint packet(GSmall g, uint gi, Corner c, Corner a, Corner b, int index, float he
     return n;
 }
 
-// A node's blades (`packets`: false = only whether it splits): its count times two, plus one when its quarters come next.
-uint node(GSmall g, uint gi, Node it, bool packets, bool write, uint at)
+// A node's blades: its count times two, plus one when its quarters come next.
+uint node(GSmall g, uint gi, Node it, bool write, uint at)
 {
     uint n = 0u;
     bool split = false;
@@ -2463,16 +2485,13 @@ uint node(GSmall g, uint gi, Node it, bool packets, bool write, uint at)
             const float frac = excess == 0.0f ? fr : 0.0f;
             if (excess != 0.0f)
                 split = true;
-            if (packets)
+            const float height = g.b2.y;
+            [loop] for (int p = 0; p < count; ++p)
+                n += packet(g, gi, c, a, b, p, height, write, at + n);
+            if (frac > 0.1f && count < 8)
             {
-                const float height = g.b2.y;
-                [loop] for (int p = 0; p < count; ++p)
-                    n += packet(g, gi, c, a, b, p, height, write, at + n);
-                if (frac > 0.1f && count < 8)
-                {
-                    precise float h = height * frac;
-                    n += packet(g, gi, c, a, b, count, h, write, at + n);
-                }
+                precise float h = height * frac;
+                n += packet(g, gi, c, a, b, count, h, write, at + n);
             }
         }
     }
@@ -2509,7 +2528,7 @@ uint rootPacket(GSmall g, uint gi, Node it, uint k, uint p, bool write, uint at)
     return n;
 }
 
-// A thread's blades: `seg` below kRootPackets one of the triangle's own packets; then kRootPackets + 5c its quarter c,
+// A thread's blades (its node split, as the CPU found): `seg` below kRootPackets one of the triangle's own packets; then kRootPackets + 5c its quarter c,
 // kRootPackets + 5c + 1 + j that quarter's quarter j with all below it.
 uint stretch(uint tri, uint seg, bool write, uint at)
 {
@@ -2528,28 +2547,28 @@ uint stretch(uint tri, uint seg, bool write, uint at)
     uint n = 0u;
     if (seg < kRootPackets)
         n = rootPacket(g, gi, r, seg / 8u, seg % 8u, write, at);
-    else if ((node(g, gi, r, false, false, 0u) & 1u) != 0u)
+    else
     {
         const uint c = (seg - kRootPackets) / 5u, j = (seg - kRootPackets) % 5u;
         const Node q = quarter(r, c);
         if (j == 0u)
-            n = node(g, gi, q, true, write, at) >> 1;
-        else if ((node(g, gi, q, false, false, 0u) & 1u) != 0u)
+            n = node(g, gi, q, write, at) >> 1;
+        else
         {
             const Node q2 = quarter(q, j - 1u);
-            const uint r2 = node(g, gi, q2, true, write, at);
+            const uint r2 = node(g, gi, q2, write, at);
             n = r2 >> 1;
             if ((r2 & 1u) != 0u)
             {
                 [loop] for (uint a = 0u; a < 4u; ++a)
                 {
                     const Node q3 = quarter(q2, a);
-                    const uint r3 = node(g, gi, q3, true, write, at + n);
+                    const uint r3 = node(g, gi, q3, write, at + n);
                     n += r3 >> 1;
                     if ((r3 & 1u) == 0u)
                         continue;
                     [loop] for (uint b = 0u; b < 4u; ++b) // (the fourth level splits no further)
-                        n += node(g, gi, quarter(q3, b), true, write, at + n) >> 1;
+                        n += node(g, gi, quarter(q3, b), write, at + n) >> 1;
                 }
             }
         }
@@ -2560,8 +2579,8 @@ uint stretch(uint tri, uint seg, bool write, uint at)
 [numthreads(64, 1, 1)]
 void CsCount(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x < triCount * kSegs)
-        counts[id.x] = stretch(id.x / kSegs, id.x % kSegs, false, 0u);
+    if (id.x < workCount)
+        counts[id.x] = stretch(work[id.x] >> 6, work[id.x] & 63u, false, 0u);
 }
 
 groupshared uint g_sum[1024];
@@ -2569,7 +2588,7 @@ groupshared uint g_sum[1024];
 [numthreads(1024, 1, 1)]
 void CsScan(uint3 tid : SV_GroupThreadID)
 {
-    const uint segCount = triCount * kSegs;
+    const uint segCount = workCount;
     uint carry = 0u;
     for (uint start = 0u; start < segCount; start += 1024u)
     {
@@ -2596,8 +2615,7 @@ void CsScan(uint3 tid : SV_GroupThreadID)
     AllMemoryBarrierWithGroupSync();
     for (uint gi = tid.x; gi < groundCount; gi += 1024u)
     {
-        const uint first = grounds[gi].firstTri, count = grounds[gi].triCount;
-        const uint a = first * kSegs, b = (first + count) * kSegs;
+        const uint a = grounds[gi].firstWork, b = a + grounds[gi].workCount;
         const uint s = a < segCount ? counts[a] : carry;
         const uint e = b < segCount ? counts[b] : carry;
         const uint s2 = min(s, capacity), e2 = min(e, capacity);
@@ -2612,38 +2630,18 @@ void CsScan(uint3 tid : SV_GroupThreadID)
 [numthreads(64, 1, 1)]
 void CsWrite(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x < triCount * kSegs)
-        stretch(id.x / kSegs, id.x % kSegs, true, counts[id.x]);
+    if (id.x < workCount)
+        stretch(work[id.x] >> 6, work[id.x] & 63u, true, counts[id.x]);
 }
 )HLSL";
-            constexpr UINT kTriCap = 65536u, kGroundCap = 1024u, kBladeCap = 262144u;
-            constexpr UINT kSegs = 44u; // (the shader's threads a triangle: kSegs there)
-            constexpr UINT kTriBytes = 56u, kGroundBytes = 656u, kArgBytes = 20u;
-            struct TriRec
-            {
-                float p0[3];
-                uint32_t c0;
-                float p1[3];
-                uint32_t c1;
-                float p2[3];
-                uint32_t c2;
-                float area2;
-                uint32_t ground;
-            };
-            static_assert(sizeof(TriRec) == kTriBytes, "the triangle's layout");
-            struct GroundRec
-            {
-                float m[16];
-                float b0[4], b1[4], b2[4], q23[4];
-                float pts[32][4];
-                float thin;
-                uint32_t firstTri, triCount, pad;
-            };
-            static_assert(sizeof(GroundRec) == kGroundBytes, "the ground's layout");
+            using namespace grasspass; // (the rooms and records, shared with the Vulkan backend: nr_grassgpu.h)
+            // (the upload buffer: the triangles, the grounds, the threads' work)
+            constexpr UINT64 kGroundsAt = static_cast<UINT64>(kTriCap) * kTriBytes, kWorkAt = kGroundsAt + static_cast<UINT64>(kGroundCap) * kGroundBytes,
+                             kUpBytes = kWorkAt + static_cast<UINT64>(kWorkCap) * 4u;
 
             struct Slot
             {
-                ID3D12Resource *up = nullptr; // (the triangles, then the grounds: written here, read by the pass)
+                ID3D12Resource *up = nullptr; // (the triangles, the grounds, the threads' work: written here, read by the pass)
                 uint8_t *upMapped = nullptr;
                 ID3D12Resource *counts = nullptr, *blades = nullptr, *args = nullptr;
                 // (the pass in a list of its own, run once a frame before its first picture - the frame's list is run again
@@ -2654,18 +2652,19 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                 bool pending = false;
                 ID3D12Resource *readback = nullptr; // (TF_GRASS_GPU_CHECK: the blades and the arguments copied out)
                 std::vector<std::shared_ptr<const Mesh>> checks; // (this frame's CPU blades, by ground)
-                std::vector<uint32_t> triCounts; // (and its triangles)
+                std::vector<uint32_t> workCounts; // (and its threads)
                 bool checking = false;
             };
             ID3D12RootSignature *g_root = nullptr;
             ID3D12PipelineState *g_pso[3] = {};
             ID3D12CommandSignature *g_sig = nullptr;
-            ID3D12Resource *g_indices = nullptr; // (0 1 2 2 1 3, 4 5 6 6 5 7 ...: a blade's quad)
+            // (0 1 2 2 1 3, 4 5 6 6 5 7 ...: a blade's quad - in video memory, copied there by the first pass)
+            ID3D12Resource *g_indices = nullptr, *g_indicesUp = nullptr;
             Slot g_slots[State::kFrames];
             std::atomic<bool> g_ready{false};
             bool g_exact = false;
             std::unordered_map<uint64_t, GpuMesh> g_meshes; // (this frame's grounds' draws, by their mesh's id)
-            uint64_t g_frames = 0, g_grounds = 0, g_tris = 0, g_dropped = 0;
+            uint64_t g_frames = 0, g_grounds = 0, g_tris = 0, g_trisIn = 0, g_work = 0, g_dropped = 0;
             // (the pass's own time on the GPU: a timestamp before and after it, per slot - read when the slot comes round again)
             ID3D12QueryHeap *g_timeHeap = nullptr;
             ID3D12Resource *g_timeBack = nullptr;
@@ -2675,20 +2674,20 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
 
             bool init()
             {
-                // The pass's root: its counts (b0), the triangles and grounds (t0, t1), the counts, blades and arguments (u0-u2).
-                D3D12_ROOT_PARAMETER p[6] = {};
+                // The pass's root: its counts (b0), the triangles, grounds and work (t0 - t2), the counts, blades and arguments (u0-u2).
+                D3D12_ROOT_PARAMETER p[7] = {};
                 p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
                 p[0].Constants.ShaderRegister = 0;
                 p[0].Constants.Num32BitValues = 4;
-                for (int k = 1; k < 6; ++k)
+                for (int k = 1; k < 7; ++k)
                 {
-                    p[k].ParameterType = k <= 2 ? D3D12_ROOT_PARAMETER_TYPE_SRV : D3D12_ROOT_PARAMETER_TYPE_UAV;
-                    p[k].Descriptor.ShaderRegister = k <= 2 ? static_cast<UINT>(k - 1) : static_cast<UINT>(k - 3);
+                    p[k].ParameterType = k <= 3 ? D3D12_ROOT_PARAMETER_TYPE_SRV : D3D12_ROOT_PARAMETER_TYPE_UAV;
+                    p[k].Descriptor.ShaderRegister = k <= 3 ? static_cast<UINT>(k - 1) : static_cast<UINT>(k - 4);
                 }
                 for (auto &q : p)
                     q.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
                 D3D12_ROOT_SIGNATURE_DESC rsd{};
-                rsd.NumParameters = 6;
+                rsd.NumParameters = 7;
                 rsd.pParameters = p;
                 ID3DBlob *blob = nullptr, *errors = nullptr;
                 const bool rootOk = SUCCEEDED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) &&
@@ -2748,25 +2747,20 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                 const D3D12_HEAP_PROPERTIES up = heap(D3D12_HEAP_TYPE_UPLOAD), gpu = heap(D3D12_HEAP_TYPE_DEFAULT), back = heap(D3D12_HEAP_TYPE_READBACK);
                 {
                     const D3D12_RESOURCE_DESC d = bufferDesc(static_cast<UINT64>(kBladeCap) * 6u * 4u);
-                    if (FAILED(g.device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&g_indices))))
+                    if (FAILED(g.device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&g_indicesUp))) ||
+                        FAILED(g.device->CreateCommittedResource(&gpu, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&g_indices))))
                         return false;
                     void *m = nullptr;
                     const D3D12_RANGE none{0, 0};
-                    if (FAILED(g_indices->Map(0, &none, &m)))
+                    if (FAILED(g_indicesUp->Map(0, &none, &m)))
                         return false;
-                    uint32_t *ix = static_cast<uint32_t *>(m);
-                    for (uint32_t b = 0; b < kBladeCap; ++b)
-                    {
-                        const uint32_t q[6] = {0u, 1u, 2u, 2u, 1u, 3u};
-                        for (int k = 0; k < 6; ++k)
-                            ix[6u * b + static_cast<uint32_t>(k)] = 4u * b + q[k];
-                    }
-                    g_indices->Unmap(0, nullptr);
+                    writeIndices(static_cast<uint32_t *>(m));
+                    g_indicesUp->Unmap(0, nullptr);
                 }
                 for (Slot &s : g_slots)
                 {
-                    const D3D12_RESOURCE_DESC ud = bufferDesc(static_cast<UINT64>(kTriCap) * kTriBytes + static_cast<UINT64>(kGroundCap) * kGroundBytes);
-                    D3D12_RESOURCE_DESC cd = bufferDesc((static_cast<UINT64>(kTriCap) * kSegs + 1ull) * 4u), bd = bufferDesc(static_cast<UINT64>(kBladeCap) * 4u * sizeof(Vertex)),
+                    const D3D12_RESOURCE_DESC ud = bufferDesc(kUpBytes);
+                    D3D12_RESOURCE_DESC cd = bufferDesc((static_cast<UINT64>(kWorkCap) + 1ull) * 4u), bd = bufferDesc(static_cast<UINT64>(kBladeCap) * 4u * sizeof(Vertex)),
                                         ad2 = bufferDesc(static_cast<UINT64>(kGroundCap) * kArgBytes);
                     cd.Flags = bd.Flags = ad2.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
                     const D3D12_RESOURCE_DESC rd = bufferDesc(static_cast<UINT64>(kBladeCap) * 4u * sizeof(Vertex) + static_cast<UINT64>(kGroundCap) * kArgBytes);
@@ -2846,80 +2840,64 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                         }
                     }
                 }
-                TriRec *tris = reinterpret_cast<TriRec *>(s.upMapped);
-                GroundRec *grounds = reinterpret_cast<GroundRec *>(s.upMapped + static_cast<size_t>(kTriCap) * kTriBytes);
-                uint32_t triCount = 0, groundCount = 0;
+                Records r;
+                r.tris = reinterpret_cast<TriRec *>(s.upMapped);
+                r.grounds = reinterpret_cast<GroundRec *>(s.upMapped + kGroundsAt);
+                r.work = reinterpret_cast<uint32_t *>(s.upMapped + kWorkAt);
                 for (const Draw &d : input.draws)
                 {
                     if (!d.mesh || !d.mesh->gpuGrass || g_meshes.count(d.mesh->id))
                         continue;
                     const GpuGrass &gg = *d.mesh->gpuGrass;
-                    const Mesh &ground = *gg.ground;
-                    const uint32_t tris3 = static_cast<uint32_t>(ground.indices.size() / 3u);
-                    if (groundCount >= kGroundCap || triCount + tris3 > kTriCap)
+                    const uint32_t gi = r.groundCount, work0 = r.workCount;
+                    if (!addGround(gg, r))
                     {
                         ++g_dropped;
                         continue; // (not drawn: more grass than the pass's room - counted in its line)
                     }
-                    GroundRec &gr = grounds[groundCount];
-                    std::memcpy(gr.m, gg.block[3].v, 64u);
-                    std::memcpy(gr.b0, gg.block[0].v, 16u);
-                    std::memcpy(gr.b1, gg.block[1].v, 16u);
-                    std::memcpy(gr.b2, gg.block[2].v, 16u);
-                    std::memcpy(gr.q23, gg.block[23].v, 16u);
-                    std::memcpy(gr.pts, gg.block[24].v, sizeof(gr.pts));
-                    gr.thin = gg.thinning;
-                    gr.firstTri = triCount;
-                    gr.pad = 0u;
-                    uint32_t made = 0;
-                    for (size_t i = 0; i + 2 < ground.indices.size(); i += 3)
+                    if (r.workCount == work0 && !gg.cpu)
                     {
-                        const uint32_t i0 = ground.indices[i], i1 = ground.indices[i + 1], i2 = ground.indices[i + 2];
-                        if (i0 >= ground.vertices.size() || i1 >= ground.vertices.size() || i2 >= ground.vertices.size())
-                            continue;
-                        const Vertex &v0 = ground.vertices[i0], &v1 = ground.vertices[i1], &v2 = ground.vertices[i2];
-                        // (nr_grass.cpp's area, in its own steps)
-                        const float ax = v0.x - v2.x, ay = v0.y - v2.y, az = v0.z - v2.z;
-                        const float bx = v1.x - v2.x, by = v1.y - v2.y, bz = v1.z - v2.z;
-                        const float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-                        TriRec &t = tris[triCount + made];
-                        t.p0[0] = v0.x, t.p0[1] = v0.y, t.p0[2] = v0.z, t.c0 = v0.colour;
-                        t.p1[0] = v1.x, t.p1[1] = v1.y, t.p1[2] = v1.z, t.c1 = v1.colour;
-                        t.p2[0] = v2.x, t.p2[1] = v2.y, t.p2[2] = v2.z, t.c2 = v2.colour;
-                        t.area2 = std::sqrt(cx * cx + cy * cy + cz * cz);
-                        t.ground = groundCount;
-                        ++made;
+                        --r.groundCount; // (no blade to give: neither grown nor drawn - its mesh is not in g_meshes)
+                        continue;
                     }
-                    gr.triCount = made;
-                    triCount += made;
                     GpuMesh m;
                     m.vbv = {s.blades->GetGPUVirtualAddress(), static_cast<UINT>(static_cast<UINT64>(kBladeCap) * 4u * sizeof(Vertex)), sizeof(Vertex)};
                     m.ibv = {g_indices->GetGPUVirtualAddress(), kBladeCap * 6u * 4u, DXGI_FORMAT_R32_UINT};
                     m.count = 0;
                     m.indirect = true;
-                    m.argsAt = static_cast<UINT64>(groundCount) * kArgBytes;
+                    m.argsAt = static_cast<UINT64>(gi) * kArgBytes;
                     g_meshes[d.mesh->id] = m;
                     if (gg.cpu)
                     {
-                        s.checks.resize(groundCount + 1u);
-                        s.checks[groundCount] = gg.cpu;
-                        s.triCounts.resize(groundCount + 1u);
-                        s.triCounts[groundCount] = made;
+                        s.checks.resize(gi + 1u);
+                        s.checks[gi] = gg.cpu;
+                        s.workCounts.resize(gi + 1u);
+                        s.workCounts[gi] = r.workCount - work0;
                         s.checking = s.readback != nullptr;
                     }
-                    ++groundCount;
                 }
+                const uint32_t groundCount = r.groundCount, workCount = r.workCount;
                 if (groundCount == 0u)
                     return;
                 ++g_frames;
                 g_grounds += groundCount;
-                g_tris += triCount;
+                g_tris += r.triCount;
+                g_trisIn += r.trisIn;
+                g_work += workCount;
                 if (FAILED(s.alloc->Reset()) || FAILED(s.list->Reset(s.alloc, nullptr)))
                 {
                     g_meshes.clear();
                     return;
                 }
                 ID3D12GraphicsCommandList *l = s.list;
+                if (g_indicesUp)
+                {
+                    move(l, g_indices, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+                    l->CopyBufferRegion(g_indices, 0, g_indicesUp, 0, static_cast<UINT64>(kBladeCap) * 6u * 4u);
+                    move(l, g_indices, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+                    g.uploads.push_back(g_indicesUp); // (let go of with this frame)
+                    g_indicesUp = nullptr;
+                }
                 if (g_timeHeap)
                     l->EndQuery(g_timeHeap, D3D12_QUERY_TYPE_TIMESTAMP, 2u * g.slot);
                 constexpr D3D12_RESOURCE_STATES kCommon = D3D12_RESOURCE_STATE_COMMON, kUav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -2928,24 +2906,25 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                 move(l, s.blades, kCommon, kUav);
                 move(l, s.args, kCommon, kUav);
                 l->SetComputeRootSignature(g_root);
-                const uint32_t totals[4] = {triCount, groundCount, kBladeCap, 0u};
+                const uint32_t totals[4] = {workCount, groundCount, kBladeCap, 0u};
                 l->SetComputeRoot32BitConstants(0, 4, totals, 0);
                 l->SetComputeRootShaderResourceView(1, s.up->GetGPUVirtualAddress());
-                l->SetComputeRootShaderResourceView(2, s.up->GetGPUVirtualAddress() + static_cast<UINT64>(kTriCap) * kTriBytes);
-                l->SetComputeRootUnorderedAccessView(3, s.counts->GetGPUVirtualAddress());
-                l->SetComputeRootUnorderedAccessView(4, s.blades->GetGPUVirtualAddress());
-                l->SetComputeRootUnorderedAccessView(5, s.args->GetGPUVirtualAddress());
+                l->SetComputeRootShaderResourceView(2, s.up->GetGPUVirtualAddress() + kGroundsAt);
+                l->SetComputeRootShaderResourceView(3, s.up->GetGPUVirtualAddress() + kWorkAt);
+                l->SetComputeRootUnorderedAccessView(4, s.counts->GetGPUVirtualAddress());
+                l->SetComputeRootUnorderedAccessView(5, s.blades->GetGPUVirtualAddress());
+                l->SetComputeRootUnorderedAccessView(6, s.args->GetGPUVirtualAddress());
                 D3D12_RESOURCE_BARRIER uav{};
                 uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                 l->SetPipelineState(g_pso[0]);
-                l->Dispatch((triCount * kSegs + 63u) / 64u, 1, 1);
+                l->Dispatch((workCount + 63u) / 64u, 1, 1);
                 uav.UAV.pResource = s.counts;
                 l->ResourceBarrier(1, &uav);
                 l->SetPipelineState(g_pso[1]);
                 l->Dispatch(1, 1, 1);
                 l->ResourceBarrier(1, &uav);
                 l->SetPipelineState(g_pso[2]);
-                l->Dispatch((triCount * kSegs + 63u) / 64u, 1, 1);
+                l->Dispatch((workCount + 63u) / 64u, 1, 1);
                 move(l, s.counts, kUav, kCommon);
                 if (s.checking)
                 {
@@ -2981,11 +2960,12 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                 static auto since = std::chrono::steady_clock::now();
                 if (std::chrono::steady_clock::now() - since > std::chrono::seconds(10))
                 {
-                    std::fprintf(stderr, "[native render] grass on the GPU: %llu frames, %.1f grounds and %.0f triangles a frame; the pass %.3f ms of GPU time a frame, %.3f at worst%s\n",
+                    std::fprintf(stderr, "[native render] grass on the GPU: %llu frames, %.1f grounds, %.0f of %.0f triangles and %.0f threads a frame; the pass %.3f ms of GPU time a frame, %.3f at worst%s\n",
                                  static_cast<unsigned long long>(g_frames), static_cast<double>(g_grounds) / std::max<uint64_t>(1u, g_frames),
-                                 static_cast<double>(g_tris) / std::max<uint64_t>(1u, g_frames), g_gpuMs / static_cast<double>(std::max<uint64_t>(1u, g_gpuTimed)),
+                                 static_cast<double>(g_tris) / std::max<uint64_t>(1u, g_frames), static_cast<double>(g_trisIn) / std::max<uint64_t>(1u, g_frames),
+                                 static_cast<double>(g_work) / std::max<uint64_t>(1u, g_frames), g_gpuMs / static_cast<double>(std::max<uint64_t>(1u, g_gpuTimed)),
                                  g_gpuMsMax, g_dropped ? " - some grounds left out: no room" : "");
-                    g_frames = g_grounds = g_tris = g_dropped = g_gpuTimed = 0;
+                    g_frames = g_grounds = g_tris = g_trisIn = g_work = g_dropped = g_gpuTimed = 0;
                     g_gpuMs = g_gpuMsMax = 0.0;
                     since = std::chrono::steady_clock::now();
                 }
@@ -3039,44 +3019,9 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                     return;
                 const Vertex *v = static_cast<const Vertex *>(m);
                 const uint32_t *args = reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(m) + bladeBytes);
-                size_t grounds = 0, blades = 0, countOff = 0, verticesOff = 0, bitsOff = 0;
-                double worst = 0.0;
-                for (size_t gi = 0; gi < s.checks.size(); ++gi)
-                {
-                    const Mesh *cpu = s.checks[gi].get();
-                    if (!cpu)
-                        continue;
-                    ++grounds;
-                    const uint32_t n = args[5u * gi] / 6u, first = args[5u * gi + 3u];
-                    const size_t want = cpu->vertices.size() / 4u;
-                    blades += want;
-                    if (n != want)
-                    {
-                        if (++countOff <= 3u)
-                            std::fprintf(stderr, "[native render] grass on the GPU, checked: ground %zu (%u triangles) - %u blades from %u, the CPU's %zu\n", gi,
-                                         gi < s.triCounts.size() ? s.triCounts[gi] : 0u, n, first, want);
-                        continue;
-                    }
-                    for (size_t k = 0; k < cpu->vertices.size(); ++k)
-                    {
-                        const Vertex &a = cpu->vertices[k], &b = v[first + k];
-                        if (std::memcmp(&a, &b, sizeof(Vertex)) != 0)
-                        {
-                            ++bitsOff;
-                            const double d = std::max({std::fabs(static_cast<double>(a.x) - b.x), std::fabs(static_cast<double>(a.y) - b.y),
-                                                       std::fabs(static_cast<double>(a.z) - b.z) * 1e4, std::fabs(static_cast<double>(a.u) - b.u),
-                                                       std::fabs(static_cast<double>(a.v) - b.v)});
-                            worst = std::max(worst, d);
-                            if (a.colour != b.colour || d > 1e-3)
-                                ++verticesOff;
-                        }
-                    }
-                }
+                compare(v, args, s.checks, s.workCounts);
                 const D3D12_RANGE none{0, 0};
                 s.readback->Unmap(0, &none);
-                std::fprintf(stderr, "[native render] grass on the GPU, checked: %zu grounds, %zu blades; %zu grounds with another count, %zu vertices not the "
-                                     "CPU's to the bit, %zu off by more than 1e-3 (GS pixels; z x 1e4) or in colour; at most %.3g\n",
-                             grounds, blades, countOff, bitsOff, verticesOff, worst);
             }
         }
 

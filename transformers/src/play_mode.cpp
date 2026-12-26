@@ -61,6 +61,7 @@ namespace play_mode
                   {"TF_FOREST_SPRITES", "0"},
                   {"TF_FOREST_FULL_DETAIL", "0"},
                   {"TF_FOREST_TRUNK_PICTURES", "0"},
+                  {"TF_TREE_DITHER", "0"},
                   {"TF_ENEMY_DETAIL", "0"},
                   {"TF_SMOOTH_TEXTURES", "0"},
                   {"TF_SHARP_TEXTURES", "0"},

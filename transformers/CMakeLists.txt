@@ -313,9 +313,11 @@ if(TF_VULKAN)
     # until the HLSL moves into files of its own. Its own target: the bake and the backend both wait for it.
     set(TF_VK_GEN "${CMAKE_CURRENT_BINARY_DIR}/tf_vulkan_gen")
     add_custom_command(OUTPUT "${TF_VK_GEN}/nr_hlsl_sources.h"
-        COMMAND ${CMAKE_COMMAND} "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/native_render/nr_d3d.cpp" "-DOUT=${TF_VK_GEN}/nr_hlsl_sources.h"
+        COMMAND ${CMAKE_COMMAND} "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/native_render/nr_d3d.cpp"
+                "-DPRESENT=${CMAKE_CURRENT_SOURCE_DIR}/native_render/nr_swapchain.cpp" "-DOUT=${TF_VK_GEN}/nr_hlsl_sources.h"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/native_render/vulkan/extract_hlsl.cmake"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native_render/nr_d3d.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/native_render/vulkan/extract_hlsl.cmake"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native_render/nr_d3d.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/native_render/nr_swapchain.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/native_render/vulkan/extract_hlsl.cmake"
         COMMENT "Vulkan backend: the HLSL from nr_d3d.cpp")
     add_custom_target(tf_vulkan_hlsl DEPENDS "${TF_VK_GEN}/nr_hlsl_sources.h")
     # The SPIR-V built into the game (native_render/vulkan/nr_vulkan_shaders.h): a small program of the build's own

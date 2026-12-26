@@ -41,6 +41,12 @@ namespace nr
     // Issue #17: a texture magnified on screen filtered by the draw's MMAG even where the GS's distance rule picks MMIN
     // (true, the default), or the PS2's choice (false; nr_d3d.cpp). From any thread.
     void setTextureSmoothing(bool on);
+    // The forest's trees change between their flat picture and their 3D model by a dither pattern - each pixel the one or
+    // the other - in place of the console's see-through fade (nr_frame.cpp). From any thread.
+    void setTreeDither(bool on);
+    // Whether what the game draws now is the forest's trees (0x429510, overrides.cpp). From the game's thread.
+    void setForestDrawing(bool on);
+    bool forestDrawing();
     // The texture names (comma-separated) the HD set leaves as the game holds them, in place of TF_HIRES_SKIP from now
     // on (nr_hires.cpp): a custom skin switched while the game runs (the mod loader). Textures converted again after
     // this - a skin's, whose texels change - are matched with the new list. From any thread.

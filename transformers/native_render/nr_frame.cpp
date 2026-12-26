@@ -41,6 +41,28 @@ namespace nr
     // distance rule picks MMIN (nr_d3d.cpp sampleGs). On by default; off: the PS2's choice.
     std::atomic<bool> g_texSmooth{true};
     void setTextureSmoothing(bool on) { g_texSmooth.store(on, std::memory_order_relaxed); }
+
+    // The forest's trees changing by a dither pattern (F1 > Graphics > Tree change, TF_TREE_DITHER): the draws made while the
+    // game's forest drawing runs are marked (Draw::forest); of those, one blended by FIX is a tree's flat picture coming in,
+    // one blended by its own alpha a 3D tree fading. ditherTree turns both into pixels drawn whole or not at all.
+    std::atomic<bool> g_treeDither{false}, g_forestDrawing{false};
+    void setTreeDither(bool on) { g_treeDither.store(on, std::memory_order_relaxed); }
+    void setForestDrawing(bool on) { g_forestDrawing.store(on, std::memory_order_relaxed); }
+    bool forestDrawing() { return g_forestDrawing.load(std::memory_order_relaxed); }
+    static void ditherTree(Pass &p)
+    {
+        if ((p.prim & 0x40u) == 0u)
+            return;
+        const uint32_t mix = static_cast<uint32_t>(p.alpha & 0xFFu), fix = static_cast<uint32_t>((p.alpha >> 32) & 0xFFu);
+        if (mix == 0x64u && fix < 0x7Fu) // ((Cs - Cd) * FIX + Cd: half the picture's share, a byte)
+        {
+            p.dither[0] = 1.0f;
+            p.dither[1] = static_cast<float>(fix) / 127.0f;
+            p.alpha = (p.alpha & ~(0xFFull << 32)) | (0x80ull << 32);
+        }
+        else if (mix == 0x44u) // ((Cs - Cd) * As + Cd)
+            p.dither[0] = 2.0f;
+    }
 }
 
 namespace nr::frame
@@ -357,7 +379,7 @@ namespace nr::frame
                 // RGB_ONLY's second pass (4); an ALWAYS test in the first case never does.)
                 const bool atest = c.test[0] > 0.5f && ((c.test[3] == 0.0f && c.test[1] != 1.0f) || c.test[3] == 4.0f);
                 const bool date = c.dest[0] > 0.5f;
-                const bool cull = mx == 9 || mx == 13;
+                const bool cull = mx == 9 || mx == 13 || c.dither[0] > 0.5f;
                 return 1u | tex << 1 | lodOn << 3 | clampOn << 4 | (atest ? 1u : 0u) << 5 | (date ? 1u : 0u) << 6 | (cull ? 1u : 0u) << 7;
             }
 
@@ -3778,7 +3800,8 @@ namespace nr::frame
                 k = treelog::hashOf(ptrs, sizeof(ptrs), k);
                 const uint64_t words[9] = {d.tex0, d.alpha, d.test, d.zbuf, d.tex1, d.clamp,
                                            (static_cast<uint64_t>(d.target) << 32) | d.fbmsk, d.scanmsk,
-                                           (d.hasB ? 1u : 0u) | (d.turned ? 2u : 0u) | (d.sceneMotion ? 4u : 0u) | (static_cast<uint64_t>(d.camera) << 8)};
+                                           (d.hasB ? 1u : 0u) | (d.turned ? 2u : 0u) | (d.sceneMotion ? 4u : 0u) | (d.forest ? 8u : 0u) |
+                                               (static_cast<uint64_t>(d.camera) << 8)};
                 k = treelog::hashOf(words, sizeof(words), k);
                 const float places[8] = {d.originX, d.originY, d.width, d.height, d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]};
                 k = treelog::hashOf(places, sizeof(places), k);
@@ -3791,7 +3814,7 @@ namespace nr::frame
                 return a.mesh == b.mesh && a.texture == b.texture && a.fogPalette == b.fogPalette && a.topPalette == b.topPalette &&
                        a.tex0 == b.tex0 && a.alpha == b.alpha && a.test == b.test && a.zbuf == b.zbuf && a.tex1 == b.tex1 && a.clamp == b.clamp &&
                        a.target == b.target && a.fbmsk == b.fbmsk && a.scanmsk == b.scanmsk && a.hasB == b.hasB && a.turned == b.turned &&
-                       a.sceneMotion == b.sceneMotion && a.camera == b.camera && a.originX == b.originX && a.originY == b.originY &&
+                       a.sceneMotion == b.sceneMotion && a.forest == b.forest && a.camera == b.camera && a.originX == b.originX && a.originY == b.originY &&
                        a.width == b.width && a.height == b.height && std::memcmp(a.scissor, b.scissor, sizeof(a.scissor)) == 0 &&
                        a.shader.count == b.shader.count && std::memcmp(a.shader.address, b.shader.address, sizeof(a.shader.address)) == 0 &&
                        std::memcmp(ba, bb, 12u * sizeof(Qword)) == 0;
@@ -3993,6 +4016,9 @@ namespace nr::frame
                     }
                 }
             }
+            if (draw.forest && g_treeDither.load(std::memory_order_relaxed))
+                for (Pass &p : g.passes)
+                    ditherTree(p);
             if (treeLog && treeCat >= 0)
             {
                 treelog::win.passes[treeCat] += static_cast<double>(g.passes.size());
@@ -4346,6 +4372,10 @@ namespace nr::frame
                 std::memcpy(c.rows, pass.matrix, sizeof(c.rows));
                 c.fogx[1] = fogStrength();
                 c.fogx[3] = 1.0f;
+                c.dither[0] = pass.dither[0];
+                c.dither[1] = pass.dither[1];
+                if (pass.dither[0] > 0.5f && taa::upscalerOn()) // (FSR 3 / 4 gathers the pattern of many frames into a smooth mix)
+                    c.dither[2] = c.dither[3] = 5.588238f * static_cast<float>(taaUp::g_frames % 64u);
                 c.screen[0] = draw.originX;
                 c.screen[1] = draw.originY;
                 // The GS covers the pixels whose integer coordinates the primitive holds - pixel n shows
@@ -4719,7 +4749,7 @@ namespace nr::frame
                 }
                 if ((zwMode & 16u) && !zwrite && !zte)
                     zwriteNow = true; // (16: the draws without a depth test - the full-screen 2D passes - written at their depth)
-                const bool canDiscard = (c.test[0] > 0.5f && c.test[1] != 1.0f) || c.dest[0] > 0.5f || c.mode[0] == 9.0f || c.mode[0] == 13.0f ||
+                const bool canDiscard = (c.test[0] > 0.5f && c.test[1] != 1.0f) || c.dest[0] > 0.5f || c.mode[0] == 9.0f || c.mode[0] == 13.0f || c.dither[0] > 0.5f ||
                                         rgbOnlyFail;
                 // The pixel shader's variant (TODO 94): the draw's paths alone compiled in (psVariantOf).
                 // TF_NATIVE_PSVARIANTS=0: the whole shader for every draw, as before; =alt: by turns, a profile window each.

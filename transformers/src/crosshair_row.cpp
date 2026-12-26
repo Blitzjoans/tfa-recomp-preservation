@@ -16,6 +16,10 @@
 // ring's scale by it (about the model's centre: where it is placed, so in Fixed it stays in the dead centre), and
 // small_crosshair the small cross's bars. Nothing else reads it: the aim and the other reticles are untouched.
 //
+// Crosshair gap (TF_CROSSHAIR_GAP, 0 to 6, a slider, live, kept) and Crosshair dot (TF_CROSSHAIR_DOT, on / off): the small
+// cross alone - how far its four bars stand from the centre, as a multiple of the gap it had (100%, the default), and
+// whether the dot in the middle is drawn. The game's ring is a model: neither touches it.
+//
 // And Steady crosshair (TF_CROSSHAIR_STEADY, on in the PC mode, off in the PS2 mode; live, kept), for the game's ring with
 // Original. The game aims from a point over the Autobot's shoulder, not from the camera's eye, so the ring's place on the
 // screen depends on how far away the thing under it is: sweeping over an edge it jumped by up to 9 of the picture's 448 lines
@@ -72,6 +76,18 @@ namespace crosshair_row
             const float v = static_cast<float>(std::atof(value.c_str()));
             return v > 0.0f ? std::clamp(v, kSizeFloor, 1.0f) : 1.0f;
         }
+
+        // The small cross's gap, a multiple of its first one, and its dot.
+        constexpr float kGapMost = 6.0f;
+        std::atomic<float> g_gap{1.0f};
+        std::atomic<bool> g_dot{true};
+
+        float parseGap(const std::string &value)
+        {
+            char *end = nullptr;
+            const float v = std::strtof(value.c_str(), &end);
+            return end != value.c_str() && std::isfinite(v) ? std::clamp(v, 0.0f, kGapMost) : 1.0f;
+        }
     }
 
     bool steady() { return g_steady.load(std::memory_order_relaxed); }
@@ -88,6 +104,8 @@ namespace crosshair_row
     }
 
     float size() { return g_size.load(std::memory_order_relaxed); }
+    float gap() { return g_gap.load(std::memory_order_relaxed); }
+    bool dot() { return g_dot.load(std::memory_order_relaxed); }
 
     void addSettings()
     {
@@ -169,6 +187,62 @@ namespace crosshair_row
             return true;
         };
         ps2_settings::add(z);
+
+        // The small cross's bars away from its centre, and its dot, under the size.
+        if (const char *env = std::getenv("TF_CROSSHAIR_GAP"); env && *env)
+            g_gap.store(parseGap(env), std::memory_order_relaxed);
+        ps2_settings::Setting g;
+        g.key = "TF_CROSSHAIR_GAP";
+        g.section = "Gameplay";
+        g.label = "Crosshair gap";
+        g.order = 59;
+        g.help = "The small cross: how far its four bars stand from the centre. 100% is the first gap, 0% closes it, higher "
+                 "values open the cross as newer games do. The game's own ring does not change. Changes at once, no restart.";
+        for (int percent = 0; percent <= 600; percent += 25)
+        {
+            char value[16], label[16];
+            std::snprintf(value, sizeof(value), "%g", static_cast<double>(percent) / 100.0);
+            std::snprintf(label, sizeof(label), "%d%%", percent);
+            g.choices.push_back(Choice{value, label});
+        }
+        g.defaultValue = "1";
+        g.current = []
+        {
+            char value[16];
+            std::snprintf(value, sizeof(value), "%g", std::round(static_cast<double>(gap()) * 4.0) / 4.0); // (the nearest step)
+            return std::string(value);
+        };
+        g.apply = [](const std::string &value)
+        {
+            g_gap.store(parseGap(value), std::memory_order_relaxed);
+            std::fprintf(stderr, "[crosshair] gap %.0f%% (F1 > Gameplay > Crosshair gap)\n", static_cast<double>(gap()) * 100.0);
+            return true;
+        };
+        // (greyed with the game's ring, which has neither: "Crosshair look" is the row above)
+        const auto smallCross = [] { return ps2_settings::value("TF_SMALL_CROSSHAIR") != "0"; };
+        const char *const ringHelp = "Only for the small cross: choose Small cross in Crosshair look first.";
+        g.available = smallCross;
+        g.unavailableHelp = ringHelp;
+        ps2_settings::add(g);
+
+        const char *dotEnv = std::getenv("TF_CROSSHAIR_DOT");
+        g_dot.store(!(dotEnv && *dotEnv == '0'), std::memory_order_relaxed);
+        ps2_settings::Setting d;
+        d.key = "TF_CROSSHAIR_DOT";
+        d.section = "Gameplay";
+        d.label = "Crosshair dot";
+        d.order = 59;
+        d.help = "The small cross: the dot in its centre. Off leaves the four bars alone. Changes at once, no restart.";
+        d.choices = {{"1", "On"}, {"0", "Off"}};
+        d.defaultValue = "1";
+        d.apply = [](const std::string &value)
+        {
+            g_dot.store(value != "0", std::memory_order_relaxed);
+            return true;
+        };
+        d.available = smallCross;
+        d.unavailableHelp = ringHelp;
+        ps2_settings::add(d);
     }
 
     void gameFrame()

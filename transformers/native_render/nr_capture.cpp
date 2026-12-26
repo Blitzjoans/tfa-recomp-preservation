@@ -4116,6 +4116,7 @@ namespace nr
                 // ~1 KB, and making it here and moving it in cost the game's thread ~1% (nothing below adds
                 // draws to the list or leaves this without its draw).
                 Draw &d = g_frame.draws.emplace_back();
+                d.forest = forestDrawing();
                 // The target and screen as the game set them up (func_00225D60's GS register
                 // shadow: FRAME_1; XYOFFSET_1, 12.4 fixed point; SCISSOR_1, inclusive pixels).
                 d.target = word(rdram, kShadowFrame);
@@ -4622,6 +4623,7 @@ namespace nr
                 Draw d;
                 d.mesh = std::move(piece.mesh);
                 d.fromList = true;
+                d.forest = forestDrawing();
                 if (framesDeferred() || !fieldAMatrix(d.matrix))
                     std::memcpy(d.matrix, g_matrix, sizeof(g_matrix));
                 d.camera = view_turn::cameraIndex();
@@ -7376,6 +7378,8 @@ namespace nr
                 std::vector<ps2_settings::Choice> c = {{"auto", "Auto"}, {"bilinear", "Bilinear"}, {"fsr1", "FSR 1"}};
                 if (taa::sdkPresent())
                     c.push_back({"fsr", "FSR 3 / 4"});
+                else if (ps2_settings::choice("TF_NATIVE_UPSCALER") == "fsr") // (chosen elsewhere: what it does here)
+                    c.push_back({"fsr", "FSR 3 / 4 (not here: FSR 1)"});
                 return c;
             };
             s.defaultValue = graphics_driver::defaultFor("TF_NATIVE_UPSCALER", "bilinear"); // (TODO 295: FSR 1 on built-in graphics)
