@@ -58,6 +58,8 @@ namespace dynamic_scale
             return;
         ++g_frames;
         const auto now = Clock::now();
+        if (g_level >= 0 && kLevels[g_level] != nr::frame::renderScale()) // (it was off, and is on again: from its start)
+            g_level = -1, g_overSeconds = g_upSeconds = 0;
         if (g_level < 0)
         {
             // (The level nearest the scale it starts at: 67 from the low-end default)

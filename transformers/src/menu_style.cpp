@@ -459,8 +459,9 @@ namespace menu_style
             const float bs = size * 0.5f;
             const ImVec2 be = h->CalcTextSizeA(bs, FLT_MAX, 0.0f, badge);
             const ImVec2 ba(a.x + size * 0.7f + labelExtent.x + size * 0.6f, a.y + (height - be.y) * 0.5f - 3.0f);
-            dl->AddRect(ba, ImVec2(ba.x + be.x + 10.0f, ba.y + be.y + 6.0f), kAmber, 2.0f);
-            dl->AddText(h, bs, ImVec2(ba.x + 5.0f, ba.y + 3.0f), kAmber, badge);
+            const ImU32 tag = std::strstr(badge, "CHANGED") ? kBlue : kAmber; // (not the preset's value: nothing to warn of)
+            dl->AddRect(ba, ImVec2(ba.x + be.x + 10.0f, ba.y + be.y + 6.0f), tag, 2.0f);
+            dl->AddText(h, bs, ImVec2(ba.x + 5.0f, ba.y + 3.0f), tag, badge);
         }
 
         // (TODO 286 d, the approved redesign) One control per kind of setting, in one column of one width at the right:
@@ -526,7 +527,11 @@ namespace menu_style
         {
             const std::string &value = choices[static_cast<size_t>(std::clamp(current, 0, count - 1))];
             const float vs = size * 0.92f;
-            const float valueW = size * 4.2f;
+            // (room for the longest value, so none is written over the track: "1x (the console's)")
+            float valueW = size * 4.2f;
+            for (const std::string &c : choices)
+                valueW = std::max(valueW, textFont->CalcTextSizeA(vs, FLT_MAX, 0.0f, c.c_str()).x + size * 0.9f);
+            valueW = std::min(valueW, selWidth * 0.68f);
             const float tx0 = selX + selH * 0.4f, tx1 = sb.x - valueW;
             const float ty = selY + selH * 0.5f;
             ImGui::SetCursorScreenPos(ImVec2(selX, selY));

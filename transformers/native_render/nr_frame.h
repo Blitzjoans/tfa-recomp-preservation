@@ -55,6 +55,8 @@ namespace nr::frame
         // (Roadmap N3a) The sun's occlusion probe (nr_occlusion.cpp): the rect wanted for the frame `tick`, and its depth once read.
         bool (*probeFor)(uint64_t tick, float rect[4]) = nullptr;
         void (*deliverProbe)(uint64_t tick, const float *depth) = nullptr;
+        // (occlusion_cull.cpp) The depth of a frame's scene once its opaque lists were drawn, back from the GPU.
+        void (*deliverOcclusion)(const OcclusionView &view, const OcclusionPicture &picture) = nullptr;
         // (N9) The camera's turn of a picture (view_turn::pictureTurn) and its shown yaw noted (view_turn::notePictureYaw).
         void (*pictureTurn)(const view_turn::FrameCamera &fc, int camera, int64_t frameDueNs, int64_t spanNs, int64_t momentNs, float s,
                             double waitMs, int leadSet, PictureTurn &out) = nullptr;
@@ -260,6 +262,51 @@ namespace nr::frame
         g_scaleAuto.store(0, std::memory_order_relaxed); // (the player's choice: no dynamic scale from now on)
         g_floorWaived.store(false, std::memory_order_relaxed);
     }
+    // The dynamic scale again after a scale of the player's (F1: Render scale's Auto, the preset's reset): as it starts.
+    inline void setRenderScaleToAuto()
+    {
+        g_minLines.store(480, std::memory_order_relaxed);
+        g_floorWaived.store(false, std::memory_order_relaxed);
+        g_renderScale.store(67, std::memory_order_relaxed);
+        g_scaleAuto.store(1, std::memory_order_relaxed);
+    }
+    // (TF_NATIVE_SCALE_X, the F1 setting "Horizontal resolution", live, 25..100, default 100) The most of the window's width the
+    // picture is drawn with, its lines untouched: fewer pixels across only, as some consoles' racing games did. A share of the
+    // window's width, not of the render scale's picture, so the two never multiply: at render scale 67% a horizontal 75% changes
+    // nothing, a 50% takes the width from 67 to 50%. FSR 1 enlarges each axis by its own ratio. Not with FSR 3 / 4.
+    inline std::atomic<int> g_scaleX{-1};
+    inline int horizontalScale()
+    {
+        int v = g_scaleX.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            const char *e = std::getenv("TF_NATIVE_SCALE_X");
+            int expected = -1;
+            g_scaleX.compare_exchange_strong(expected, e && *e ? std::clamp(std::atoi(e), 25, 100) : 100);
+            v = g_scaleX.load(std::memory_order_relaxed);
+        }
+        return v;
+    }
+    inline void setHorizontalScale(int percent) { g_scaleX.store(std::clamp(percent, 25, 100), std::memory_order_relaxed); }
+    // The picture drawn with fewer pixels than the window's, in either direction: it is enlarged (FSR 1, the sharpening).
+    inline bool pictureReduced() { return renderScale() < 100 || (horizontalScale() < 100 && !taa::upscalerOn()); }
+    // (TF_EXACT_SCALE, the F1 setting "Internal buffers", live; off unless set) The GS buffers at the picture's own scale at a
+    // render scale of 100% too - as they always are below it (TODO 295) - instead of the next whole number up: 1280 x 800 is
+    // drawn into 1280 x 800 a field, not 1536 x 896.
+    inline std::atomic<int> g_exactScale{-1};
+    inline bool exactScale()
+    {
+        int v = g_exactScale.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            const char *e = std::getenv("TF_EXACT_SCALE");
+            int expected = -1;
+            g_exactScale.compare_exchange_strong(expected, e && *e == '1' ? 1 : 0);
+            v = g_exactScale.load(std::memory_order_relaxed);
+        }
+        return v == 1;
+    }
+    inline void setExactScale(bool on) { g_exactScale.store(on ? 1 : 0, std::memory_order_relaxed); }
     // (TODO 299) The render scale as FSR 3 / 4's presets mean it: Native AA 1, Quality 1 / 1.5, Balanced 1 / 1.7, Performance
     // 1 / 2, Ultra Performance 1 / 3 - the settings' 100, 67, 58, 50 and 33 - the share exactly (AMD's ratios); any other percent
     // as it is.
@@ -334,8 +381,15 @@ namespace nr::frame
         return v;
     }
     inline void setUpscaleLines(int lines) { g_upscaleLines.store(std::max(0, lines), std::memory_order_relaxed); }
+    // Whether w x h enlarges a picture of srcW x srcH: by more than 1 % in one direction at least, and shrinking it in none (the
+    // horizontal resolution enlarges it across only).
+    inline bool enlarges(float srcW, float srcH, float w, float h)
+    {
+        return w > srcW * 0.99f && h > srcH * 0.99f && (w > srcW * 1.01f || h > srcH * 1.01f);
+    }
     // The size FSR 1 draws at for a destination of dstW x dstH: the destination itself, or held to upscaleLines() (same
-    // shape). False when the held size would not enlarge the source by more than 1 % - then FSR is not worth its passes.
+    // shape). False when the held size would not enlarge the source by more than 1 % in either direction - then FSR is not worth
+    // its passes - or would shrink it in one.
     inline bool upscaleOutput(float srcW, float srcH, float dstW, float dstH, int &ow, int &oh)
     {
         float w = dstW, h = dstH;
@@ -347,16 +401,16 @@ namespace nr::frame
         }
         ow = static_cast<int>(w + 0.5f);
         oh = static_cast<int>(h + 0.5f);
-        return ow > 0 && oh > 0 && w > srcW * 1.01f && h > srcH * 1.01f;
+        return ow > 0 && oh > 0 && enlarges(srcW, srcH, w, h);
     }
     inline float sharpenAmount()
     {
         // (TODO 295: while FSR 1 enlarges the picture its RCAS sharpens it - PR #23's CAS here would sharpen it twice; TODO 299:
         // FSR 3 / 4 sharpens with its own too - taaSharpness)
-        if ((fsrOn() && renderScale() < 100) || taa::upscalerOn())
+        if ((fsrOn() && pictureReduced()) || taa::upscalerOn())
             return 0.0f;
         const int mode = sharpenMode();
-        return mode == 2 || (mode == 1 && renderScale() < 100) ? 0.5f : 0.0f;
+        return mode == 2 || (mode == 1 && pictureReduced()) ? 0.5f : 0.0f;
     }
 
     // ---- The game textures' mip chains (the frame builder's, and the D3D12 device's own uploads) ----

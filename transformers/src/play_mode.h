@@ -14,6 +14,9 @@
 // With no settings file (PS2X_SETTINGS_FILE=0: scripted test runs, replays) there are no modes and nothing here acts.
 // TF_PLAY_MODE=pc|ps2 starts in that mode without remembering it.
 
+#include <utility>
+#include <vector>
+
 class PS2Runtime;
 
 namespace play_mode
@@ -25,6 +28,9 @@ namespace play_mode
 
     bool available(); // there is a settings file, so there are modes
     bool ps2();       // the mode in use is PS2
+
+    // The PS2 mode's own values of the picture's settings (F1's Graphics page: that mode's preset).
+    std::vector<std::pair<const char *, const char *>> ps2Picture();
 
     // The F1 menu: the mode's rows, at the top of its first page (the window thread, inside the page).
     void drawRows(PS2Runtime &runtime);

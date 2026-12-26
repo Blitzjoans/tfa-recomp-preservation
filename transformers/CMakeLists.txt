@@ -210,6 +210,8 @@ endif()
 add_dependencies(TransformersRecomp tf_version)
 # The exe's icon, made from the player's disc into the build folder (icon.cmake, TODO 198).
 include("${CMAKE_CURRENT_SOURCE_DIR}/icon.cmake")
+# The F1 menu's logo, from the player's disc too (logo.cmake).
+include("${CMAKE_CURRENT_SOURCE_DIR}/logo.cmake")
 
 # The launcher (TODO 279, release B: launcher/launcher.cpp): "Transformers Armada.exe", put beside tfa-setup.exe in a
 # player's install folder by build.ps1. A small program of its own (no window, the game's icon when there is one),

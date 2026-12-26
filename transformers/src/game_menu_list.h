@@ -113,6 +113,14 @@ namespace game_menu_list
         {Page::F1Only, "TF_FOREST_TRUNK_PICTURES", "Trunk-only trees: picture to 3D", kNone, nullptr}, // the tree rows follow "Trees" (above)
         {Page::F1Only, "TF_TRUNK_SOFT", "Soft trunk-only trees", kNone, nullptr},          // (the same)
         {Page::F1Only, "TF_FOREST_TRUNK_LEAVES", "Leaves on trunk-only trees", kNone, nullptr}, // (the same)
+        // The Graphics page's resolution and performance rows: the game's Graphics pages are full.
+        {Page::F1Only, "TF_NATIVE_RENDER_SCALE", "Render scale", kNone, nullptr},
+        {Page::F1Only, "TF_NATIVE_SCALE_X", "Horizontal resolution", kNone, nullptr},
+        {Page::F1Only, "TF_NATIVE_UPSCALER", "Upscaler", kNone, nullptr},
+        {Page::F1Only, "TF_EXACT_SCALE", "Internal buffers", kNone, nullptr},
+        {Page::F1Only, "TF_OCCLUSION_CULL", "Hidden objects", kNone, nullptr},
+        {Page::F1Only, "TF_SMALL_OBJECTS", "Tiny distant objects", kNone, nullptr},
+        {Page::F1Only, "TF_CULL_MARGIN", "Beyond the picture's edges", kNone, nullptr},
     };
 
     inline constexpr unsigned kEntryCount = sizeof(kEntries) / sizeof(kEntries[0]);

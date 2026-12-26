@@ -92,6 +92,11 @@ namespace nr::frame
                 if (g_frameHost.deliverProbe)
                     g_frameHost.deliverProbe(tick, depth);
             }
+            void deliverOcclusion(const OcclusionView &view, const OcclusionPicture &picture)
+            {
+                if (g_frameHost.deliverOcclusion)
+                    g_frameHost.deliverOcclusion(view, picture);
+            }
             void pictureTurn(const view_turn::FrameCamera &fc, int camera, int64_t frameDueNs, int64_t spanNs, int64_t momentNs, float s,
                              double waitMs, int leadSet, PictureTurn &out)
             {
@@ -179,6 +184,13 @@ namespace nr::frame
             bool probeFailed = false;
             gfx::ReadbackId probeRead[kFrames] = {};
             uint64_t probeTick[kFrames] = {};
+        // (occlusion_cull.cpp) The scene's depth in blocks: its target, and by frame slot the read-back, the camera it was drawn
+        // from and how the slot's last picture showed it (its turn and moment, written as it is submitted).
+        gfx::TargetId occlusionId = 0;
+        bool occlusionFailed = false;
+        gfx::ReadbackId occlusionRead[kFrames] = {};
+        std::shared_ptr<const OcclusionView> occlusionView[kFrames];
+        OcclusionPicture occlusionPicture[kFrames];
             // (TF_NATIVE_PASSPROFILE: a timestamp after every draw, each interval put to the draw's kind.)
             // (each mark a gfx timestamp(); the frame builder's)
             static constexpr uint32_t kPassMarks = 8192u;
@@ -1794,6 +1806,56 @@ namespace nr::frame
             return g.probeRead[slot] != 0;
         }
 
+        // (occlusion_cull.cpp) The scene's depth as 64 x 64 blocks, each its farthest (gfx::Effect::Probe, size.z 1): drawn from the
+        // 3D target's depth and read back once the frame is done. originX, originY: the scene's GS screen at the target's corner.
+        void runOcclusion(State::Target &scene, const std::shared_ptr<const OcclusionView> &view, float originX, float originY)
+        {
+            gfx::Device &dev = gfx::device();
+            const gfx::TextureId sceneDepth = scene.id ? dev.view(scene.id, true) : 0u;
+            constexpr uint32_t n = static_cast<uint32_t>(OcclusionPicture::kSize);
+            if (!g.occlusionId && !g.occlusionFailed)
+            {
+                gfx::TargetDesc d;
+                d.width = d.height = n;
+                d.colour = gfx::Format::R32Float;
+                d.depth = false;
+                g.occlusionId = dev.createTarget(d);
+                g.occlusionFailed = !g.occlusionId;
+                if (g.occlusionFailed)
+                    std::fprintf(stderr, "[occlusion] no target for the depth: nothing left out\n");
+            }
+            gfx::RingSpan cs;
+            if (!g.occlusionId || !sceneDepth || scene.gsW <= 0.0f || scene.gsH <= 0.0f ||
+                !dev.ringAlloc(gfx::RingKind::Constants, kConstantStride, 256u, cs))
+                return;
+            dev.useDepth(scene.id, gfx::DepthUse::ReadSample);
+            dev.use(g.occlusionId, gfx::UseFor::Draw);
+            dev.setTarget(g.occlusionId, false);
+            dev.setViewport(0.0f, 0.0f, static_cast<float>(n), static_cast<float>(n));
+            dev.setScissor(gfx::Rect{0, 0, static_cast<int32_t>(n), static_cast<int32_t>(n)});
+            gfx::PipelineDesc pd;
+            pd.effect = gfx::Effect::Probe;
+            if (!dev.setPipeline(pd))
+                return;
+            const float k[8] = {0.0f, 0.0f, static_cast<float>(scene.w) / n, static_cast<float>(scene.h) / n,
+                                static_cast<float>(scene.w), static_cast<float>(scene.h), 1.0f, 0.0f};
+            std::memcpy(cs.cpu, k, sizeof(k));
+            dev.bindDrawConstants(cs);
+            dev.bindTextures(0u, gfx::kKeepTexture, sceneDepth);
+            dev.draw(3u, 0u);
+            const uint32_t slot = dev.frameSlot();
+            if (g.occlusionRead[slot])
+                dev.releaseReadback(g.occlusionRead[slot]);
+            g.occlusionRead[slot] = dev.readTarget(g.occlusionId);
+            g.occlusionView[slot] = view;
+            OcclusionPicture &p = g.occlusionPicture[slot];
+            p.originX = originX, p.originY = originY;
+            p.width = scene.gsW, p.height = scene.gsH;
+            p.moment = 1.0f;
+            for (int i = 0; i < 16; ++i)
+                p.turn[i] = i % 5 == 0 ? 1.0f : 0.0f;
+        }
+
         // The frame builder's part of a slot's frame done on the GPU (the device calls it, gfx setFrameDone): the sun's
         // probe to the game's read-back, the profile's time stamps and statistics.
         void frameDone(uint32_t slot)
@@ -1816,6 +1878,21 @@ namespace nr::frame
                         fromHost::deliverProbe(g.probeTick[slot], rows.data());
                     }
                 }
+                dev.releaseReadback(r);
+            }
+            if (const gfx::ReadbackId r = g.occlusionRead[slot])
+            {
+                g.occlusionRead[slot] = 0;
+                constexpr uint32_t n = static_cast<uint32_t>(OcclusionPicture::kSize);
+                gfx::Readback rb;
+                if (g.occlusionView[slot] && dev.readback(r, rb) && rb.width >= n && rb.height >= n)
+                {
+                    OcclusionPicture &p = g.occlusionPicture[slot];
+                    for (uint32_t y = 0; y < n; ++y)
+                        std::memcpy(p.farthest + y * n, static_cast<const uint8_t *>(rb.data) + static_cast<size_t>(y) * rb.rowBytes, n * sizeof(float));
+                    fromHost::deliverOcclusion(*g.occlusionView[slot], p);
+                }
+                g.occlusionView[slot].reset();
                 dev.releaseReadback(r);
             }
             if (!g.aaTimed[slot] && g.passKinds[slot].empty())
@@ -2301,7 +2378,10 @@ namespace nr::frame
 #endif
         const uint32_t linesWanted = static_cast<uint32_t>(
             std::clamp(static_cast<int>(std::lround(lines)), 240, 4320));
-        const uint32_t height = linesWanted, width = (static_cast<uint32_t>(std::lround(linesWanted * shape)) + 7u) & ~7u;
+        // (TF_NATIVE_SCALE_X: at most that share of the window's width - never on top of the render scale's own, already under it)
+        const float shareNow = fullLines > 0 && window > 0 ? static_cast<float>(window) / static_cast<float>(fullLines) : static_cast<float>(scale) / 100.0f;
+        const float acrossOf = taa::upscalerOn() ? 1.0f : std::min(1.0f, static_cast<float>(horizontalScale()) / 100.0f / std::max(0.01f, shareNow));
+        const uint32_t height = linesWanted, width = (static_cast<uint32_t>(std::lround(linesWanted * shape * acrossOf)) + 7u) & ~7u;
         // The GS buffers' targets at a scale to match (the 3D field is copied into the picture:
         // drawn at the picture's own resolution, not enlarged).
         // Supersampling (the setting, TF_NATIVE_SSAA; off by default): the GS buffers' targets at 1.5 times the
@@ -2340,7 +2420,8 @@ namespace nr::frame
         {
             static const char *fracEnv = std::getenv("TF_NATIVE_FRACSCALE");
             const bool fracOn = !(fracEnv && *fracEnv && (*fracEnv == '0' || (*fracEnv == 'a' && !(g_profWindow & 1u))));
-            if (fracOn && renderScale() < 100 && !ssaa && !taa::upscalerOn())
+            // (TF_EXACT_SCALE: at 100% too, the Low preset's)
+            if (fracOn && (pictureReduced() || exactScale()) && !ssaa && !taa::upscalerOn())
             {
                 g.scaleX = std::max(0.5f, static_cast<float>(width) / 512.0f);
                 g.scaleY = std::max(0.5f, static_cast<float>(height) / 448.0f);
@@ -3612,6 +3693,8 @@ namespace nr::frame
                              ran ? "" : " - not run");
             }
         };
+        // (occlusion_cull.cpp: where the 3D target's corner is on the GS's screen, the last 3D draw's)
+        float sceneOrigin[2] = {};
         size_t drawn = 0, fromTargets = 0, left = 0, topReads = 0;
         struct AfterSave
         {
@@ -3840,6 +3923,12 @@ namespace nr::frame
         }
         for (const Draw &draw : input.draws)
         {
+            if (draw.opaqueEnd && input.occlusion && probeScene)
+            {
+                // (occlusion_cull.cpp: the opaque scene drawn, nothing see-through yet)
+                runOcclusion(*probeScene, input.occlusion, sceneOrigin[0], sceneOrigin[1]);
+                current = nullptr; // (the next draw's target, depth, viewport and pipeline bound again)
+            }
             if (treeMerge)
             {
                 const size_t index = static_cast<size_t>(&draw - input.draws.data());
@@ -4273,6 +4362,8 @@ namespace nr::frame
                     }
                     if (!draw.mesh->immediate && tgDepth && (!probeScene || tg.gsW * tg.gsH > probeScene->gsW * probeScene->gsH))
                         probeScene = &tg;
+                    if (&tg == probeScene && !draw.mesh->immediate)
+                        sceneOrigin[0] = draw.originX, sceneOrigin[1] = draw.originY;
                 }
                 // (TODO 351 b) Soft particles: a particle draw that tests the depth and does not write it reads the scene's depth in its
                 // shader like the fog's pass does (the read-only view), and fades near the surface behind it.
@@ -5577,12 +5668,13 @@ namespace nr::frame
                 out.constants.assign(reinterpret_cast<const uint8_t *>(&pc), reinterpret_cast<const uint8_t *>(&pc) + sizeof(pc));
                 out.dueNs = pic.dueNs;
                 out.shot = pic.shot;
+                g.occlusionPicture[dev.frameSlot()].moment = pic.s; // (the last one's stays)
                 // (N9: the camera's turn of this picture - the mouse and stick since the frame's read, view_turn.h - written into
                 // its constants just before it is submitted: an extra picture may wait for the moment it is read at.)
                 // (TODO 299: not with the temporal upscaler - its motion has no room for a turn made after the frame was drawn)
                 if (input.turnCamera && input.turnMain >= 0 && !taa::upscalerOn())
                     out.beforeSubmit = [cam = input.turnCamera, main = input.turnMain, frameDue = input.dueNs, span = input.periodNs, due = pic.dueNs,
-                                        s = pic.s, waits = input.turnWaits, set = input.turnLeadSet](uint8_t *constants, uint64_t id, bool extra) {
+                                        s = pic.s, waits = input.turnWaits, set = input.turnLeadSet, slot = dev.frameSlot()](uint8_t *constants, uint64_t id, bool extra) {
                         const double wait = extra && waits ? 25.0 : 0.0;
                         PictureTurn t;
                         const auto t0 = std::chrono::steady_clock::now();
@@ -5591,6 +5683,8 @@ namespace nr::frame
                             wait > 0.0 ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() : 0.0;
                         std::memcpy(constants + offsetof(PictureConstants, turn), t.screen, sizeof(t.screen));
                         std::memcpy(constants + offsetof(PictureConstants, turnClip), t.clip, sizeof(t.clip));
+                        // (occlusion_cull.cpp: the depth read back is the frame's last picture's, turned with it)
+                        std::memcpy(g.occlusionPicture[slot].turn, t.screen, sizeof(t.screen));
                         fromHost::notePictureYaw(id, t.valid, t.yawShown, t.sampleNs);
                         return waited;
                     };

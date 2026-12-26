@@ -894,7 +894,7 @@ void main()
                   float dstW, float dstH)
         {
             static const bool byBackend = backend().presentsWindow();
-            if (!frame::fsrOn() || dstW <= srcW * 1.01f || dstH <= srcH * 1.01f || (!byBackend && !ready()))
+            if (!frame::fsrOn() || !frame::enlarges(srcW, srcH, dstW, dstH) || (!byBackend && !ready()))
                 return false;
             int ow = 0, oh = 0;
             if (!frame::upscaleOutput(srcW, srcH, dstW, dstH, ow, oh))

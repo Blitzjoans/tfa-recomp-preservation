@@ -569,7 +569,7 @@ float4 psRcas(V v) : SV_Target
         // (FSR 1 as on the GL side: only when enlarged by more than 1 %; otherwise the bilinear stretch. perf/core-igpu: its
         // output held to frame::upscaleLines() - EASU and RCAS at the held size, then stretched to the destination - as there.)
         int heldW = 0, heldH = 0;
-        const bool fsr = rq.upscaler == 1 && dw > sw * 1.01f && dh > sh * 1.01f && nr::frame::upscaleOutput(sw, sh, dw, dh, heldW, heldH);
+        const bool fsr = rq.upscaler == 1 && nr::frame::enlarges(sw, sh, dw, dh) && nr::frame::upscaleOutput(sw, sh, dw, dh, heldW, heldH);
         const UINT ow = static_cast<UINT>(heldW), oh = static_cast<UINT>(heldH);
         const bool held = fsr && (ow != static_cast<UINT>(std::lround(dw)) || oh != static_cast<UINT>(std::lround(dh)));
         if (fsr && (ow == 0u || oh == 0u || !targetFor(c, 0, ow, oh) || (held && !targetFor(c, 1, ow, oh))))

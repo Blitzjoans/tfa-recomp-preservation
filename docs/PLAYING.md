@@ -172,11 +172,17 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 
 | Setting | What it does |
 |---|---|
-| Preset | Low, Medium, High or Ultra: one choice for all the settings below. |
+| Preset | Low, Medium, High or Ultra (and PS2 in the PS2 mode): one choice for the settings below. It stays chosen when you change one of them: the row says how many differ, each of them is marked **Changed**, and **Reset N changed settings to ...** puts them back. |
+| Render scale | How many of the window's pixels the picture is drawn with, on both axes. |
+| Horizontal resolution | Full, 75%, 67% or 50% of the window's width, every line kept: sharper than a render scale that saves as much. It does not add to a render scale already below it. |
+| Internal buffers | Exact: the scene drawn at exactly the size you see, about a fifth less work for built-in graphics at a 100% render scale. Larger: the next whole multiple of the console's. |
 | Renderer | Native (the new Direct3D 12 renderer, faster and sharper) or Emulated (the PS2's look). |
 | Draw distance | How far you see detail. Under Advanced: scenery, forest, far trees, grass and ground detail separately. |
 | Trees | Every tree as a full 3D model at any distance. Looks best, costs the most. |
 | Tree change: picture to 3D | How a far tree's flat picture turns into its 3D model as you come nearer. Dithered: pixel by pixel over a longer stretch, as newer games do it (the PC mode's). See-through (PS2): the console's own short fade. |
+| Hidden objects | Skipped: what walls and hills hide from the camera is not drawn (tested against the picture of a few frames before). Less work for the processor, most in closed places. |
+| Tiny distant objects | Drops scenery a few pixels tall sooner than the console did. |
+| Beyond the picture's edges | How much is drawn just outside the view. None is the console's; a little more hides objects appearing at the edges when you turn fast. |
 | Enemy detail | How detailed enemies look at a distance and in crowds. |
 | Anti-aliasing | Smooths jagged edges: edge filter, multisampling (up to 8x) and supersampling (1.5x). |
 | Texture quality | Texture sharpness and filtering. Low suits 4 GB graphics cards. |
@@ -191,6 +197,9 @@ you prefer softer edges.
 That render scale then follows what the graphics chip manages: where it cannot keep the frame rate, it drops (down to
 50%, a little softer than the PS2 in the heaviest places) and climbs back as soon as there is room. F1 shows it as
 **Render scale: Auto (now N%)**; picking a value there fixes it.
+Low also uses 75% horizontal resolution, exact internal buffers, the short tree fade, no margin beyond the picture's
+edges, and leaves out hidden and tiny distant objects. Each has its own row: if something looks wrong, put that one
+back and stay on Low.
 Only the settings you have not changed start there: anything you pick in F1 stays as you set it. Stronger built-in
 graphics (Iris Xe, recent AMD) can raise the preset.
 

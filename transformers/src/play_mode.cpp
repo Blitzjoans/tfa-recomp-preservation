@@ -62,6 +62,10 @@ namespace play_mode
                   {"TF_FOREST_FULL_DETAIL", "0"},
                   {"TF_FOREST_TRUNK_PICTURES", "0"},
                   {"TF_TREE_DITHER", "0"},
+                  {"TF_OCCLUSION_CULL", "0"},
+                  {"TF_SMALL_OBJECTS", "1"},
+                  {"TF_CULL_MARGIN", "1"},
+                  {"TF_NATIVE_SCALE_X", "100"},
                   {"TF_ENEMY_DETAIL", "0"},
                   {"TF_SMOOTH_TEXTURES", "0"},
                   {"TF_SHARP_TEXTURES", "0"},
@@ -346,6 +350,14 @@ namespace play_mode
 
     bool available() { return g_available; }
     bool ps2() { return g_ps2; }
+
+    std::vector<std::pair<const char *, const char *>> ps2Picture()
+    {
+        std::vector<std::pair<const char *, const char *>> out;
+        for (const Value &v : ps2Values().front().values)
+            out.emplace_back(v.key, v.value);
+        return out;
+    }
 
     const char *headerText() { return !g_available ? "" : g_ps2 ? "MODO PS2" : "MODO PC"; }
 

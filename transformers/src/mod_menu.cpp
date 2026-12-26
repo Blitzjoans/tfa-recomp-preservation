@@ -16,6 +16,7 @@
 #include "install_layout.h"
 #include "support_report.h"
 #include "photo_mode.h"
+#include "menu_logo.h"
 #include "menu_style.h"
 #include "menu_mouse.h"
 #include "pad_speaker.h"
@@ -49,6 +50,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <initializer_list>
 #include <iterator>
 #if defined(_WIN32)
 #include <process.h>
@@ -1968,7 +1970,7 @@ namespace mod_menu
             {"TF_DISTANCE_METER", "Distance meter", "The prototype's distance to the target, under the crosshair."},
             {"TF_SPEEDRUN_TIMER", "Speedrun timer", "A timer with a split for each level."},
             {"TF_RENDERER", "Renderer", "Native is faster and sharper. Takes a restart."},
-            {"PS2X_GPU_SCALE", "Resolution", "The resolution the game renders at. With the native renderer the game is drawn at the screen's size, and this sets only the menus and movies."},
+            {"PS2X_GPU_SCALE", "Menus and movies resolution", "The resolution the game renders at. With the native renderer the game is drawn at the screen's size, and this sets only the menus and movies."},
             {"TF_DRAW_DISTANCE", "Draw distance", "How far you can see detail: scenery, trees, grass and the ground."},
             {"TF_SCENERY_DISTANCE", "Scenery distance", "How far buildings and ruins keep their detail."},
             {"TF_FOREST_DISTANCE", "Forest distance", "How far the trees are full 3D models. Auto: 2x at most. 3x and 4x are very heavy: can drop the frame rate a lot, even on strong graphics cards."},
@@ -2073,6 +2075,7 @@ namespace mod_menu
 
         // One setting's row, by key (nothing when it is not registered or not for this renderer).
         bool g_inAdvanced = false; // (TODO 286 d: the rows of a shown advanced part carry the tag)
+        const char *changedTag(std::initializer_list<const char *> keys); // (below: a Graphics row not as the preset has it)
         void keyRow(const char *key)
         {
             const SettingRow *found = rowFor(key);
@@ -2095,8 +2098,9 @@ namespace mod_menu
             for (const auto &c : r.choices)
                 labels.push_back(choiceLabel(r, c));
             // (TODO 217: a dimmed row says why it is dimmed - its unavailable help - not what it would do)
+            const char *changed = r.section == "Graphics" ? changedTag({r.key.c_str()}) : nullptr;
             const int chosen = menu_style::choiceRow(r.key.c_str(), label, labels, r.selected, r.available,
-                                                     r.pending ? "RESTART" : (g_inAdvanced ? "ADVANCED" : nullptr),
+                                                     r.pending ? "RESTART" : changed ? changed : (g_inAdvanced ? "ADVANCED" : nullptr),
                                                      w && r.available ? std::string(w->help) : r.help);
             if (chosen >= 0 && chosen < static_cast<int>(r.choices.size()))
             {
@@ -2224,7 +2228,13 @@ namespace mod_menu
                 labels.push_back(custom ? "Custom" : "Other");
                 current = static_cast<int>(labels.size()) - 1;
             }
-            const int chosen = menu_style::choiceRow(id, label, labels, current, available, pending ? "RESTART" : nullptr, help);
+            const char *changed = nullptr;
+            if (std::strcmp(id, "trees") == 0 || std::strcmp(id, "antialiasing") == 0)
+                for (const Pair &p : options.back().pairs)
+                    changed = changed ? changed : changedTag({p.key});
+            if (std::strcmp(id, "trees") == 0 && !changed) // (its last choice sets one key alone)
+                changed = changedTag({"TF_FOREST_DISTANCE", "TF_FOREST_SPRITES"});
+            const int chosen = menu_style::choiceRow(id, label, labels, current, available, pending ? "RESTART" : changed, help);
             if (chosen >= 0 && chosen < static_cast<int>(options.size()) && chosen != current)
                 apply(options[static_cast<size_t>(chosen)]);
         }
@@ -2250,6 +2260,17 @@ namespace mod_menu
                 o.pairs.push_back({"TF_NATIVE_SSAA", ssaa, {}});
                 o.pairs.push_back({"TF_NATIVE_QUALITY", quality, std::move(qualityAlso)});
                 o.pairs.push_back({"TF_SHARP_TEXTURES", "", {}});
+                // The economies, each with a row of its own: on in Low, off in the others - and any one can be put back while the
+                // preset stays (presetRow).
+                const bool low = std::strcmp(name, "Low") == 0;
+                o.pairs.push_back({"TF_NATIVE_SCALE_X", low ? "75" : "100", {}});
+                if (low) // (what brings the width back: FSR 1, unless FSR 3 / 4 is the player's)
+                    o.pairs.push_back({"TF_NATIVE_UPSCALER", "auto", {"fsr1", "fsr"}});
+                o.pairs.push_back({"TF_EXACT_SCALE", low ? "1" : "0", {}});
+                o.pairs.push_back({"TF_TREE_DITHER", low ? "0" : "1", {}});
+                o.pairs.push_back({"TF_OCCLUSION_CULL", low ? "1" : "0", {}});
+                o.pairs.push_back({"TF_SMALL_OBJECTS", low ? "2" : "1", {}});
+                o.pairs.push_back({"TF_CULL_MARGIN", low ? "1" : "1.15", {}});
                 return o;
             };
             std::vector<Option> list{preset("Low", "1", "1", "0", "0", "0", "low", {}), // (TODO 295: no edge smoothing on Low)
@@ -2273,7 +2294,192 @@ namespace mod_menu
                     std::end(kUltraMax))
                     p.value = kMax;
             }
+            // (the PS2 mode has a settings file of its own, made from play_mode's table: those values are its preset)
+            if (play_mode::ps2())
+            {
+                Option ps2{"PS2", {}};
+                for (const auto &[key, value] : play_mode::ps2Picture())
+                    if (const SettingRow *r = rowFor(key); r && r->section == "Graphics")
+                        ps2.pairs.push_back({key, value, {}});
+                list.insert(list.begin(), std::move(ps2));
+            }
             return list;
+        }
+
+        // ---- The preset in use, and what the player changed from it ----
+        // The Graphics page's rows that no preset sets (the render scale, the effects), as the port has them: a preset picked
+        // leaves them alone, but they count as changed and the reset puts them back.
+        const std::vector<Pair> &pageDefaults()
+        {
+            static const std::vector<Pair> list = []
+            {
+                using Also = std::vector<std::string>;
+                const bool low = graphics_driver::lowEnd();
+                const auto port = [](const char *key, const char *normal, Also also = {})
+                { return Pair{key, graphics_driver::defaultFor(key, normal), std::move(also)}; };
+                return std::vector<Pair>{
+                    {"TF_NATIVE_RENDER_SCALE", low ? "auto" : "100", {}},
+                    port("TF_NATIVE_UPSCALER", "bilinear", {"auto"}), port("TF_NATIVE_UPSCALE_LINES", "0"), port("TF_NATIVE_SHARPEN", "auto"),
+                    port("TF_FOREST_TRUNK_PICTURES", "1"), port("TF_TRUNK_SOFT", "0"), port("TF_FOREST_TRUNK_LEAVES", "0"),
+                    port("TF_NEAR_TREES", "fade"), port("TF_SMOOTH_TEXTURES", ""), port("TF_NATIVE_BLOOM", "0"),
+                    port("TF_NATIVE_BLOOM_STRENGTH", "1.5"), port("TF_FOG_STRENGTH", "1"), port("TF_MOTION_TRAILS", "smooth"),
+                    port("TF_SOFT_PARTICLES", "20000"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
+                    port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0")};
+            }();
+            return list;
+        }
+
+        bool differs(const Pair &p)
+        {
+            const SettingRow *r = rowFor(p.key);
+            if (!r)
+                return false;
+            const std::string v = valueOf(*r);
+            return v != wanted(p, *r) && std::find(p.accepted.begin(), p.accepted.end(), v) == p.accepted.end();
+        }
+
+        struct PresetNow
+        {
+            std::vector<Option> options;
+            int base = 0;                         // (the preset picked last; before any was, the nearest)
+            std::vector<Pair> changed;            // (what is not as the base has it, with what it would be)
+            bool has(const char *key) const
+            {
+                return std::any_of(changed.begin(), changed.end(), [&](const Pair &p) { return std::strcmp(p.key, key) == 0; });
+            }
+        };
+
+        std::string presetWord(const Option &o)
+        {
+            std::string word = o.label;
+            std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return word;
+        }
+
+        // `remember`: a preset that holds exactly is noted as the one in use (the game's own menus set one without F1).
+        PresetNow presetNow(bool remember)
+        {
+            PresetNow now;
+            now.options = presets();
+            const std::string kept = ps2_settings::value("TF_GFX_PRESET");
+            int stored = -1, exact = -1, nearest = 0;
+            size_t fewest = SIZE_MAX;
+            for (size_t i = 0; i < now.options.size(); ++i)
+            {
+                const Option &o = now.options[i];
+                const size_t off = static_cast<size_t>(std::count_if(o.pairs.begin(), o.pairs.end(), differs));
+                if (presetWord(o) == kept)
+                    stored = static_cast<int>(i);
+                if (off == 0 && exact < 0)
+                    exact = static_cast<int>(i);
+                if (off < fewest)
+                    fewest = off, nearest = static_cast<int>(i);
+            }
+            now.base = exact >= 0 ? exact : stored >= 0 ? stored : nearest;
+            if (remember && exact >= 0 && exact != stored)
+                ps2_settings::noteChanged("TF_GFX_PRESET", presetWord(now.options[static_cast<size_t>(exact)]));
+            const Option &base = now.options[static_cast<size_t>(now.base)];
+            for (const Pair &p : base.pairs)
+                if (differs(p))
+                    now.changed.push_back(p);
+            for (const Pair &p : pageDefaults())
+                if (std::none_of(base.pairs.begin(), base.pairs.end(), [&](const Pair &b) { return std::strcmp(b.key, p.key) == 0; }) && differs(p))
+                    now.changed.push_back(p);
+            return now;
+        }
+
+        // (asked by every row of the page: worked out again only when the rows are read again)
+        const PresetNow &presetShown()
+        {
+            static PresetNow now;
+            static double at = -1.0;
+            rows();
+            if (at != g_rowsAt || now.options.empty())
+            {
+                now = presetNow(true);
+                rows(); // (noting the preset leaves the rows as they are)
+                at = g_rowsAt;
+            }
+            return now;
+        }
+
+        // The row a changed setting is found on, by name (the merged rows' settings under their row's).
+        std::string rowNameOf(const char *key)
+        {
+            for (const char *k : {"TF_FOREST_DISTANCE", "TF_FOREST_SPRITES", "TF_FOREST_FULL_DETAIL"})
+                if (std::strcmp(k, key) == 0)
+                    return "Trees";
+            for (const char *k : {"TF_NATIVE_AA", "PS2X_GPU_AA", "PS2X_GPU_MSAA", "TF_NATIVE_SSAA"})
+                if (std::strcmp(k, key) == 0)
+                    return "Smooth edges";
+            const SettingRow *r = rowFor(key);
+            const Words *w = wordsFor(key);
+            std::string label = w ? w->label : r ? labelOf(*r) : key;
+            if (const size_t at = label.find(" (native renderer)"); at != std::string::npos)
+                label.erase(at);
+            return label;
+        }
+
+        // The top of the Graphics page: the preset, what differs from it and the button that puts that back.
+        void presetRow()
+        {
+            const char *const help =
+                "One choice for all the graphics settings. Change any row below and the preset stays: the row is marked CHANGED, and one "
+                "button here puts everything back. Built-in graphics start on Low, drawn at a render scale of 67% and enlarged with "
+                "FSR 1 (still sharper than the PS2). On built-in graphics, Render scale makes by far the biggest difference to the "
+                "frame rate.";
+            if (g_list)
+            {
+                mergedRow("preset", "Preset", help, presets(), true);
+                return;
+            }
+            const PresetNow now = presetShown(); // (a copy: what is chosen here changes it)
+            if (now.options.empty())
+                return;
+            std::vector<std::string> names; // (of the rows changed, each once)
+            for (const Pair &p : now.changed)
+                if (const std::string name = rowNameOf(p.key); std::find(names.begin(), names.end(), name) == names.end())
+                    names.push_back(name);
+            bool pending = false;
+            for (const Pair &p : now.options[static_cast<size_t>(now.base)].pairs)
+                if (const SettingRow *r = rowFor(p.key))
+                    pending = pending || r->pending;
+            std::vector<std::string> labels;
+            for (const Option &o : now.options)
+                labels.push_back(o.label);
+            const std::string count = std::to_string(names.size()) + " CHANGED";
+            const int chosen = menu_style::choiceRow("preset", "Preset", labels, now.base, true,
+                                                     pending ? "RESTART" : names.empty() ? nullptr : count.c_str(), help);
+            if (chosen >= 0 && chosen < static_cast<int>(now.options.size()))
+            {
+                const Option &o = now.options[static_cast<size_t>(chosen)];
+                apply(o);
+                ps2_settings::noteChanged("TF_GFX_PRESET", presetWord(o));
+                return;
+            }
+            if (names.empty())
+                return;
+            const std::string &base = now.options[static_cast<size_t>(now.base)].label;
+            std::string line = "Not as in " + base + ": ";
+            for (size_t i = 0; i < names.size(); ++i)
+                line += (i ? ", " : "") + names[i];
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            const std::string reset = names.size() == 1 ? "Reset 1 changed setting to " + base
+                                                        : "Reset " + std::to_string(names.size()) + " changed settings to " + base;
+            if (menu_style::button(reset.c_str()))
+                apply(Option{base, now.changed});
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", line.c_str());
+            ImGui::PopTextWrapPos();
+        }
+
+        // The tag of a Graphics row that is not as the preset has it.
+        const char *changedTag(std::initializer_list<const char *> keys)
+        {
+            if (g_list)
+                return nullptr;
+            const PresetNow &now = presetShown();
+            return std::any_of(keys.begin(), keys.end(), [&](const char *k) { return now.has(k); }) ? "CHANGED" : nullptr;
         }
 
         // (TODO 350 b, the user's ladder) Trees: one choice for the forest - how far the trees are 3D models - in place of
@@ -2369,7 +2575,11 @@ namespace mod_menu
             "TF_ENEMY_WAVES", "TF_PLAY_RECORDING", "TF_UPDATE_CHECK",
             // (Kept in settings.ini only, never a row: the HD texture pack's folder and the HD set's - the Graphics
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
-            "TF_HD_PACK", "TF_HIRES_DIR",
+            "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
+            "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
+            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
+            "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
             "TF_APEX", "TF_APEX_FOV", "TF_APEX_ADS_TOGGLE", "TF_APEX_SPRINT_KEY", "TF_APEX_SPRINT_TOGGLE", "TF_APEX_CROUCH_KEY",
             "TF_APEX_SLIDE_KEY"};
@@ -2479,16 +2689,25 @@ namespace mod_menu
 
         void pageGraphics()
         {
+            // (in the order of a PC game's menu: the preset, then resolution, distance, vegetation, textures, edges, effects, and
+            // last what only saves work)
             driverWarning();
-            mergedRow("preset", "Preset",
-                      "One choice for all the graphics settings. Built-in graphics start on Low, drawn at a render scale "
-                      "of 67% and enlarged with FSR 1 (still sharper than the PS2); stronger built-in graphics (Iris Xe, "
-                      "recent AMD) can raise the preset. On built-in graphics, the Render scale setting makes by far the "
-                      "biggest difference to the frame rate.",
-                      presets(), true);
+            pageHeading("Preset");
+            presetRow();
+            pageHeading("Resolution");
             if (advanced("graphics-renderer"))
                 keyRow("TF_RENDERER");
             advancedEnd();
+            keyRow("TF_NATIVE_RENDER_SCALE");
+            keyRow("TF_NATIVE_SCALE_X");
+            keyRow("TF_NATIVE_UPSCALER");
+            if (advanced("graphics-upscaler"))
+            {
+                keyRow("TF_NATIVE_UPSCALE_LINES");
+                keyRow("TF_NATIVE_SHARPEN");
+            }
+            advancedEnd();
+            keyRow("TF_EXACT_SCALE");
             keyRow("PS2X_GPU_SCALE");
             // (TODO 336 (22): a player set 1x to match the console and the game still drew at the window's size) What this row
             // does with the native renderer, under it while that renderer is chosen (its help said so, unseen).
@@ -2496,10 +2715,19 @@ namespace mod_menu
             {
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextDisabled("With the native renderer the game is drawn at the window's size: its resolution is the Render scale "
-                                    "setting (below, under Show all settings). This row sets only the menus and movies.");
+                                    "setting, above. This row sets only the menus and movies.");
                 ImGui::PopTextWrapPos();
             }
+            pageHeading("Distance and detail");
             keyRow("TF_DRAW_DISTANCE");
+            if (advanced("graphics-distance"))
+            {
+                keyRow("TF_SCENERY_DISTANCE");
+                keyRow("TF_TERRAIN_DETAIL");
+                keyRow("TF_ENEMY_DETAIL");
+            }
+            advancedEnd();
+            pageHeading("Trees and grass");
             mergedRow("trees", "Trees",
                       "How far the trees are real 3D models; farther away the game shows its own flat trees. Console: as on "
                       "the PS2. Near 3D: about twice the console's distance. Far 3D: four times. Very far 3D: eight times. "
@@ -2514,18 +2742,17 @@ namespace mod_menu
             if (ps2_settings::value("TF_TREE_DITHER") == "0") // (dithered, these trees change with all the others)
                 keyRow("TF_TRUNK_SOFT");
             keyRow("TF_FOREST_TRUNK_LEAVES");
-            if (advanced("graphics-distance"))
+            if (advanced("graphics-forest"))
             {
-                keyRow("TF_SCENERY_DISTANCE");
                 keyRow("TF_FOREST_DISTANCE");
                 keyRow("TF_FOREST_SPRITES");
                 keyRow("TF_FOREST_FULL_DETAIL"); // (TODO 194: a big cost, so under Advanced - and only here: no preset turns it on)
+                keyRow("TF_NEAR_TREES");
                 keyRow("TF_GRASS_DISTANCE");
-                keyRow("TF_TERRAIN_DETAIL");
                 keyRow("TF_FOREST_ADAPTIVE");
-                keyRow("TF_ENEMY_DETAIL");
             }
             advancedEnd();
+            pageHeading("Edge smoothing");
             mergedRow("antialiasing", "Smooth edges", "Smooths jagged edges. Higher costs more.", antiAliasing(), true);
             if (advanced("graphics-aa"))
             {
@@ -2533,9 +2760,9 @@ namespace mod_menu
                 keyRow("PS2X_GPU_AA");
                 keyRow("PS2X_GPU_MSAA");
                 keyRow("TF_NATIVE_SSAA");
-                keyRow("TF_NATIVE_QUALITY");
             }
             advancedEnd();
+            pageHeading("Textures");
             // (TODO 243) The HD textures (the native renderer's, made from the disc) on or off, with their buttons. The
             // texture pack rows are the emulated renderer's PCSX2 packs, a different thing: shown only with it.
             const bool native = ps2_settings::value("TF_RENDERER") == "native";
@@ -2706,16 +2933,39 @@ namespace mod_menu
                              "Stop using the pack (buttons), HD texture preset");
             }
             keyRow("TF_SMOOTH_TEXTURES");
-            keyRow("TF_NATIVE_BLOOM"); // (Glow)
-            keyRow("TF_FOG_STRENGTH"); // (TODO 399: Distance haze - a main row, the user 2026-11-16: not advanced)
             if (advanced("graphics-textures"))
             {
+                keyRow("TF_NATIVE_QUALITY");
                 keyRow("TF_SHARP_TEXTURES");
                 if (!native)
                 {
                     keyRow("PS2X_TEXTURE_PACK");
                     keyRow("PS2X_GPU_ANISOTROPY");
                 }
+            }
+            advancedEnd();
+            pageHeading("Effects");
+            keyRow("TF_NATIVE_BLOOM"); // (Glow)
+            keyRow("TF_FOG_STRENGTH"); // (TODO 399: Distance haze - a main row, the user 2026-11-16: not advanced)
+            if (advanced("graphics-effects"))
+            {
+                keyRow("TF_NATIVE_BLOOM_STRENGTH");
+                keyRow("TF_MOTION_TRAILS");
+                keyRow("TF_SOFT_PARTICLES");
+                keyRow("TF_NATIVE_TONEMAP");
+                keyRow("TF_NATIVE_TONE_STRENGTH");
+                keyRow("TF_NATIVE_CLARITY");
+                keyRow("TF_NATIVE_CLARITY_STRENGTH");
+                keyRow("TF_NATIVE_SOFT_SUN");
+            }
+            advancedEnd();
+            pageHeading("Performance");
+            keyRow("TF_OCCLUSION_CULL");
+            keyRow("TF_SMALL_OBJECTS");
+            keyRow("TF_CULL_MARGIN");
+            if (advanced("graphics-more"))
+            {
+                keyRow("PS2X_THREAD_PLACEMENT");
                 settingRows(Page::Graphics);
             }
             advancedEnd();
@@ -3507,8 +3757,13 @@ namespace mod_menu
             // The header: the title, and the keys.
             const Fonts &f = fonts();
             const float titleSize = size * 2.5f;
-            dl->AddText(f.title, titleSize, ImVec2(pad, pad * 0.6f), IM_COL32(255, 255, 255, 255), "TRANSFORMERS");
-            const ImVec2 titleExtent = f.title->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "TRANSFORMERS");
+            // (the game's own logo, from the player's disc: menu_logo.h; the word where this build has none)
+            ImVec2 titleExtent(menu_logo::widthAt(titleSize * 1.25f), titleSize * 1.25f);
+            if (!menu_logo::draw(dl, pad, pad * 0.6f, titleExtent.y))
+            {
+                dl->AddText(f.title, titleSize, ImVec2(pad, pad * 0.6f), IM_COL32(255, 255, 255, 255), "TRANSFORMERS");
+                titleExtent = f.title->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "TRANSFORMERS");
+            }
             std::string under = "ARMADA   //   COMMAND CONSOLE";
             if (const char *mode = play_mode::headerText(); *mode)
                 under += std::string("   //   ") + mode;
@@ -3834,6 +4089,17 @@ namespace mod_menu
             s.apply = [](const std::string &) { return true; };
             ps2_settings::add(s);
         }
+        {
+            // The graphics preset in use (F1: Graphics, Preset): remembered in settings.ini, never a row of its own.
+            ps2_settings::Setting s;
+            s.key = "TF_GFX_PRESET";
+            s.section = "Overlay";
+            s.label = "Graphics preset";
+            s.choices = {{"", "Not chosen"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}, {"ps2", "PS2"}};
+            s.defaultValue = "";
+            s.apply = [](const std::string &) { return true; };
+            ps2_settings::add(s);
+        }
         updates::addSettings(); // About: checking for updates automatically (updates.h)
         menu_mouse::addSettings(); // Controls: the mouse in the pause menu (menu_mouse.h)
         camera_mode::addSettings(); // Controls: right-click aim, Click / Hold (camera_mode.h, TODO 292 H)
@@ -4008,7 +4274,10 @@ namespace mod_menu
         if (id == "aspect")
             list = aspectRatios();
         else if (id == "preset")
+        {
             list = presets();
+            presetNow(true); // (one set in the game's own menus, before F1 is opened)
+        }
         else if (id == "antialiasing")
             list = antiAliasing();
         else if (id == "volume")

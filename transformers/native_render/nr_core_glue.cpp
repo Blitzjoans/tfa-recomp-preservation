@@ -5,6 +5,7 @@
 #include "nr_core.h"
 #include "nr_frame.h"
 #include "nr_occlusion.h"
+#include "occlusion_cull.h"
 #include "nr_pace.h"
 #include "flight_recorder.h"
 #include "view_turn.h"
@@ -95,6 +96,7 @@ namespace
         { flight_recorder::renderFrame(tick, newTextures, putOff, standIns, draws, signature); };
         host.probeFor = [](uint64_t tick, float rect[4]) -> bool { return nr::occlusion::probeFor(tick, rect); };
         host.deliverProbe = [](uint64_t tick, const float *depth) { nr::occlusion::deliver(tick, depth); };
+        host.deliverOcclusion = [](const nr::OcclusionView &view, const nr::OcclusionPicture &picture) { occlusion_cull::deliver(view, picture); };
         host.pictureTurn = [](const view_turn::FrameCamera &fc, int camera, int64_t frameDueNs, int64_t spanNs, int64_t momentNs, float s,
                               double waitMs, int leadSet, nr::frame::PictureTurn &out)
         {

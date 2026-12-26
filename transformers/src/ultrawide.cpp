@@ -3,6 +3,8 @@
 #include "ultrawide.h"
 
 #include "camera_mode.h"
+#include "graphics_driver.h"
+#include "play_mode.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -582,6 +584,24 @@ namespace ultrawide
             return true;
         };
         ps2_settings::add(h);
+
+        // The culling frustums' extra width (kept a little wider than the picture: a turn's next frame shows its new edge at once).
+        ps2_settings::Setting m;
+        m.key = "TF_CULL_MARGIN";
+        m.section = "Graphics";
+        m.label = "Beyond the picture's edges";
+        m.order = 45;
+        m.help = "How much of the scenery just outside the picture is prepared as well. A margin (15% wider): nothing is missing at "
+                 "the edges while you turn the camera fast. None: as the console does - about a twelfth fewer things to draw; at a low "
+                 "frame rate something may show up a moment late at the edge of a quick turn.";
+        m.choices = {{"1.15", "A margin (15%)"}, {"1", "None (the console's)"}};
+        m.defaultValue = play_mode::ps2() ? "1" : graphics_driver::defaultFor("TF_CULL_MARGIN", "1.15");
+        m.apply = [](const std::string &value)
+        {
+            g_cullMargin.store(std::clamp(static_cast<float>(std::atof(value.c_str())), 0.5f, 2.0f));
+            return true;
+        };
+        ps2_settings::add(m);
 
         // The HQ's menu panels (TODO 53, notePanel).
         if (const char *env = std::getenv("TF_HQ_PANELS"); env && *env)

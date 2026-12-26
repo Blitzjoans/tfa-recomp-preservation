@@ -235,6 +235,7 @@ namespace nr
         bool hasB = false, hasClipB = false, turned = false;
         bool sceneMotion = false; // (TODO 299) the scene's 3D for the temporal upscaler: jittered, its motion written (poses::assign)
         bool forest = false;      // drawn by the forest's own drawing (0x429510): its fades may be dithered (setTreeDither)
+        bool opaqueEnd = false;   // the first draw after the scene's opaque lists: the depth for Frame::occlusion is read before it
         uint8_t camera = 255; // (N9's turn for every picture: the camera matrices it was made with - view_turn.h's index)
         float matrixB[16] = {}, clipB[16] = {};
         std::vector<float> instB;
@@ -242,6 +243,24 @@ namespace nr
         // glows), the ocean's patch - matched to the frame before's of its kind: its vertices then (place, colour, size),
         // blended to this frame's by the picture's moment, as the matrix is (none: drawn as it is now).
         std::shared_ptr<const Mesh> meshB;
+    };
+
+    // (occlusion_cull.cpp) The camera a frame's scene was drawn from: what its depth, read back, is measured in. Row vectors.
+    struct OcclusionView
+    {
+        uint32_t display = 0;                 // (the game's scene: vlSceneDisplay's address)
+        uint64_t serial = 0;                  // the game's frame
+        float view[16] = {}, before[16] = {}; // the world to the camera's space, this frame's and the one before's
+        float screen[16] = {};                // the camera's space to the GS's screen and Z
+    };
+    // Its depth, back from the GPU: each block's farthest (the native depth, GS Z x 16 / 2^32: the smallest), row by row.
+    struct OcclusionPicture
+    {
+        static constexpr int kSize = 64;
+        float originX = 0.0f, originY = 0.0f, width = 512.0f, height = 224.0f; // the GS's screen the blocks cover
+        float turn[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};     // (the picture's own turn: view_turn.h)
+        float moment = 1.0f;                                                   // (between the frame before's pose, 0, and this one's)
+        float farthest[kSize * kSize] = {};
     };
 
     // A frame: every draw between two BeginFrames; the picture is the target the frame buffer is
@@ -331,6 +350,7 @@ namespace nr
         // (N9: the camera's turn for every picture, view_turn.h) The frame's camera as the game had it, and the index of
         // the scene's camera matrices (the turned draws'; -1: none turned).
         std::shared_ptr<const view_turn::FrameCamera> turnCamera;
+        std::shared_ptr<const OcclusionView> occlusion; // (occlusion_cull.h: the scene's camera, its depth wanted back; null: not)
         int turnMain = -1;
         bool turnWaits = false; // (extra pictures ahead of their moments - this frame's pose, the turn newer: they wait for it)
         int turnLeadSet = 0;    // (the turn's lead measured apart for pictures between frames (1) and the rest (0))

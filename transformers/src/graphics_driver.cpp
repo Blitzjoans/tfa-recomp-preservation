@@ -1,6 +1,7 @@
 // The graphics card's driver: which one, and whether it is known to be too old (graphics_driver.h, TODO 290).
 
 #include "graphics_driver.h"
+#include "play_mode.h"
 #include "nr_uma.h" // (TODO 471)
 
 #include <cstdio>
@@ -181,7 +182,14 @@ namespace graphics_driver
                                                    {"TF_NATIVE_UPSCALE_LINES", "1080"},
                                                    // (TODO 476) the Low preset's quality by name: Automatic picks Low on these anyway, but
                                                    // F1 read "auto" as not the Low preset and showed Preset "Custom"
-                                                   {"TF_NATIVE_QUALITY", "low"}};
+                                                   {"TF_NATIVE_QUALITY", "low"},
+                                                   // (the Low preset's own economies, each a row of F1's Graphics page: the buffers
+                                                   // at the window's size, no dithered trees, no margin beyond the picture, hidden
+                                                   // and tiny far things left out, three quarters of the pixels across - which
+                                                   // only counts once the render scale above is raised over 75%)
+                                                   {"TF_EXACT_SCALE", "1"}, {"TF_NATIVE_SCALE_X", "75"},
+                                                   {"TF_TREE_DITHER", "0"}, {"TF_CULL_MARGIN", "1"},
+                                                   {"TF_OCCLUSION_CULL", "1"}, {"TF_SMALL_OBJECTS", "2"}};
     }
 
     const char *defaultFor(const char *key, const char *normal)
@@ -217,6 +225,10 @@ namespace graphics_driver
             // the low-end default's dynamic scale again, TODO 295)
             const bool autoScale = set && std::strcmp(d.key, "TF_NATIVE_RENDER_SCALE") == 0 && std::strcmp(set, "auto") == 0;
             if (set && *set && !autoScale)
+                continue;
+            // (the PS2 mode draws all the console drew: it does not take these from the Low preset, its own defaults hold)
+            if (play_mode::ps2() && (std::strcmp(d.key, "TF_NATIVE_SCALE_X") == 0 || std::strcmp(d.key, "TF_OCCLUSION_CULL") == 0 ||
+                                     std::strcmp(d.key, "TF_SMALL_OBJECTS") == 0))
                 continue;
 #if defined(_WIN32)
             _putenv_s(d.key, d.value);

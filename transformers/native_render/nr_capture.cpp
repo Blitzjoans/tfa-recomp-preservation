@@ -19,12 +19,14 @@
 #include "game_version.h" // (TF_GA: the code addresses that differ in the PAL release)
 #include "hd_progress.h"
 #include "graphics_driver.h" // (TODO 295: the low-end defaults)
+#include "play_mode.h"
 #include "nr_frame_texture_policy.h"
 #include "view_turn.h"
 #include "nr_shader.h"
 #include "nr_gif.h"
 #include "nr_vif.h"
 #include "nr_occlusion.h"
+#include "occlusion_cull.h"
 #include "nr_particles.h"
 #include "nr_movie.h"
 #include "nr_rain.h"
@@ -4117,6 +4119,7 @@ namespace nr
                 // draws to the list or leaves this without its draw).
                 Draw &d = g_frame.draws.emplace_back();
                 d.forest = forestDrawing();
+                d.opaqueEnd = occlusion_cull::takeOpaqueEnd();
                 // The target and screen as the game set them up (func_00225D60's GS register
                 // shadow: FRAME_1; XYOFFSET_1, 12.4 fixed point; SCISSOR_1, inclusive pixels).
                 d.target = word(rdram, kShadowFrame);
@@ -5352,6 +5355,7 @@ namespace nr
             g_endFrame(rdram, ctx, runtime);
             // (N9: the frame's camera, for the camera's turn of each of its pictures - view_turn.h)
             g_frame.turnCamera = view_turn::endFrame(rdram, runtime ? runtime->eeScheduler().currentVSyncTick() : 0u);
+            g_frame.occlusion = occlusion_cull::endFrame(); // (its scene's camera: the depth wanted back - occlusion_cull.h)
             {
                 // (TODO 108 S2, a measuring aid: TF_NATIVE_SUNLOG=<ticks> - every that many VBlanks the direction to the sun as the
                 // game keeps it (taVisualEnvironmentState::GetSunDirection, 0x4C8010: [0x6CFA40] + 0x60 when set, else the sky
@@ -7325,6 +7329,8 @@ namespace nr
                 // (TODO 295) While the low-end default's dynamic scale runs: "Auto (now N%)" first - picking a number ends it.
                 if (frame::scaleAuto())
                     c.push_back({"auto", "Auto (now " + std::to_string(frame::renderScale()) + "%)"});
+                else if (graphics_driver::lowEnd()) // (it can be chosen again)
+                    c.push_back({"auto", "Auto"});
                 if (taa::sdkPresent() && ps2_settings::choice("TF_NATIVE_UPSCALER") == "fsr")
                     c.insert(c.end(), {{"100", "Native AA (100%)"},
                                        {"67", "Quality (67%)"},
@@ -7349,7 +7355,11 @@ namespace nr
             s.defaultValue = graphics_driver::defaultFor("TF_NATIVE_RENDER_SCALE", "100"); // (TODO 295: 67% on built-in graphics)
             s.apply = [](const std::string &value) {
                 if (value == "auto")
-                    return frame::scaleAuto(); // (Auto stays only while it runs: it is not chosen back once a number was)
+                {
+                    if (!frame::scaleAuto() && graphics_driver::lowEnd())
+                        frame::setRenderScaleToAuto();
+                    return frame::scaleAuto();
+                }
                 frame::setRenderScale(std::atoi(value.c_str()));
                 return true;
             };
@@ -7358,6 +7368,54 @@ namespace nr
                 return ps2_settings::choice("TF_RENDERER") == "native" || (on && *on && *on != '0');
             };
             s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
+            ps2_settings::add(s);
+        }
+        // Its horizontal resolution (TF_NATIVE_SCALE_X, live, 100%): fewer pixels across only (frame::horizontalScale).
+        {
+            ps2_settings::Setting s;
+            s.key = "TF_NATIVE_SCALE_X";
+            s.section = "Graphics";
+            s.label = "Horizontal resolution (native renderer)";
+            s.order = 56;
+            s.help = "Native renderer: the most of the window's width the picture is drawn with. Every line of the picture is kept "
+                     "and only the pixels across are fewer, so it stays sharper than a render scale that takes as many pixels "
+                     "away. It does not add to the Render scale: with the Render scale at 67%, 75% here changes nothing. FSR 1 "
+                     "(Upscaler) brings it back to the window's width.";
+            s.choices = {{"100", "Full"}, {"75", "75%"}, {"67", "67%"}, {"50", "50%"}};
+            s.defaultValue = play_mode::ps2() ? "100" : graphics_driver::defaultFor("TF_NATIVE_SCALE_X", "100");
+            s.apply = [](const std::string &value) {
+                frame::setHorizontalScale(std::atoi(value.c_str()));
+                return true;
+            };
+            s.available = []() {
+                const char *on = std::getenv("TF_NATIVE_RENDER");
+                return (ps2_settings::choice("TF_RENDERER") == "native" || (on && *on && *on != '0')) && !taa::upscalerOn();
+            };
+            s.unavailableHelp = "Only for the native renderer (Display: Renderer). Not with the Upscaler on FSR 3 / 4.";
+            ps2_settings::add(s);
+        }
+        // Its buffers' size (TF_EXACT_SCALE, live): the picture's own, or the next whole number of the console's (frame::exactScale).
+        {
+            ps2_settings::Setting s;
+            s.key = "TF_EXACT_SCALE";
+            s.section = "Graphics";
+            s.label = "Internal buffers (native renderer)";
+            s.order = 56;
+            s.help = "Native renderer, at a render scale of 100%: the size the scene is drawn at before it is shown. Larger: "
+                     "the next whole multiple of the console's picture, brought down to the window - as before. Exact: "
+                     "exactly the pixels you see, about a fifth less work for built-in graphics, with no difference we could see. "
+                     "Below 100% they are always the picture's own size. Not with Supersampling.";
+            s.choices = {{"0", "Larger"}, {"1", "Exact"}};
+            s.defaultValue = graphics_driver::defaultFor("TF_EXACT_SCALE", "0");
+            s.apply = [](const std::string &value) {
+                frame::setExactScale(value == "1");
+                return true;
+            };
+            s.available = []() {
+                const char *on = std::getenv("TF_NATIVE_RENDER");
+                return (ps2_settings::choice("TF_RENDERER") == "native" || (on && *on && *on != '0')) && !taa::upscalerOn();
+            };
+            s.unavailableHelp = "Only for the native renderer (Display: Renderer). Not with the Upscaler on FSR 3 / 4.";
             ps2_settings::add(s);
         }
         // Its upscaler (TF_NATIVE_UPSCALER, live; TODO 295): how the window enlarges a picture drawn at a render scale under
@@ -7477,6 +7535,7 @@ namespace nr
             ps2_settings::add(s);
         }
         occlusion::install(runtime); // (the sun's visibility test, roadmap N3a: nr_occlusion.cpp)
+        occlusion_cull::install(runtime); // (what is hidden behind the scenery left out, and tiny far things: occlusion_cull.h)
         particles::install(runtime, runtime.memory().getRDRAM()); // (the particle pipelines, TODO 144: nr_particles.cpp)
         rain::install(runtime.memory().getRDRAM()); // (the rain's batches, TODO 146: nr_rain.cpp)
         const char *env = std::getenv("TF_NATIVE_RENDER");

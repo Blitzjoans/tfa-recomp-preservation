@@ -1020,6 +1020,8 @@ float4 psColour(VsOut i)
         // visibility test copied, point-sampled into a 64 x 64 target (R32_FLOAT) as its CopySurfaceRect samples it into
         // the OcclusionBuffer - read back once the frame is done. rect: its corner in the target's pixels and the step a
         // probe pixel; size: the target's pixels (t2: its depth, as the fog's pass reads it).
+        // size.z 1 (occlusion_cull.cpp): the whole picture, each probe pixel the FARTHEST depth of its block (the smallest: larger is
+        // nearer) - every pixel of blocks up to 32 across, four a fetch (Gather: a quarter of the fetches, for built-in graphics).
         const char kProbeShader[] = R"(
 cbuffer Probe : register(b0)
 {
@@ -1027,6 +1029,7 @@ cbuffer Probe : register(b0)
     float4 size;
 };
 Texture2D<float> depthTex : register(t2);
+SamplerState probePoint : register(s5);
 float4 probeVs(uint id : SV_VertexID) : SV_Position
 {
     float2 p = float2((id << 1) & 2, id & 2);
@@ -1034,6 +1037,17 @@ float4 probeVs(uint id : SV_VertexID) : SV_Position
 }
 float probePs(float4 pos : SV_Position) : SV_Target
 {
+    if (size.z > 0.5)
+    {
+        int2 a = int2(floor(rect.xy + floor(pos.xy) * rect.zw));
+        int2 b = min(int2(ceil(rect.xy + (floor(pos.xy) + 1.0) * rect.zw)), int2(size.xy));
+        int2 each = max((b - a) / 16, int2(2, 2));
+        float4 far = 1.0;
+        [loop] for (int y = a.y; y < b.y; y += each.y)
+            [loop] for (int x = a.x; x < b.x; x += each.x)
+                far = min(far, depthTex.Gather(probePoint, (float2(x, y) + 1.0) / size.xy));
+        return min(min(far.x, far.y), min(far.z, far.w));
+    }
     float2 s = rect.xy + (floor(pos.xy) + 0.5) * rect.zw;
     int2 q = clamp(int2(floor(s)), int2(0, 0), int2(size.xy) - 1);
     return depthTex.Load(int3(q, 0));

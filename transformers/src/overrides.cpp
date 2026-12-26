@@ -10605,7 +10605,7 @@ namespace
                          "notice. Dithered takes a little of the processor's time (about 4% of an unlimited frame rate). Live.";
                 s.choices.push_back(Choice{"1", "Dithered"});
                 s.choices.push_back(Choice{"0", "See-through (PS2)"});
-                s.defaultValue = play_mode::ps2() ? "0" : "1";
+                s.defaultValue = play_mode::ps2() ? "0" : graphics_driver::defaultFor("TF_TREE_DITHER", "1");
                 s.apply = [](const std::string &value)
                 {
                     g_treeDitherOn.store(value != "0", std::memory_order_relaxed);
