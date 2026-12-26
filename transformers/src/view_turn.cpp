@@ -4,6 +4,7 @@
 
 #include "cam_trace.h"
 #include "camera_mode.h"
+#include "crosshair_row.h"
 #include "photo_mode.h"
 #include "runtime/ps2_settings.h"
 #include "playrec.h"
@@ -592,6 +593,63 @@ namespace view_turn
 
     void noteViewNode(uint32_t node) { g_game.viewNode = node; }
 
+    namespace
+    {
+        // The steady ring (crosshair_row::steady; the game's ring with Original). Where the ring belongs in this frame's
+        // view - the point it is aimed at seen from the eye, right and up of the view's axis as a share of the distance ahead -
+        // eased from frame to frame: once a frame, at the first of the ring's draws (`serial`), the others get the same place.
+        // Not eased across a gap (the ring was hidden) or a cut. `rows`: the camera's transform (ahead, left, up, the eye);
+        // `m`: the model to the camera's space. False: as the game has it.
+        bool steadyPlace(const float rows[16], const float m[16], uint64_t serial, float place[2])
+        {
+            struct
+            {
+                uint64_t serial = ~0ull;
+                std::chrono::steady_clock::time_point at{};
+                float x = 0.0f, y = 0.0f;
+                bool valid = false;
+            } static s;
+            float aim[3];
+            if (static_aim::fixed() || !crosshair_row::steady() || photo_mode::active() || !photo_mode::crosshairAim(aim))
+            {
+                s.valid = false;
+                return false;
+            }
+            if (!s.valid || s.serial != serial)
+            {
+                double d[3] = {0.0, 0.0, 0.0}; // ahead, left, up
+                for (int k = 0; k < 3; ++k)
+                    for (int i = 0; i < 3; ++i)
+                        d[k] += (static_cast<double>(aim[i]) - rows[12 + i]) * rows[4 * k + i];
+                if (!(d[0] > 0.05) || !(m[14] > 0.05f))
+                {
+                    s.valid = false;
+                    return false;
+                }
+                const float x = static_cast<float>(-d[1] / d[0]), y = static_cast<float>(d[2] / d[0]);
+                const auto now = std::chrono::steady_clock::now();
+                const float dt = std::chrono::duration<float>(now - s.at).count();
+                const bool jump = !s.valid || dt > 0.25f || std::fabs(x - s.x) > 0.35f || std::fabs(y - s.y) > 0.35f;
+                const float k = jump ? 1.0f : crosshair_row::steadyShare(dt);
+                s.x += (x - s.x) * k;
+                s.y += (y - s.y) * k;
+                s.at = now;
+                s.serial = serial;
+                s.valid = std::isfinite(s.x) && std::isfinite(s.y);
+                // (TF_XHAIR_STEADY_LOG=1, a measuring aid: the place the game gives, the model's as placed, and the eased one)
+                if (static const bool log = std::getenv("TF_XHAIR_STEADY_LOG") != nullptr; log)
+                    std::fprintf(stderr, "[xhair steady] frame %llu dt %.4f: aim %.5f %.5f model %.5f %.5f eased %.5f %.5f far %.2f\n",
+                                 static_cast<unsigned long long>(serial), dt, x, y, m[12] / m[14], m[13] / m[14], s.x, s.y, d[0]);
+            }
+            if (!s.valid)
+                return false;
+            place[0] = s.x;
+            place[1] = s.y;
+            photo_mode::noteCrosshairPlace(s.x, s.y);
+            return true;
+        }
+    }
+
     void noteMatrixSent(const uint8_t *rdram, float *sent)
     {
         Game &g = g_game;
@@ -609,8 +667,10 @@ namespace view_turn
             uint32_t transform = g.transform;
             if (!transform && g.viewNode)
                 transform = readWord(rdram, g.viewNode + 0x14u);
-            // (TODO 343 / 355: the Fixed crosshair's - with Original the reticle turns with the scene, as before 292 B)
-            if (!turnIt && static_aim::fixed() && transform >= 0x00100000u && transform < PS2_RAM_SIZE - 0x40u &&
+            // (TODO 343 / 355 left only the Fixed crosshair unturned. Original too now: the turn carried the ring off the aim by up
+            // to 14 of the picture's 448 lines while the mouse turned the view fast, and back when it stopped - the ring shook
+            // with every change of the hand's speed. The game places it once a frame on that frame's view: there it stays.)
+            if (!turnIt && transform >= 0x00100000u && transform < PS2_RAM_SIZE - 0x40u &&
                 photo_mode::crosshair(at))
             {
                 float rows[16], m[16];
@@ -643,10 +703,13 @@ namespace view_turn
                         static const bool tell = std::getenv("TF_XHAIR_CENTRE_LOG") != nullptr;
                         float share = 0.0f, c[16];
                         const uint8_t *cs = getConstMemPtr(const_cast<uint8_t *>(rdram), 0x700006A0u);
-                        if (centre && sent && cs && static_aim::pinned(share))
+                        const bool pin = static_aim::pinned(share);
+                        float place[2] = {0.0f, 0.0f};
+                        const bool eased = !pin && steadyPlace(rows, m, g.serial, place);
+                        if (centre && sent && cs && (pin || eased))
                         {
                             std::memcpy(c, cs, sizeof(c));
-                            const float t[4] = {0.0f, share == 0.0f ? 0.0f : m[13], m[14], 1.0f};
+                            const float t[4] = {eased ? place[0] * m[14] : 0.0f, eased ? place[1] * m[14] : share == 0.0f ? 0.0f : m[13], m[14], 1.0f};
                             const float was[4] = {sent[12], sent[13], sent[14], sent[15]};
                             float row[4], check[4];
                             for (int j = 0; j < 4; ++j)

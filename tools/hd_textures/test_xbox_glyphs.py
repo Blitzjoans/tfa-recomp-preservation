@@ -32,6 +32,23 @@ class XboxGlyphTests(unittest.TestCase):
                         return data.getvalue()
                     self.assertEqual(png(a), png(b))
 
+    def test_switch_cells_and_determinism(self):
+        for kind in fonts.SWITCH_LABELS:
+            for w, h in ((48, 64), (128, 64), (13, 19)):
+                with self.subTest(kind=kind, size=(w, h)):
+                    a = fonts.draw_switch(kind, w, h, (3, 3, w - 3, h - 3), .75)
+                    b = fonts.draw_switch(kind, w, h, (3, 3, w - 3, h - 3), .75)
+                    self.assertEqual(a.shape, (h, w, 4))
+                    self.assertTrue(np.isfinite(a).all())
+                    self.assertGreater(a[..., 3].max(), 0)
+                    self.assertLessEqual(a[..., 3].max(), .75)
+                    # (a pixel of the drawing's own rounding outside the box at most, as every symbol here)
+                    self.assertFalse(a[:2, :, 3].any() or a[-2:, :, 3].any() or a[:, :2, 3].any() or a[:, -2:, 3].any())
+                    self.assertTrue(np.array_equal(a, b))
+        # B is the lower button and A the right one: the other way round from the Xbox pad's
+        self.assertEqual((fonts.SWITCH_LABELS["cross"], fonts.SWITCH_LABELS["circle"]), ("B", "A"))
+        self.assertEqual((fonts.SWITCH_LABELS["square"], fonts.SWITCH_LABELS["triangle"]), ("Y", "X"))
+
     def test_styles_differ_only_where_the_pads_do(self):
         # The face buttons and VIEW / MENU differ between the 360 and One / Series looks; the shoulder keys do not.
         def png(arr):

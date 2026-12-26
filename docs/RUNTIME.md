@@ -1753,6 +1753,8 @@ scripted input, pad bytes and trigger values are unchanged. No XInput or GS uplo
 Native font replacements load an Xbox twin beside the existing keyboard twin. Each has a separate
 GPU id (bits 61 and 62 respectively) and original-texture fallback. A draw checks keyboard first,
 then the live controller style (`TF_PAD_PROMPTS`); PlayStation continues using `TF_BUTTON_SYMBOLS`.
+`TF_PAD_PROMPTS=switch` draws Nintendo's labels (the `text_switch` / `switch` sets; auto picks them for a Nintendo pad, also
+behind Steam Input: `transformers/src/pad_look.h`) and `keys` the keyboard's keys whatever the device.
 The emulated texture pack's `keyboard/` handling is unchanged. Fonts are made from decoded local
 RGBA atlases, so drawing never precedes palette availability.
 

@@ -275,7 +275,7 @@ namespace nr::frame
         // Its content key (0: none - not a converted game texture, or its texels' hash not made).
         uint64_t contentOf(const Texture &t)
         {
-            if (t.upscaled || t.format != 0u || !t.pixelHash || (t.pending && !t.pending->done.load(std::memory_order_acquire)) || t.keys || t.xbox || t.pixels.empty())
+            if (t.upscaled || t.format != 0u || !t.pixelHash || (t.pending && !t.pending->done.load(std::memory_order_acquire)) || t.keys || t.xbox || t.nintendo || t.pixels.empty())
                 return 0u;
             uint64_t h = t.pixelHash;
             for (const uint64_t v : {static_cast<uint64_t>(t.width) << 32 | t.height, static_cast<uint64_t>(t.gameMips)})
@@ -789,6 +789,8 @@ namespace nr::frame
             // the prompts follow the device from one picture to the next)
             if (texture->keys && keyPromptsShown())
                 return textureFor(texture->keys, standInOk);
+            if (texture->nintendo && switchPromptsShown())
+                return textureFor(texture->nintendo, standInOk);
             if (texture->xbox && xboxPromptsShown())
                 return textureFor(texture->xbox360 && xbox360PromptsShown() ? texture->xbox360 : texture->xbox, standInOk);
             auto it = g.textures.find(texture->id);

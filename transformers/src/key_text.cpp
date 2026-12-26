@@ -1,6 +1,7 @@
 // The game's words for the sticks said for the keyboard (TODO 223): key_text.h.
 
 #include "key_text.h"
+#include "pad_look.h"
 
 #include "mod_menu.h"
 
@@ -671,7 +672,7 @@ namespace key_text
                 g_previous.clear();
             }
         }
-        const bool keyboard = ps2_host_input::keyboardPromptsShown();
+        const bool keyboard = pad_look::keysShown();
         // (TODO 348 (b)) A switch to the keyboard looks for the strings again: a hint opened since the last look shows
         // copies of them of its own (two more on the training call), which only a new search finds - with the strings
         // known from before, those kept "Left analog stick" beside a SPACE key until the next load. The button symbols

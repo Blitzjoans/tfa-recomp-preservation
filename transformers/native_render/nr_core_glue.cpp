@@ -11,6 +11,7 @@
 
 #include "dev_tree.h"
 #include "key_text.h"
+#include "pad_look.h"
 
 #include "raylib.h"
 
@@ -41,8 +42,12 @@ namespace
             return true;
         };
         // (TODO 348 (b): in step with key_text's words for the sticks - the symbols switch when they do)
-        host.keyboardPromptsShown = []() { return key_text::symbolsAsKeys(ps2_host_input::keyboardPromptsShown()); };
-        host.lastPadIsPlayStation = []() { return ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::PlayStation; };
+        host.keyboardPromptsShown = []() { return key_text::symbolsAsKeys(pad_look::keysShown()); };
+        // (pad_look: the pad behind Steam Input's virtual Xbox one, and Nintendo's)
+        host.lastPadIsPlayStation = []()
+        { return ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::PlayStation || pad_look::look() == pad_look::Look::PlayStation; };
+        host.lastPadIsNintendo = []()
+        { return ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation && pad_look::look() == pad_look::Look::Nintendo; };
         host.keyboardPrompts = []() { return ps2_host_input::keyboardPrompts(); };
         host.xbox360Pads = []() { return ps2_host_input::xbox360Pads(); };
         host.applicationDirectory = []() -> const char * { return GetApplicationDirectory(); };

@@ -1,5 +1,6 @@
 #include "runtime/ps2_host_input.h"
 #include "nr_prompt_style.h"
+#include "pad_look.h"
 #include <cassert>
 #include <iostream>
 int main()
@@ -53,6 +54,48 @@ int main()
         assert(!xinputPadIds("\\\\?\\HID#VID_04&PID_028E&IG_00#x", vid, pid));         // (ids cut short)
         assert(!xinputPadIds(nullptr, vid, pid) && !xinputPadIds("", vid, pid));
         std::cout << "PASS: 10 Xbox 360 / One / Series id checks\n";
+    }
+    // Nintendo's pads and the keys for always
+    {
+        using nr::useSwitchPrompts;
+        for (bool nintendo : {false, true})
+        {
+            assert(useSwitchPrompts(nr::padPromptsFrom("switch"), nintendo, false, true));
+            assert(useSwitchPrompts(nr::kPadPromptsAuto, nintendo, true, false) == nintendo);
+            assert(!useSwitchPrompts(nr::kPadPromptsAuto, nintendo, false, false));
+            assert(!useSwitchPrompts(nr::kPadPromptsAuto, nintendo, true, true));
+            for (int other : {nr::kPadPromptsPlayStation, nr::kPadPromptsXbox, nr::kPadPromptsKeys})
+                assert(!useSwitchPrompts(other, nintendo, true, false));
+        }
+        assert(nr::padPromptsFrom("keys") == nr::kPadPromptsKeys);
+        assert(!nr::useXboxPrompts("switch", false) && !nr::useXboxPrompts("keys", false));
+
+        using pad_look::Look;
+        using pad_look::lookFrom;
+        assert(lookFrom(0x057Eu, 0x2009u, "Pro Controller", "") == Look::Nintendo);
+        assert(lookFrom(0u, 0u, "Nintendo Switch Pro Controller", "") == Look::Nintendo);
+        assert(lookFrom(0u, 0u, "Pro Controller", "") == Look::Nintendo);
+        assert(lookFrom(0u, 0u, "Joy-Con (L/R)", "") == Look::Nintendo);
+        assert(lookFrom(0u, 0u, "Xbox Elite Pro Controller", "") == Look::Xbox);
+        assert(lookFrom(0x045Eu, 0x028Eu, "", "") == Look::Xbox);
+        assert(lookFrom(0x054Cu, 0x0CE6u, "Wireless Controller", "") == Look::PlayStation);
+        assert(lookFrom(0x057Eu, 0x0337u, "GameCube Controller Adapter", "") == Look::Unknown);
+        assert(lookFrom(0u, 0u, "Generic USB Gamepad", "") == Look::Unknown);
+        assert(lookFrom(0u, 0u, "", "switchpro") == Look::Nintendo && lookFrom(0u, 0u, "", "joyconpair") == Look::Nintendo);
+        assert(lookFrom(0u, 0u, "", "ps5") == Look::PlayStation && lookFrom(0u, 0u, "", "xboxone") == Look::Xbox);
+
+        unsigned vid = 0, pid = 0;
+        assert(pad_look::idsOfGuid("030000007e0500000920000000000000", vid, pid) && vid == 0x057Eu && pid == 0x2009u);
+        assert(pad_look::idsOfGuid("030000004c050000e60c000000000000", vid, pid) && vid == 0x054Cu && pid == 0x0CE6u);
+        assert(!pad_look::idsOfGuid("78696e70757401000000000000000000", vid, pid) && pad_look::xinputGuid("78696e70757401000000000000000000"));
+        assert(!pad_look::idsOfGuid("", vid, pid) && !pad_look::xinputGuid(""));
+
+        // (Steam's file: the first slot is the pad the game reads)
+        assert(pad_look::lookFromSteam("[slot 0]\r\nname=Pro Controller\r\nVID=0x057e\r\nPID=0x2009\r\ntype=switchpro\r\nhandle=0x1\r\n") == Look::Nintendo);
+        assert(pad_look::lookFromSteam("[slot 0]\nname=DualSense\nVID=0x054c\nPID=0x0ce6\n[slot 1]\nVID=0x057e\nPID=0x2009\n") == Look::PlayStation);
+        assert(pad_look::lookFromSteam("[slot 0]\nVID=1118\nPID=654\n") == Look::Xbox);
+        assert(pad_look::lookFromSteam("") == Look::Unknown && pad_look::lookFromSteam("name=Pro Controller\n") == Look::Unknown);
+        std::cout << "PASS: Nintendo, keyboard and Steam Input checks\n";
     }
     std::cout << "PASS: " << cases << " controller names and 18 style-selection checks\n";
 }

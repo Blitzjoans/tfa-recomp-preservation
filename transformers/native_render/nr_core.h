@@ -68,8 +68,9 @@ namespace nr_core
     {
         // An image as RGBA8 (R in the low byte); false when it does not load.
         bool (*loadImage)(const char *path, uint32_t &width, uint32_t &height, std::vector<uint32_t> &pixels) = nullptr;
-        bool (*keyboardPromptsShown)() = nullptr; // key_text::symbolsAsKeys(ps2_host_input::keyboardPromptsShown())
-        bool (*lastPadIsPlayStation)() = nullptr; // ps2_host_input::lastPadStyle() == PlayStation
+        bool (*keyboardPromptsShown)() = nullptr; // key_text::symbolsAsKeys(pad_look::keysShown())
+        bool (*lastPadIsPlayStation)() = nullptr; // ps2_host_input::lastPadStyle() == PlayStation, or pad_look's
+        bool (*lastPadIsNintendo)() = nullptr;    // pad_look::look() == Nintendo
         bool (*keyboardPrompts)() = nullptr;      // ps2_host_input::keyboardPrompts()
         bool (*xbox360Pads)() = nullptr;          // ps2_host_input::xbox360Pads()
         const char *(*applicationDirectory)() = nullptr; // the folder of the executable (raylib's GetApplicationDirectory)

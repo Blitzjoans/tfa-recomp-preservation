@@ -33,6 +33,13 @@ namespace photo_mode
     // The game's crosshair model kept out of the picture (small_crosshair draws its own).
     void setHideCrosshair(bool hide);
     bool crosshair(float point[3]);
+    // (The steady ring, crosshair_row::steady) The point the game's crosshair is aimed at this moment (world), before its model is
+    // brought near the eye. view_turn eases the ring's place on the screen and tells it (noteCrosshairPlace: right and up of the
+    // view's axis, a share of the distance ahead); crosshairPlace is where the ring is drawn, in the window's pixels - the eased
+    // place while there is one, else crosshair() projected.
+    bool crosshairAim(float point[3]);
+    void noteCrosshairPlace(float right, float up);
+    bool crosshairPlace(float windowW, float windowH, float pictureAspect, float &x, float &y);
     // (TODO 355) The view's turn as the picture will have it, where something turns the camera after the game's own camera
     // update (first person's free look, camera_mode: the head's view replaced by the camera control's angles) - w x y z.
     // The Fixed crosshair's pin goes by it for the next 150 ms: by the head's turn the pinned crosshair left the centre

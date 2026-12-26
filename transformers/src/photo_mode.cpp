@@ -86,6 +86,10 @@ namespace photo_mode
         bool g_crosshairScaled = false;
         // (TODO 307 g) The distance from the eye the model is drawn at this frame (0: not known), for its constant size.
         float g_crosshairDrawnAt = 0.0f;
+        // (The steady ring, crosshair_row::steady) Its size on the screen as drawn - its scale over the distance it is drawn
+        // at - eased over a few frames, and when it was last set (the game thread).
+        float g_steadySize = 0.0f;
+        std::chrono::steady_clock::time_point g_steadySizeAt{};
         std::atomic<float> g_crosshairTopK{0.0f}; // (TODO 307 h: the top bracket's height over the half screen, for the meter)
 
         std::atomic<bool> g_want{false}; // what the player asked for (the window thread)
@@ -158,6 +162,10 @@ namespace photo_mode
             bool widescreen = false;
         } g_seen;
         std::mutex g_seenLock;
+        // (The steady ring, under g_seenLock) The point the crosshair is aimed at, before its model is brought near; and where the
+        // ring is drawn: right and up of the view's axis, a share of the distance ahead (noteCrosshairPlace).
+        float g_aimPoint[3] = {0, 0, 0}, g_place[2] = {0, 0};
+        std::chrono::steady_clock::time_point g_placeAt{};
         float g_viewTurn[4] = {1.0f, 0.0f, 0.0f, 0.0f}; // (TODO 355: noteViewTurn's, under g_seenLock)
         std::chrono::steady_clock::time_point g_viewTurnAt{};
         constexpr uint32_t kWidescreenOption = 0x006CF004u; // the game's own 16:9 switch (option 4)
@@ -306,7 +314,10 @@ namespace photo_mode
                         storeFloat(rdram, at + 4u * i, aim[i]);
                 std::lock_guard<std::mutex> guard(g_seenLock);
                 for (int i = 0; i < 3; ++i)
+                {
                     g_seen.crosshair[i] = loadFloat(rdram, at + 4u * i);
+                    g_aimPoint[i] = aim[i];
+                }
                 g_seen.crosshairAt = std::chrono::steady_clock::now();
             }
             if (((g_on.load(std::memory_order_relaxed) && !g_hudOn.load(std::memory_order_relaxed)) ||
@@ -483,6 +494,23 @@ namespace photo_mode
                 }
                 ctx->f[12] *= g_crosshairScale;
             }
+            // (The steady ring) The game eases its scale from frame to frame but not the distance it places the model at, so
+            // the ring jumped in size as the aim swept over an edge: its size on the screen is eased instead.
+            if (from == kCrosshairSetScaleReturn && g_crosshairDrawnAt > 0.01f && !static_aim::fixed() && crosshair_row::steady())
+            {
+                const auto now = std::chrono::steady_clock::now();
+                const float dt = std::chrono::duration<float>(now - g_steadySizeAt).count();
+                g_steadySizeAt = now;
+                const float wanted = ctx->f[12] / g_crosshairDrawnAt;
+                g_steadySize = dt < 0.25f && g_steadySize > 0.0f && std::isfinite(g_steadySize)
+                                   ? g_steadySize + (wanted - g_steadySize) * crosshair_row::steadyShare(dt)
+                                   : wanted;
+                if (std::isfinite(g_steadySize) && g_steadySize > 0.0f)
+                {
+                    ctx->f[12] = g_steadySize * g_crosshairDrawnAt;
+                    g_crosshairScaled = true;
+                }
+            }
             // (TODO 358) F1 > Gameplay > Crosshair size: the ring's scale times the chosen share - about the model's own
             // centre, where it is placed (in Fixed the pinned point), so it shrinks in place and points where it did. At 1
             // (the default) nothing here acts. The game reads its own scale back (getScale), as with the factors above.
@@ -575,6 +603,43 @@ namespace photo_mode
             return false;
         std::memcpy(point, g_seen.crosshair, sizeof(g_seen.crosshair));
         return true;
+    }
+
+    bool crosshairAim(float point[3])
+    {
+        std::lock_guard<std::mutex> guard(g_seenLock);
+        if (std::chrono::steady_clock::now() - g_seen.crosshairAt > std::chrono::milliseconds(200))
+            return false;
+        std::memcpy(point, g_aimPoint, sizeof(g_aimPoint));
+        return std::isfinite(point[0]) && std::isfinite(point[1]) && std::isfinite(point[2]);
+    }
+
+    void noteCrosshairPlace(float right, float up)
+    {
+        std::lock_guard<std::mutex> guard(g_seenLock);
+        g_place[0] = right;
+        g_place[1] = up;
+        g_placeAt = std::chrono::steady_clock::now();
+    }
+
+    bool crosshairPlace(float windowW, float windowH, float pictureAspect, float &x, float &y)
+    {
+        float place[2];
+        bool steady;
+        {
+            std::lock_guard<std::mutex> guard(g_seenLock);
+            steady = std::chrono::steady_clock::now() - g_placeAt < std::chrono::milliseconds(100);
+            std::memcpy(place, g_place, sizeof(place));
+        }
+        float ahead[3], left[3], up[3], tanUp = 0.0f, point[3];
+        if (steady && pictureAspect > 0.0f && viewFrame(ahead, left, up, tanUp))
+        {
+            const float picW = std::min(windowW, windowH * pictureAspect), picH = picW / pictureAspect;
+            x = windowW * 0.5f + place[0] / (tanUp * pictureAspect) * picW * 0.5f;
+            y = windowH * 0.5f - place[1] / tanUp * picH * 0.5f;
+            return true;
+        }
+        return crosshair(point) && project(point, windowW, windowH, pictureAspect, x, y);
     }
 
     bool viewPosition(float point[3])

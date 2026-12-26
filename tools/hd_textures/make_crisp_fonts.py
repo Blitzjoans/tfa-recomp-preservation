@@ -26,8 +26,8 @@ path in the converted tree (TFA2/FONTS/DECK) - the native renderer finds the ima
 and content checks as the upscaled set (transformers/native_render/nr_hires.cpp).
 
 Xbox sets: text_xbox / xbox (the Xbox One and Series pads) and text_xbox360 / xbox360 (the Xbox 360 pad);
-keyboard sets: text_keys / keys. Xbox labels use original geometric line work, without platform artwork or
-font files.
+Nintendo Switch sets: text_switch / switch; keyboard sets: text_keys / keys. Xbox labels use original geometric line work,
+without platform artwork or font files; the Switch's letters are the menu font's.
 
 Everything it writes is made from YOUR disc (the atlases and glyph tables, read from the extracted
 archives and converted textures of tools/make_hd_textures.ps1): game data, never commit or share it.
@@ -48,7 +48,7 @@ import shutil
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trace_glyphs  # noqa: E402
@@ -570,6 +570,66 @@ def draw_xbox(kind, w, h, ink_box_px, top_alpha, style="one"):
     return out
 
 
+# Nintendo's buttons by their PLACE on the pad (the game's Cross is the lower one: B there, not A), as the port reads them.
+SWITCH_LABELS = dict(cross="B", circle="A", square="Y", triangle="X", l1="L", r1="R", l2="ZL", r2="ZR", l3="L", r3="R",
+                     select="-", start="+")
+
+
+def draw_switch(kind, w, h, ink_box_px, top_alpha):
+    """A Nintendo Switch pad's button in the symbol's own cell: dark round buttons with a pale letter, keys for the shoulder
+    buttons, a stick seen from above for the stick presses, - and + for SELECT and START. Drawn here, no platform artwork."""
+    img, d, _ = _supersampled(w, h)
+    x0, y0, x1, y1 = [v * SS for v in ink_box_px]
+    if x1 <= x0 or y1 <= y0:
+        return np.zeros((h, w, 4), dtype=np.float32)
+    bw, bh = x1 - x0, y1 - y0
+    side = min(bw, bh)
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    r = side / 2.0
+    rim = max(1.0, side * 0.055)
+    label = SWITCH_LABELS[kind]
+    if kind in FACE_KINDS:
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=RIM)
+        d.ellipse((cx - r + rim, cy - r + rim, cx + r - rim, cy + r - rim), fill=DISC)
+        _label(d, label, (cx - r, cy - r, cx + r, cy + r), FONT_BOLD, INK, 0.52)
+    elif kind in ("l3", "r3"):
+        # (the stick from above: its ring, then its cap with the letter)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=RIM)
+        d.ellipse((cx - r + rim, cy - r + rim, cx + r - rim, cy + r - rim), fill=DISC)
+        cap = r * 0.74
+        d.ellipse((cx - cap, cy - cap, cx + cap, cy + cap), fill=(78, 82, 92, 255))
+        _label(d, label, (cx - cap, cy - cap, cx + cap, cy + cap), FONT_BOLD, INK, 0.6)
+    elif kind in ("select", "start"):
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=RIM)
+        d.ellipse((cx - r + rim, cy - r + rim, cx + r - rim, cy + r - rim), fill=DISC)
+        a, t = r * 0.46, max(1.0, r * 0.11)
+        d.rectangle((cx - a, cy - t, cx + a, cy + t), fill=INK)
+        if kind == "start":
+            d.rectangle((cx - t, cy - a, cx + t, cy + a), fill=INK)
+    else:
+        # (L and R: a key rounded at its outer upper corner; ZL and ZR: the trigger behind it, rounded at the top)
+        key_rim = max(1.0, side * 0.07)
+        outer, small = side * (0.5 if kind in ("l1", "r1") else 0.38), side * 0.16
+        wide = {"l1": (True, False, False, False), "r1": (False, True, False, False)}.get(kind, (True, True, False, False))
+
+        def key(box, inset, fill):
+            """The key's shape (its wide corners and its small ones: two rounded rectangles, where both are)."""
+            shape = None
+            for radius, corners in ((outer, wide), (small, tuple(not c for c in wide))):
+                mask = Image.new("L", img.size, 0)
+                ImageDraw.Draw(mask).rounded_rectangle(box, max(0.0, radius - inset), fill=255, corners=corners)
+                shape = mask if shape is None else ImageChops.darker(shape, mask)
+            img.paste(fill, (0, 0), shape)
+
+        key((x0, y0, x1, y1), 0.0, RIM)
+        inner = (x0 + key_rim, y0 + key_rim, x1 - key_rim, y1 - key_rim)
+        key(inner, key_rim, DISC)
+        _label(d, label, inner, FONT_BOLD, INK, 0.62 if kind in ("l1", "r1") else 0.5)
+    out = _down(img, w, h)
+    out[..., 3] *= top_alpha
+    return out
+
+
 def draw_symbol(kind, w, h, ink_box_px, top_alpha):
     """The symbol in a w x h cell (at SCALE), filling the original's ink box. RGBA float array."""
     img, d, s = _supersampled(w, h)
@@ -805,7 +865,7 @@ def main():
     manifest["controls"] = {b: shown_key(k) for b, k in sorted(layout.items())}
     if not args.only:
         # (made whole again: an atlas an older version made and this one does not is not left behind)
-        for name in (("text_keys", "keys") if args.keys_only else ("text_ps5", "text_ps2", "ps5", "text_xbox", "xbox", "text_xbox360", "xbox360", "text_keys", "keys")):
+        for name in (("text_keys", "keys") if args.keys_only else ("text_ps5", "text_ps2", "ps5", "text_xbox", "xbox", "text_xbox360", "xbox360", "text_switch", "switch", "text_keys", "keys")):
             shutil.rmtree(os.path.join(args.out, name), ignore_errors=True)
     for atlas, fonts in sorted(by_atlas.items()):
         if args.only and atlas != args.only.upper():
@@ -966,6 +1026,8 @@ def main():
                 ob = ink_box(cov, 0.3) or (0, 0, X1 - X0, Y1 - Y0)
                 if ps5 in ("xbox", "xbox360"):
                     sym = draw_xbox(kind, X1 - X0, Y1 - Y0, ob, top, "360" if ps5 == "xbox360" else "one")
+                elif ps5 == "switch":
+                    sym = draw_switch(kind, X1 - X0, Y1 - Y0, ob, top)
                 else:
                     sym = draw_symbol(kind, X1 - X0, Y1 - Y0, ob, top)
                 out[Y0:Y1, X0:X1] = sym
@@ -990,6 +1052,8 @@ def main():
             sets["text_xbox"] = with_symbols(crisp, "xbox")
             sets["xbox360"] = with_symbols(base, "xbox360")
             sets["text_xbox360"] = with_symbols(crisp, "xbox360")
+            sets["switch"] = with_symbols(base, "switch")
+            sets["text_switch"] = with_symbols(crisp, "switch")
             notes["symbols"] = len(ps5_cells)
         if ps5_cells:
             # (the keyboard's keys: with the crisp text, and with the text as it was)

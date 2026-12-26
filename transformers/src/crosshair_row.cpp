@@ -16,11 +16,19 @@
 // ring's scale by it (about the model's centre: where it is placed, so in Fixed it stays in the dead centre), and
 // small_crosshair the small cross's bars. Nothing else reads it: the aim and the other reticles are untouched.
 //
+// And Steady crosshair (TF_CROSSHAIR_STEADY, on in the PC mode, off in the PS2 mode; live, kept), for the game's ring with
+// Original. The game aims from a point over the Autobot's shoulder, not from the camera's eye, so the ring's place on the
+// screen depends on how far away the thing under it is: sweeping over an edge it jumped by up to 9 of the picture's 448 lines
+// in a frame, and changed size with it. Steady eases its place and its size over about a tenth of a second (view_turn's
+// noteMatrixSent, photo_mode's setScale). Only the drawing: the aim, the target and the shots are the game's own. (That the
+// ring is not carried along by the pictures' camera turn is not part of this choice: view_turn, always.)
+//
 // Decomp equivalent: a setting read by CalculateCrosshair (the line from the camera's eye) and by the crosshair's draw.
 
 #include "crosshair_row.h"
 
 #include "apex_keys.h"
+#include "play_mode.h"
 #include "static_aim.h"
 
 #include "runtime/ps2_settings.h"
@@ -57,11 +65,26 @@ namespace crosshair_row
         constexpr float kSizeFloor = 0.25f;
         std::atomic<float> g_size{1.0f};
 
+        std::atomic<bool> g_steady{true}; // (the steady ring: addSettings)
+
         float parseSize(const std::string &value)
         {
             const float v = static_cast<float>(std::atof(value.c_str()));
             return v > 0.0f ? std::clamp(v, kSizeFloor, 1.0f) : 1.0f;
         }
+    }
+
+    bool steady() { return g_steady.load(std::memory_order_relaxed); }
+
+    float steadyShare(float seconds)
+    {
+        // (TF_CROSSHAIR_STEADY_MS, a measuring aid: the easing's time constant)
+        static const float ms = [] {
+            const char *e = std::getenv("TF_CROSSHAIR_STEADY_MS");
+            const float v = e && *e ? static_cast<float>(std::atof(e)) : 0.0f;
+            return v > 0.0f ? v : 90.0f;
+        }();
+        return seconds > 0.0f ? 1.0f - std::exp(-seconds * 1000.0f / ms) : 0.0f;
     }
 
     float size() { return g_size.load(std::memory_order_relaxed); }
@@ -91,6 +114,27 @@ namespace crosshair_row
             return true;
         };
         ps2_settings::add(s);
+
+        // The steady ring, under it. (Its default is the mode's: a PS2 mode's file made before the row existed has no line for it.)
+        const std::string steadyDefault = play_mode::ps2() ? "0" : "1";
+        const char *steadyEnv = std::getenv("TF_CROSSHAIR_STEADY");
+        g_steady.store((steadyEnv && *steadyEnv ? std::string(steadyEnv) : steadyDefault) != "0", std::memory_order_relaxed);
+        ps2_settings::Setting t;
+        t.key = "TF_CROSSHAIR_STEADY";
+        t.section = "Gameplay";
+        t.label = "Steady crosshair";
+        t.order = 59;
+        t.help = "With the game's ring and Original: the ring glides where the game makes it jump, in place and in size, as "
+                 "your aim passes from something near to something far. Your shots go where they always did. "
+                 "Changes at once, no restart.";
+        t.choices = {{"1", "On"}, {"0", "Off"}};
+        t.defaultValue = steadyDefault;
+        t.apply = [](const std::string &value)
+        {
+            g_steady.store(value != "0", std::memory_order_relaxed);
+            return true;
+        };
+        ps2_settings::add(t);
 
         // (TODO 358) The crosshair's size, under the row above: the game's own size (100%, the default) down to a quarter,
         // live. Both looks follow it - the game's ring (its scale, about its own centre: in Fixed it stays in the dead centre)

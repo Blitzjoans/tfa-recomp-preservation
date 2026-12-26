@@ -104,6 +104,7 @@ namespace game_menu_list
         {Page::F1Only, "trees", "Trees", kNone, nullptr}, // (TODO 350 b: the game's Graphics pages are full - six and seven rows)
         // (TODO 364) Left out of the game's menus on purpose:
         {Page::F1Only, "TF_SCREEN_SYNC_STATUS", "Screen refresh status", kNone, nullptr},  // a status line (what the screen runs at), not a choice
+        {Page::F1Only, "TF_CROSSHAIR_STEADY", "Steady crosshair", kNone, nullptr},         // (the same)
         {Page::F1Only, "TF_CROSSHAIR_SIZE", "Crosshair size", kNone, nullptr},             // a fine slider under Crosshair Mode; the Gameplay page holds seven rows
         {Page::F1Only, "TF_FOG_STRENGTH", "Distance haze", kNone, nullptr},                // the Graphics pages are full (preset members)
         {Page::F1Only, "TF_FOREST_TRUNK_PICTURES", "Trunk-only trees: picture to 3D", kNone, nullptr}, // the tree rows follow "Trees" (above)

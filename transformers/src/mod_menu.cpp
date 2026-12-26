@@ -4,6 +4,7 @@
 #include "game_menu_list.h"
 #include "pc_settings_row.h"
 #include "play_mode.h"
+#include "pad_look.h"
 
 #include "apex_keys.h"
 #include "flight_recorder.h"
@@ -941,18 +942,34 @@ namespace mod_menu
         constexpr const char *kPromptsPack = "99ef5a9eb1ea110-4229cc3f80932a00-00002213.dds";
         std::atomic<bool> g_keyPrompts{true};
 
+        // The Python that makes them: TF_PYTHON's, a virtual environment beside the game (venv\\, or herramientas\\venv in the folder
+        // above it), else the one on the PATH.
+        std::string pythonProgram()
+        {
+            std::error_code e;
+            if (const char *given = std::getenv("TF_PYTHON"); given && *given)
+                if (const fs::path w = fs::path(given).parent_path() / "pythonw.exe"; fs::exists(w, e))
+                    return w.string();
+            const fs::path here = fs::current_path(e);
+            for (const fs::path &venv : {here / "venv", here.parent_path() / "herramientas" / "venv"})
+                if (const fs::path w = venv / "Scripts" / "pythonw.exe"; fs::exists(w, e))
+                    return w.string();
+            return "pythonw";
+        }
+
         void spawnPython(const std::vector<std::string> &args, const char *what)
         {
+            const std::string program = pythonProgram(), programArg = "\"" + program + "\"";
             std::vector<std::string> quoted;
             for (const std::string &a : args)
                 quoted.push_back("\"" + a + "\"");
-            std::vector<const char *> argv{"pythonw"};
+            std::vector<const char *> argv{programArg.c_str()};
             for (const std::string &q : quoted)
                 argv.push_back(q.c_str());
             argv.push_back(nullptr);
 #if defined(_WIN32)
-            if (_spawnvp(_P_NOWAIT, "pythonw", argv.data()) < 0)
-                std::fprintf(stderr, "[mod menu] %s: could not start pythonw\n", what);
+            if (_spawnvp(_P_NOWAIT, program.c_str(), argv.data()) < 0)
+                std::fprintf(stderr, "[mod menu] %s: could not start %s\n", what, program.c_str());
 #else
             (void)what;
 #endif
@@ -1046,7 +1063,7 @@ namespace mod_menu
 
         void startText(uint8_t *rdram, int inMenu)
         {
-            const bool keys = ps2_host_input::keyboardPromptsShown();
+            const bool keys = pad_look::keysShown();
             std::vector<uint32_t> kept;
             for (const uint32_t at : g_startWords)
             {
@@ -1545,6 +1562,8 @@ namespace mod_menu
                                                  "Triangle", "L1", "R1", "L2", "R2", "L3", "R3", "Options", "Create"};
         const char *const kPadXbox[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "A", "B", "X", "Y",
                                           "LB", "RB", "LT", "RT", "LS", "RS", "Menu", "View"};
+        const char *const kPadSwitch[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "B", "A", "Y", "X",
+                                            "L", "R", "ZL", "ZR", "Left stick press", "Right stick press", "+", "-"};
         int g_padCapturing = -1;   // the row waiting for a controller button
         bool g_padArmed = false;   // everything held at the click let go
         double g_padCaptureAt = 0.0;
@@ -1623,7 +1642,8 @@ namespace mod_menu
         void drawPadButtons()
         {
             const bool xbox = ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::Xbox;
-            const char *const *names = xbox ? kPadXbox : kPadPlayStation;
+            const pad_look::Look look = xbox ? pad_look::look() : pad_look::Look::PlayStation; // (the pad behind Steam Input, Nintendo's)
+            const char *const *names = look == pad_look::Look::Nintendo ? kPadSwitch : look == pad_look::Look::PlayStation ? kPadPlayStation : kPadXbox;
             ImGui::TextWrapped("Which controller button does what. Click Change, then press the controller button (Esc, or "
                                "waiting 8 seconds, cancels). The F1 menu's own buttons stay as they are.");
             const std::string layout = ps2_host_input::padBindings();
@@ -2317,6 +2337,8 @@ namespace mod_menu
             return {{"Match device", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "auto", {}}}},
                     {"PlayStation", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "ps", {"auto"}}}},
                     {"Xbox", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "xbox", {}}}},
+                    {"Nintendo Switch", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "switch", {}}}},
+                    {"Keyboard", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "keys", {}}}},
                     {"PS2 (original)",
                      {{"TF_BUTTON_SYMBOLS", "ps2", {}}, {"TF_KEY_PROMPTS", "0", {"1"}}, {"TF_PAD_PROMPTS", "ps", {"auto"}}}}};
         }
@@ -2334,7 +2356,7 @@ namespace mod_menu
         const char *const kPlaced[] = {"PS2X_MOUSE_INVERT_Y", "PS2X_PRESENT_SYNC", "TF_SCREEN_SYNC_STATUS", "TF_NATIVE_BLOOM", "TF_FOG_STRENGTH",
             "PS2X_FULLSCREEN", "PS2X_MONITOR", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_SCREEN_SHAPE", "TF_FOV", "TF_HQ_FOV", "TF_FPS_CAP", "PS2X_SHOW_FPS",
             "TF_FRAME_RATE", "TF_FPS_LOCK", "TF_FRAME_PACING", "TF_CRISP_TEXT", "TF_BUTTON_SYMBOLS", "TF_KEY_PROMPTS", "TF_PAD_PROMPTS",
-            "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_SIZE", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
+            "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_STEADY", "TF_CROSSHAIR_SIZE", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
             "TF_DRAW_DISTANCE", "TF_SCENERY_DISTANCE", "TF_FOREST_DISTANCE", "TF_FOREST_SPRITES", "TF_GRASS_DISTANCE",
             "TF_TERRAIN_DETAIL", "TF_FOREST_ADAPTIVE", "TF_FOREST_FULL_DETAIL", "TF_ENEMY_DETAIL", "TF_NATIVE_AA", "PS2X_GPU_AA", "PS2X_GPU_MSAA",
             "TF_FOREST_TRUNK_PICTURES", "TF_TRUNK_SOFT", "TF_FOREST_TRUNK_LEAVES", // (TODO 376 / 398)
@@ -2813,6 +2835,7 @@ namespace mod_menu
             // (TODO 355, 358) The crosshair: its place, Original / Fixed, then its size (a slider, 25-100%: crosshair_row.cpp),
             // then its look, the Small cross or the game's ring (small_crosshair.cpp).
             keyRow("TF_CROSSHAIR");
+            keyRow("TF_CROSSHAIR_STEADY");
             keyRow("TF_CROSSHAIR_SIZE");
             keyRow("TF_SMALL_CROSSHAIR");
             keyRow("TF_START_SCREENS");
@@ -4045,6 +4068,7 @@ namespace mod_menu
                 std::fprintf(stderr, "[mod menu] opened by F1 (%d press%s this picture)\n", f1, f1 == 1 ? "" : "es");
         }
         pc_settings_row::pump(); // the settings the Options pages asked for (pc_settings_row.h)
+        pad_look::frame();         // whose buttons the prompts show (pad_look.h)
         play_mode::frame(runtime); // (a mode switch that could not be made; its test aid: play_mode.h)
         // (TODO 395, tests) TF_TEST_TREES=<vblank>:<step>[,<vblank>:<step>...]: the Trees row's step chosen at those
         // VBlanks exactly as the row does it (Console, Near 3D, Far 3D, Very far 3D, Full 3D) - the live change the
@@ -4187,10 +4211,8 @@ namespace mod_menu
                 const int size = std::max(16, GetScreenHeight() / 34);
                 const int width = MeasureText(text, size);
                 float cx = GetScreenWidth() * 0.5f, cy = GetScreenHeight() * 0.5f;
-                float point[3];
-                const bool placed = photo_mode::crosshair(point) &&
-                                    photo_mode::project(point, static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()),
-                                                        ps2_host_display::displayAspect(), cx, cy);
+                const bool placed = photo_mode::crosshairPlace(static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()),
+                                                               ps2_host_display::displayAspect(), cx, cy);
                 // (above the crosshair: the game's ring reaches about a twelfth of the picture's height over
                 // its middle, the small cross a sixtieth)
                 // (TODO 307 h: the ring's own top as drawn this moment, plus a gap, so the text never sits on its top bracket)
