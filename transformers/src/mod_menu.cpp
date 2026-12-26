@@ -3,6 +3,7 @@
 #include "mod_menu.h"
 #include "game_menu_list.h"
 #include "pc_settings_row.h"
+#include "play_mode.h"
 
 #include "apex_keys.h"
 #include "flight_recorder.h"
@@ -3037,6 +3038,8 @@ namespace mod_menu
             switch (page)
             {
             case Page::Display:
+                if (!g_list)
+                    play_mode::drawRows(runtime); // (the PC / PS2 mode: the menu's first row)
                 pageDisplay();
                 break;
             case Page::Graphics:
@@ -3479,8 +3482,11 @@ namespace mod_menu
             const float titleSize = size * 2.5f;
             dl->AddText(f.title, titleSize, ImVec2(pad, pad * 0.6f), IM_COL32(255, 255, 255, 255), "TRANSFORMERS");
             const ImVec2 titleExtent = f.title->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "TRANSFORMERS");
+            std::string under = "ARMADA   //   COMMAND CONSOLE";
+            if (const char *mode = play_mode::headerText(); *mode)
+                under += std::string("   //   ") + mode;
             dl->AddText(f.heading, size * 0.62f, ImVec2(pad + size * 0.1f, pad * 0.6f + titleExtent.y + size * 0.1f), colour("blue"),
-                        "ARMADA   //   COMMAND CONSOLE");
+                        under.c_str());
             {
                 // (TODO 286 b) The game's own frame rate, its pictures a second, as the corner counter counts them
                 // (ps2_host_display::pictureCount). It showed ImGui's Framerate, the window's loop: about 1000 while the
@@ -4039,6 +4045,7 @@ namespace mod_menu
                 std::fprintf(stderr, "[mod menu] opened by F1 (%d press%s this picture)\n", f1, f1 == 1 ? "" : "es");
         }
         pc_settings_row::pump(); // the settings the Options pages asked for (pc_settings_row.h)
+        play_mode::frame(runtime); // (a mode switch that could not be made; its test aid: play_mode.h)
         // (TODO 395, tests) TF_TEST_TREES=<vblank>:<step>[,<vblank>:<step>...]: the Trees row's step chosen at those
         // VBlanks exactly as the row does it (Console, Near 3D, Far 3D, Very far 3D, Full 3D) - the live change the
         // player makes in F1, for scripted runs.

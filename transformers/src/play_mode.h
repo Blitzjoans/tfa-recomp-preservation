@@ -1,0 +1,35 @@
+#pragma once
+// The two play modes, PC and PS2, each with a settings file of its own (play_mode.cpp).
+//
+// PC is the port as it comes: settings.ini. PS2 is the port set as close to the console as its settings go:
+// settings_ps2.ini beside it, made the first time from the table in play_mode.cpp plus what the PC file says about the
+// screen, the volume, the language and the controller's buttons. The mode in use is the word in play_mode.txt, also
+// beside settings.ini, so the game starts in the mode last played.
+//
+// The switch is the first row of the F1 menu. Most of what tells the modes apart is read once when the game starts, so a
+// switch is the port's own restart (ps2_settings::restartNow): the moment is saved, the game starts again in the other
+// mode and goes on from that moment. The new mode is only written down by the game that starts, so a restart that could
+// not be made leaves everything as it was.
+//
+// With no settings file (PS2X_SETTINGS_FILE=0: scripted test runs, replays) there are no modes and nothing here acts.
+// TF_PLAY_MODE=pc|ps2 starts in that mode without remembering it.
+
+class PS2Runtime;
+
+namespace play_mode
+{
+    // main(), in this order: before anything reads PS2X_SETTINGS_FILE (the PC mode's file is put back in it: a game
+    // started again by the PS2 mode inherits that mode's), and right before ps2_settings::loadFile (the mode's file).
+    void begin();
+    void select();
+
+    bool available(); // there is a settings file, so there are modes
+    bool ps2();       // the mode in use is PS2
+
+    // The F1 menu: the mode's rows, at the top of its first page (the window thread, inside the page).
+    void drawRows(PS2Runtime &runtime);
+    // The menu's header names the mode ("" without modes).
+    const char *headerText();
+    // Every picture, the menu open or not: a switch that could not be made is taken back.
+    void frame(PS2Runtime &runtime);
+}

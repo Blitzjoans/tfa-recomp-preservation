@@ -45,6 +45,9 @@ imgui.ini
 # The settings panel's choices (F5 while playing), and copies of them kept before a change
 settings.ini
 settings.ini.bak*
+# (the PS2 mode's settings and the mode last played: transformers/src/play_mode.cpp)
+settings_ps2.ini*
+play_mode.txt
 
 # The renderer's compiled shaders, written while playing (an update would otherwise take them for
 # the player's own work: kept on a my-changes branch and deleted, so every shader compiled again)

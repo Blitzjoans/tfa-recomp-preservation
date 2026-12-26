@@ -16,6 +16,7 @@
 #include "../../PS2Recomp/ps2xRuntime/src/lib/ps2_settings_internal.h"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -113,6 +114,8 @@ namespace pc_settings_row
 
         PS2Runtime::RecompiledFunction g_lookup = nullptr;
         bool g_on = false; // install() went ahead
+        bool g_clean = false; // the pages are off: only what a save state made with them on left is taken away (cleanInput)
+        bool g_stored = false; // the game's options are kept as settings (with the pages off too)
         PS2Runtime *g_runtime = nullptr; // (for the quit)
 
         bool trace()
@@ -2007,6 +2010,48 @@ namespace pc_settings_row
             }
         }
 
+        // With the pages off (TF_PC_SETTINGS_ROW=0, the PS2 play mode): a state made with them on - the PC mode's, play_mode.h -
+        // may hold our rows or an open page on one of these screens, with nothing here to serve them. The Start menu's QUIT GAME
+        // row is dropped; any other of ours is closed as processInput closes a left page: the screen filled by the game itself.
+        template <int I> void cleanInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            Host &host = g_hosts[I];
+            const uint32_t self = getRegU32(ctx, 4);
+            if (ctx->pc == host.input && inRam(self) && read32(rdram, self) == host.vtable)
+            {
+                const bool start = host.kind == kStartMenu;
+                const uint32_t count = std::min(read32(rdram, self + kCount), kMaxRows);
+                bool page = leftoverPage(rdram, self);
+                if (start && !page && count == kRows + 1u && ourText(rdram, self + kLabels + kQuitRow * kStringSize))
+                {
+                    write32(rdram, self + kCount, kRows);
+                    if (read32(rdram, self + kSelected) >= kRows)
+                        write32(rdram, self + kSelected, 0u);
+                    std::fprintf(stderr, "[pc settings] the PC mode's row left on the %s by a save state: taken away\n", host.name);
+                }
+                else if (!start)
+                    for (uint32_t row = 0; row < count && !page; ++row)
+                        page = ourText(rdram, self + kLabels + row * kStringSize) != nullptr;
+                if ((g_closeSelf == self && g_closeTries < kCloseTries) || page)
+                {
+                    if (g_closeSelf != self)
+                    {
+                        g_closeSelf = self;
+                        g_closeTries = 0;
+                    }
+                    ++g_closeTries;
+                    if (closeLeftPage(host, rdram, ctx, runtime, self, start))
+                    {
+                        g_closeSelf = 0u;
+                        std::fprintf(stderr, "[pc settings] the PC mode's page left on the %s by a save state: closed, the screen filled again\n", host.name);
+                    }
+                    else
+                        SET_GPR_U32(ctx, 5, 0u);
+                }
+            }
+            host.inputOriginal(rdram, ctx, runtime);
+        }
+
         // The function that fills a screen's rows again (the game shows the screen anew): pages left open over it are gone.
         void initHook(Host &host, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
@@ -2150,6 +2195,49 @@ namespace pc_settings_row
             g_defaultsOriginal[I](rdram, ctx, runtime);
             if (entry)
                 writeStored(rdram, options);
+        }
+
+        // An option's word as the game has it in memory now (nullptr: it has none yet).
+        const char *wordNow(const uint8_t *rdram, const StoredOption &o)
+        {
+            return inRam(read32(rdram, kOptionsPtr)) ? (gameByteChoice(rdram, o.legacy) == 0 ? o.first : o.second) : nullptr;
+        }
+        const char *soundWordNow(const uint8_t *rdram)
+        {
+            const int mode = gameSoundMode(rdram);
+            return mode == 1 ? "mono" : mode == 2 ? "stereo" : mode == 3 ? "surround" : nullptr;
+        }
+        void store(const char *key, const char *word, bool overKeep)
+        {
+            if (!word)
+                return;
+            const std::string was = ps2_settings::value(key);
+            if (was == word || (!overKeep && (was.empty() || was == "keep")))
+                return;
+            ps2_settings::noteChanged(key, word);
+            std::fprintf(stderr, "[pc settings] the game's own option kept: %s=%s\n", key, word);
+        }
+
+        // The game's own Options screens (and the port's pages) set an option with these two: a stored one follows, else the
+        // next start or the next profile would put the old value back. A "keep" stays: the save has the option then.
+        PS2Runtime::RecompiledFunction g_setByteOriginal = nullptr, g_setWordOriginal = nullptr;
+        void setByteHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const bool entry = ctx->pc == kSetByteOption;
+            const uint32_t option = getRegU32(ctx, 4);
+            g_setByteOriginal(rdram, ctx, runtime);
+            if (entry)
+                for (const StoredOption &o : kStored)
+                    if (o.option == option)
+                        store(o.key, wordNow(rdram, o), false);
+        }
+        void setWordHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const bool entry = ctx->pc == kSetWordOption;
+            const uint32_t option = getRegU32(ctx, 4);
+            g_setWordOriginal(rdram, ctx, runtime);
+            if (entry && option == 1u)
+                store("TF_OPT_SOUND_MODE", soundWordNow(rdram), false);
         }
 
         // The two small functions that set the CURRENT options (D_006CF244) to the defaults - at the start, and when no save is
@@ -2479,9 +2567,9 @@ namespace pc_settings_row
                 lookupReturned(rdram, ctx);
                 return;
             }
-            // (With the pages off - g_on false - only the two cases above are this hook's: no key is ours.)
+            // (With the pages off a key is ours only in a state made with them on, for the frames until cleanInput has it away.)
             const uint32_t result = getRegU32(ctx, 4), key = getRegU32(ctx, 5);
-            const std::string *text = g_on && inRam(key) && inRam(result) ? ourText(rdram, key) : nullptr;
+            const std::string *text = (g_on || g_clean) && inRam(key) && inRam(result) ? ourText(rdram, key) : nullptr;
             const uint32_t frame = sp - kFrameSize;
             uint8_t *p = text && inRam(frame) ? getMemPtr(rdram, frame) : nullptr;
             if (!p || text->size() > kMaxText)
@@ -2555,8 +2643,39 @@ namespace pc_settings_row
         }
     }
 
+    namespace
+    {
+        // The game's options kept in settings.ini (see kStored): the settings. installLate() has the hooks that apply them.
+        void addStoredOptions()
+        {
+            for (const StoredOption &o : kStored)
+            {
+                ps2_settings::Setting setting;
+                setting.key = o.key;
+                setting.section = "Controls";
+                setting.label = o.label;
+                setting.help = "The game's own option, kept here so a restart does not forget it. keep = what the save has.";
+                setting.apply = [](const std::string &) { return true; }; // (the game's own setters apply it: nothing waits for a restart)
+                setting.choices = {{"keep", "As the save has it"}, {o.first, o.first}, {o.second, o.second}};
+                setting.defaultValue = "keep";
+                ps2_settings::add(setting);
+            }
+            ps2_settings::Setting setting;
+            setting.key = "TF_OPT_SOUND_MODE";
+            setting.section = "Sound";
+            setting.label = "Sound mode";
+            setting.help = "The game's own Sound Mode option, kept here so a restart does not forget it. keep = what the save has.";
+            setting.apply = [](const std::string &) { return true; };
+            setting.choices = {{"keep", "As the save has it"}, {"mono", "Mono"}, {"stereo", "Stereo"}, {"surround", "Surround"}};
+            setting.defaultValue = "keep";
+            ps2_settings::add(setting);
+            g_stored = true;
+        }
+    }
+
     void install(PS2Runtime &runtime)
     {
+        addStoredOptions();
         // On by default; TF_PC_SETTINGS_ROW=0 turns it off (the original game menus alone).
         const char *on = std::getenv("TF_PC_SETTINGS_ROW");
         const bool off = on && *on == '0';
@@ -2570,10 +2689,6 @@ namespace pc_settings_row
         // for the same reason): a save state made with the pages on may hold a label's lookup half done, which returns into
         // the hook's frame (lookupHook). With the pages off the hook does that second half and nothing else.
         runtime.registerFunction(kStringLookup, lookupHook);
-        if (off)
-            return;
-        g_runtime = &runtime;
-        g_on = true;
         // Every text the pages have, registered now: a key in a loaded save state (a row added in another session) has its text.
         keyFor("QUIT GAME");
         keyFor(kNoticeText);
@@ -2590,30 +2705,17 @@ namespace pc_settings_row
                     keyFor(o.label);
             }
         }
-        // The game's options kept in settings.ini (see kStored): the settings, and the hooks that apply them.
-        for (const StoredOption &o : kStored)
+        if (off)
         {
-            ps2_settings::Setting setting;
-            setting.key = o.key;
-            setting.section = "Controls";
-            setting.label = o.label;
-            setting.help = "The game's own option, kept here so a restart does not forget it. keep = what the save has.";
-            setting.apply = [](const std::string &) { return true; }; // (the game's own setters apply it: nothing waits for a restart)
-            setting.choices = {{"keep", "As the save has it"}, {o.first, o.first}, {o.second, o.second}};
-            setting.defaultValue = "keep";
-            ps2_settings::add(setting);
+            static const PS2Runtime::RecompiledFunction kCleanHooks[] = {cleanInput<0>, cleanInput<1>, cleanInput<2>, cleanInput<3>};
+            for (size_t i = 0; i < std::size(g_hosts); ++i)
+                if (runtime.hasFunction(g_hosts[i].input) && (g_hosts[i].inputOriginal = runtime.lookupFunction(g_hosts[i].input)) != nullptr)
+                    runtime.registerFunction(g_hosts[i].input, kCleanHooks[i]);
+            g_clean = true;
+            return;
         }
-        {
-            ps2_settings::Setting setting;
-            setting.key = "TF_OPT_SOUND_MODE";
-            setting.section = "Sound";
-            setting.label = "Sound mode";
-            setting.help = "The game's own Sound Mode option, kept here so a restart does not forget it. keep = what the save has.";
-            setting.apply = [](const std::string &) { return true; };
-            setting.choices = {{"keep", "As the save has it"}, {"mono", "Mono"}, {"stereo", "Stereo"}, {"surround", "Surround"}};
-            setting.defaultValue = "keep";
-            ps2_settings::add(setting);
-        }
+        g_runtime = &runtime;
+        g_on = true;
         static const PS2Runtime::RecompiledFunction kInputHooks[] = {startInput, startOptionsInput, optionsInput, pauseInput};
         static const PS2Runtime::RecompiledFunction kInitHooks[] = {nullptr, startOptionsInit, optionsInit, pauseInit};
         for (size_t i = 0; i < std::size(g_hosts); ++i)
@@ -2653,7 +2755,7 @@ namespace pc_settings_row
     // a save is loaded; a new game or a start with no save runs the default-setters.
     void installLate(PS2Runtime &runtime)
     {
-        if (!g_on) // (install() did not go ahead: the menus are off)
+        if (!g_stored)
             return;
         if (runtime.hasFunction(kCopyOptionsFn) && (g_copyOptionsOriginal = runtime.lookupFunction(kCopyOptionsFn)) != nullptr)
             runtime.registerFunction(kCopyOptionsFn, copyOptionsHook);
@@ -2667,14 +2769,21 @@ namespace pc_settings_row
             runtime.registerFunction(kResetFn[0], resetHook<0>);
         if (runtime.hasFunction(kResetFn[1]) && (g_resetOriginal[1] = runtime.lookupFunction(kResetFn[1])) != nullptr)
             runtime.registerFunction(kResetFn[1], resetHook<1>);
+        if (runtime.hasFunction(kSetByteOption) && (g_setByteOriginal = runtime.lookupFunction(kSetByteOption)) != nullptr)
+            runtime.registerFunction(kSetByteOption, setByteHook);
+        if (runtime.hasFunction(kSetWordOption) && (g_setWordOriginal = runtime.lookupFunction(kSetWordOption)) != nullptr)
+            runtime.registerFunction(kSetWordOption, setWordHook);
         std::fprintf(stderr, "[pc settings] the stored game options are applied after the profile's and the defaults\n");
     }
 
     // A save state was loaded: the screens are the state's. What this side remembers of the pages (which screen they were
     // on, its own rows kept aside, the page stack) belongs to the session before the load and is dropped: kept, the next input
     // would put the old page over the state's screen and later write the old rows - their strings' addresses - back into it.
-    void stateLoaded()
+    void stateLoaded(uint8_t *rdram)
     {
+        // (The setters only store these options, so they are written as bytes: no guest call from here.)
+        if (g_stored)
+            writeStored(rdram, read32(rdram, kOptionsPtr));
         if (trace() && g_on)
             std::fprintf(stderr, "[pc settings] a save state was loaded%s\n", g_pc ? ": the pages' session state is dropped" : "");
         g_pc = false;
@@ -2691,6 +2800,15 @@ namespace pc_settings_row
         g_pagesUp.store(false);
         g_closeTries = 0;
         g_noticeWanted = false;
+    }
+
+    void keepGameOptions(const uint8_t *rdram)
+    {
+        if (!g_stored)
+            return;
+        for (const StoredOption &o : kStored)
+            store(o.key, wordNow(rdram, o), true);
+        store("TF_OPT_SOUND_MODE", soundWordNow(rdram), true);
     }
 
     bool pausePagesUp() { return g_pc && g_host && g_host->kind == kPauseMenu; }

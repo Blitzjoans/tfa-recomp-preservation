@@ -24,6 +24,7 @@
 #include "nr_backend.h"
 #include "nr_install.h"
 #include "menu_mouse.h"
+#include "play_mode.h"
 #include "playrec.h"
 #include "start_screens.h"
 #include "save_io.h"
@@ -108,6 +109,23 @@ namespace
             for (const fs::path &example : {here / "overlay" / "settings.example.ini", here / "settings.example.ini"})
                 if (fs::exists(example, e) && fs::copy_file(example, here / "settings.ini", e))
                     break;
+    }
+
+    // The temporary files (a restart's save state, about 300 MB while it lasts) in the game folder, runs\temp, instead of
+    // the user's own temp folder: everything the game writes stays together. TF_TEMP_HERE=0: Windows' temp folder.
+    void keepTemporaryFilesHere()
+    {
+#if defined(_WIN32)
+        if (const char *off = std::getenv("TF_TEMP_HERE"); off && *off == '0')
+            return;
+        std::error_code e;
+        const fs::path folder = fs::current_path(e) / "runs" / "temp";
+        fs::create_directories(folder, e);
+        if (e || !fs::is_directory(folder, e))
+            return;
+        for (const char *name : {"TMP", "TEMP"})
+            _putenv_s(name, folder.string().c_str());
+#endif
     }
 
     // TF_MONITOR=<n>: open the window centred on monitor n (0 = primary; full screen there
@@ -334,6 +352,7 @@ int main(int argc, char *argv[])
     // (TODO 186) The game's own log, runs\play_<date>.err / .out, when its output goes nowhere else (an installed
     // copy's Play.bat): first, so that everything below is in it.
     enterGameFolder(); // (first: the log, settings.ini and the game's files are all found from the game folder)
+    keepTemporaryFilesHere();
     self_log::start();
     tfKeepFullSpeedInBackground(); // (TODO 197: movies and the clock at full speed with the game alt-tabbed)
     // The runtime logs a lot from the game thread. Unbuffered, every token is a
@@ -385,6 +404,8 @@ int main(int argc, char *argv[])
     updates::noteLaunchEnvironment();
     // (TODO 279) The places of the new folder layout that are there, as the switches the game already has.
     install_layout::apply();
+    // The PC and PS2 modes (play_mode.h): settings.ini put back as the file in use, for the steps below that look after it.
+    play_mode::begin();
     // A play recording's replay (TF_PLAY_REPLAY, playrec.h): its recorded settings into the environment, settings.ini
     // left out, hidden, silent, turbo.
     playrec::prepareReplay();
@@ -395,6 +416,7 @@ int main(int argc, char *argv[])
     ultra_migrate::run();
     // The settings panel's choices (settings.ini, F5 while playing) into the environment before
     // anything reads it: a variable already set wins (ps2_settings.h).
+    play_mode::select(); // (the mode's own file: settings.ini, or settings_ps2.ini)
     ps2_settings::loadFile();
     startStep("settings read");
     // Respect saved display choices; a first launch from the couch starts full screen.

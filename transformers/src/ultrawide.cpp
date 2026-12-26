@@ -432,6 +432,43 @@ namespace ultrawide
 
     float wideFactor() { return g_k.load(std::memory_order_relaxed); }
 
+    namespace
+    {
+        // What frame() wrote last (stateLoaded puts these back as at a start).
+        uint32_t g_lastWritten = kFourThirdsBits;
+        float g_constantK = 1.0f;     // the k the constant holds
+        uint32_t g_infoWritten = 0u;  // the mode's pixel aspect
+        float g_infoK = 1.0f;         // the k it holds
+    }
+
+    void stateLoaded(uint8_t *rdram, bool wide, float measure)
+    {
+        uint8_t *constant = getMemPtr(rdram, kFourThirds), *info = getMemPtr(rdram, kDisplayModeAspect);
+        if (!constant || !info)
+            return;
+        float c = 0.0f, aspect = 0.0f;
+        uint32_t bits = 0u;
+        std::memcpy(&bits, constant, sizeof(bits));
+        std::memcpy(&c, constant, sizeof(c));
+        std::memcpy(&aspect, info, sizeof(aspect));
+        if (!(c > 0.9f && c < 4.0f) || !(aspect > 0.1f && aspect < 10.0f) || !(measure > 0.1f))
+            return; // (no display mode yet)
+        const bool was = measure < (1.0f + 1.0f / c) * 0.5f; // (the mode's pixels for 16:9: divided by the constant, 0x25E180)
+        if (was != wide || bits != kFourThirdsBits)
+        {
+            const float plain = was ? aspect * c : aspect; // (a 4:3 picture's)
+            const float now = wide ? plain / (4.0f / 3.0f) : plain;
+            std::memcpy(info, &now, sizeof(now));
+            std::memcpy(constant, &kFourThirdsBits, sizeof(kFourThirdsBits));
+            if (was != wide)
+                std::fprintf(stderr, "[ultrawide] the state's picture was %s: now %s\n", was ? "16:9" : "4:3", wide ? "16:9" : "4:3");
+        }
+        g_lastWritten = kFourThirdsBits;
+        g_constantK = 1.0f;
+        g_infoWritten = 0u;
+        g_infoK = 1.0f;
+    }
+
     void frame(uint8_t *rdram)
     {
         const uint8_t *wide = getConstMemPtr(rdram, kWidescreenByte);
@@ -442,8 +479,8 @@ namespace ultrawide
         // reads it only when it works out a display mode (ConvertDisplayModeIndexToInfo, 0x25E180:
         // the TV's pixel aspect x 4/3 in widescreen, the mode's pixel aspect divided by that), at a
         // level's start or a change of the option.
-        static uint32_t lastWritten = kFourThirdsBits;
-        static float constantK = 1.0f; // the k the constant holds
+        uint32_t &lastWritten = g_lastWritten;
+        float &constantK = g_constantK; // the k the constant holds
         uint8_t *p = getMemPtr(rdram, kFourThirds);
         if (!p)
             return;
@@ -454,8 +491,8 @@ namespace ultrawide
         // So the display mode's pixel aspect (0x70F490) is kept at the shape too: a mode worked out
         // since the last frame holds the constant's k; a change of shape since then is made there
         // at once, so it shows without a new level.
-        static uint32_t infoWritten = 0u;
-        static float infoK = 1.0f; // the k the stored pixel aspect holds
+        uint32_t &infoWritten = g_infoWritten;
+        float &infoK = g_infoK; // the k the stored pixel aspect holds
         if (wide && *wide != 0u && ours)
         {
             if (uint8_t *info = getMemPtr(rdram, kDisplayModeAspect))

@@ -29,9 +29,12 @@
 //  5. The game's own options (Invert Y, Vibration, Look Spring, R3 Recon, Sound Mode) live in the game's profile, which the
 //     game writes only from its own save screens. They are also kept in settings.ini (TF_OPT_*; "keep" = what the save
 //     has) and written back after the game copies or applies a profile and after its default / reset functions
-//     (installLate()).
+//     (installLate()). So they are with the pages off (TF_PC_SETTINGS_ROW=0), where the game's own Options screens change
+//     them: a stored option (not "keep") then follows what is chosen there.
 //
 // On by default; TF_PC_SETTINGS_ROW=0 leaves the game's own menus alone. TF_PC_SETTINGS_TRACE=1 logs what it does.
+
+#include <cstdint>
 
 class PS2Runtime;
 
@@ -43,8 +46,11 @@ namespace pc_settings_row
     void installLate(PS2Runtime &runtime);
     // The window thread, once a frame (mod_menu::draw): the settings the pages asked for, written.
     void pump();
-    // A save state was loaded (overrides.cpp's state-loaded hook): what this side remembers of open pages is dropped.
-    void stateLoaded();
+    // A save state was loaded (overrides.cpp's state-loaded hook): what this side remembers of open pages is dropped, and the
+    // stored game options are written over the state's (it may be the other play mode's: play_mode.h).
+    void stateLoaded(uint8_t *rdram);
+    // The game's own options as they are in memory now, stored in the settings file in use (play_mode.cpp, leaving a mode).
+    void keepGameOptions(const uint8_t *rdram);
     // One of the pages is up on the pause menu's screen (the game thread). The pause screen's own input handler runs for them too,
     // so mod_menu's "the pause screen's top is showing" (Escape resumes there) has to leave them out: in a page Escape is Back.
     bool pausePagesUp();

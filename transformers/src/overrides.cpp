@@ -581,26 +581,33 @@ namespace
         return !off;
     }
 
+    // How the display mode's pixels measure on a 4:3 TV: 1 for a 4:3 TV, 0.75 for a 16:9 one, 0.75 / k at an ultrawide shape
+    // (ultrawide.h).
+    float displayPixelMeasure(const uint8_t *rdram)
+    {
+        uint32_t width = 0u;
+        float pixelAspect = 0.0f;
+        std::memcpy(&width, rdram + kDisplayMode, sizeof(width));
+        std::memcpy(&pixelAspect, rdram + kDisplayMode + 0x10u, sizeof(pixelAspect));
+        float tv = width != 0u ? pixelAspect * (640.0f / static_cast<float>(width)) * 0.93f : 1.0f;
+        // The PAL release in its 50 Hz mode (tvStandard 1 at 0x6CDD38, pal60 0 at 0x6CF658) draws its taller PAL
+        // pixels: a 4:3 picture's pixel aspect is 0.727934 at width 512, 0.846 by the measure above - under the
+        // 16:9 threshold. Measured against its own 4:3 instead. (European disc only: the USA one has no 50 Hz mode.)
+#if defined(TF_GAME_PAL)
+        uint32_t standard = 0u;
+        std::memcpy(&standard, rdram + 0x006CDD38u, sizeof(standard));
+        if (standard == 1u && rdram[0x006CF658u] == 0u)
+            tv /= 0.727934f * 1.25f * 0.93f;
+#endif
+        return tv;
+    }
+
     void updateDisplayAspect(const uint8_t *rdram)
     {
         float aspect = g_liveFmvStreams != 0 ? movieFrameAspect(rdram) : 4.0f / 3.0f;
         if (g_liveFmvStreams == 0)
         {
-            uint32_t width = 0u;
-            float pixelAspect = 0.0f;
-            std::memcpy(&width, rdram + kDisplayMode, sizeof(width));
-            std::memcpy(&pixelAspect, rdram + kDisplayMode + 0x10u, sizeof(pixelAspect));
-            // 1 for a 4:3 TV, 0.75 for a 16:9 one, 0.75 / k at an ultrawide shape (ultrawide.h).
-            float tv = width != 0u ? pixelAspect * (640.0f / static_cast<float>(width)) * 0.93f : 1.0f;
-            // The PAL release in its 50 Hz mode (tvStandard 1 at 0x6CDD38, pal60 0 at 0x6CF658) draws its taller PAL
-            // pixels: a 4:3 picture's pixel aspect is 0.727934 at width 512, 0.846 by the measure above - under the
-            // 16:9 threshold. Measured against its own 4:3 instead. (European disc only: the USA one has no 50 Hz mode.)
-#if defined(TF_GAME_PAL)
-            uint32_t standard = 0u;
-            std::memcpy(&standard, rdram + 0x006CDD38u, sizeof(standard));
-            if (standard == 1u && rdram[0x006CF658u] == 0u)
-                tv /= 0.727934f * 1.25f * 0.93f;
-#endif
+            const float tv = displayPixelMeasure(rdram);
             // (TODO 282: narrower than 16:9 the widescreen mode's value goes up to the 4:3 TV's own - 0.75 / k, 1 at
             // 4:3 - so there it is told by the shape's own value, with the widescreen picture on)
             const float k = ultrawide::wideFactor();
@@ -6180,6 +6187,8 @@ namespace
     {
         nr::resetFrameTexturePolicy(); // also clears interframe microcode receipts/prefix and advances their epoch
         nr::captureStateLoaded(); // (TODO 406: the old timeline's capture and list position dropped)
+        forceWidescreenOption(rdram); // (the state's switch may be another shape's - the other play mode's, play_mode.h - as a save's: TODO 410)
+        ultrawide::stateLoaded(rdram, ps2_host_display::widescreenTv(), displayPixelMeasure(rdram)); // (and its picture's shape)
         g_statesSeen = runtime->eeScheduler().loadedStateCount();
         setPlace(placeInMemory(rdram), "a state loaded: from memory", runtime); // (TODO 341: the executor seen last is the session's before it)
         tuning::thawLoadedState(rdram); // (TODO 269: before the level's rate is read from its period below)
@@ -6220,6 +6229,25 @@ namespace
                 rdram[kCountFromFlipA] = 0u;
             }
             std::fprintf(stderr, "[tf] the level, made at %d frames a second, set up for the console's 30\n", madeAt);
+        }
+        else if (g_frameRate <= 30 && rdram[kHalfRate] == 0u && hqInMemory(rdram))
+        {
+            // (The PS2 mode reached from the PC's, play_mode.h) The same for a state made in the HQ at a PC rate: no level holds
+            // the rate, but the game's switches still say a field a frame, and at the console's rate the HQ ran twice as fast.
+            const uint32_t dropThreshold = 3u;
+            rdram[kHalfRate] = 1u;
+            rdram[kBetwixtMode] = 1u;
+            std::memcpy(rdram + kDropThreshold, &dropThreshold, sizeof(dropThreshold));
+            std::memcpy(rdram + kSoundFrameRate, rdram + kConsoleFrameRate, sizeof(float));
+            setViewFields(rdram, 0);
+            float console = 0.0f;
+            std::memcpy(&console, rdram + kConsoleFrameRate, sizeof(console));
+            const float target = console > 1.0f ? console * 0.5f : 29.97f;
+            std::memcpy(rdram + kGovernorTarget, &target, sizeof(target));
+            rdram[kWantTwoFields] = 1u;
+            rdram[kFramesOfTwoFields] = 1u;
+            rdram[kCountFromFlipA] = 0u;
+            std::fprintf(stderr, "[tf] the HQ, made at a PC rate, set up for the console's 30\n");
         }
         if (g_frameRate > 30)
         {
@@ -12028,7 +12056,7 @@ namespace
                 native_sound::stateLoaded(runtime.memory().getRDRAM()); // (its engine from the state's record)
                 iop_boot::stateLoaded(runtime); // (a state made with the other boot told; the IOP parked again)
                 sound_nodes::stateLoaded(); // (the console frames they owe: none, as in a game started with the state)
-                pc_settings_row::stateLoaded(); // (pages open before the load are not the state's: pc_settings_row.h)
+                pc_settings_row::stateLoaded(runtime.memory().getRDRAM()); // (pages open before the load are not the state's: pc_settings_row.h)
                 menu_fade_speed::stateLoaded(); // (the state's screens: their fade rates as made at this menu speed)
             });
         // (TODO 406) And before it: the native renderer's reads of guest memory finished, not overwritten under them.

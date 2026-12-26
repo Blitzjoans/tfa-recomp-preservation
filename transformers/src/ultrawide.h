@@ -44,6 +44,11 @@ namespace ultrawide
     float wideFactor();
     // Once a rendered frame, on the game thread: the 4/3 constant for the shape.
     void frame(uint8_t *rdram);
+    // A save state was loaded: its display mode's pixel aspect and the constant put at the game's own values, for its 16:9 picture
+    // (`wide`) or its 4:3 one. The game works the mode out at a level's start or at its own Widescreen row only, so a state made
+    // with the other choice - the other play mode's, play_mode.h - kept its shape until the next level. frame() then does this
+    // screen's shape. `measure`: how the mode's pixels measure on a 4:3 TV (1: its 4:3 mode, less: the wide one).
+    void stateLoaded(uint8_t *rdram, bool wide, float measure);
     // The settings panel's choice (F5, Graphics).
     void addSettings();
     // The HQ (hq_rate.cpp, each game frame): its scene at the game's own field of view - the Field of
