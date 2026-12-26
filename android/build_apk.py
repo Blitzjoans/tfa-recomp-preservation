@@ -129,10 +129,10 @@ def package(tools):
     run([tools / "jdk" / "bin" / "java.exe", "-cp", bt / "lib" / "d8.jar", "com.android.tools.r8.D8", "--release", "--min-api", MIN_API,
          "--lib", jar, "--output", work / "dex", work / "classes.jar"], env=env)
 
-    # put together (the library stored: Android maps it straight from the APK), aligned and signed
-    with zipfile.ZipFile(base, "a", zipfile.ZIP_DEFLATED) as z:
+    # put together (the library compressed, a third of its size: Android unpacks it when it installs), aligned and signed
+    with zipfile.ZipFile(base, "a", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         z.write(work / "dex" / "classes.dex", "classes.dex")
-        z.write(work / "lib" / "arm64-v8a" / "libmain.so", "lib/arm64-v8a/libmain.so", zipfile.ZIP_STORED)
+        z.write(work / "lib" / "arm64-v8a" / "libmain.so", "lib/arm64-v8a/libmain.so")
     aligned = work / "aligned.apk"
     run([bt / "zipalign.exe", "-f", "-P", "16", "4", base, aligned])
     key = BUILD / "debug.keystore"

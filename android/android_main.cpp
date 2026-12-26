@@ -33,6 +33,7 @@
 #include "runtime/ps2_android.h"
 #include "runtime/ps2_platform.h"
 
+std::string gpuReport(); // (gpu_check.cpp)
 extern int gameMain(int argc, char *argv[]) __asm__("main"); // (main.cpp's: C++ has no other way to name it)
 
 #if !defined(TF_ELF_NAME)
@@ -270,8 +271,8 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     if (!fs::exists(fs::path("game") / TF_ELF_NAME, ec))
     {
         message("Faltan los archivos del juego",
-                "Copia la carpeta \"game\" del PC (la del disco extraido, unos 4,2 GB) a:\n\n" + g_folder +
-                    "/game\n\nDebe quedar dentro el archivo " TF_ELF_NAME ". Despues vuelve a abrir la aplicacion.");
+                gpuReport() + "\n\nCopia la carpeta \"game\" del PC (el disco extraido, unos 4,2 GB) a:\n" + g_folder +
+                    "\nDebe quedar en ella game/" TF_ELF_NAME ". Despues vuelve a abrir la aplicacion.");
         leave(false);
     }
     setenv("TRANSFORMERS_GAME_DIR", (g_folder + "/game").c_str(), 1);
