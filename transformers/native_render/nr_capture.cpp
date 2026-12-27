@@ -7162,6 +7162,25 @@ namespace nr
             s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
             ps2_settings::add(s);
         }
+        // The smoke and the flash of a shot on a wall softened too (frame::softShots): the game's own look unless asked for.
+        {
+            ps2_settings::Setting s;
+            s.key = "TF_SOFT_SHOTS";
+            s.section = "Graphics";
+            s.label = "Smoke of shots on walls (native renderer)";
+            s.order = 58;
+            s.help = "Native renderer: the smoke and the flash of a shot that hits a wall. Original: the wall cuts them in a straight line, "
+                     "as on the console. Whole: they are seen in front of the wall. The mark the shot leaves is the same in both.";
+            s.choices = {{"0", "Original"}, {"1", "Whole"}};
+            s.defaultValue = "0";
+            s.apply = [](const std::string &value) {
+                frame::setSoftShots(value == "1");
+                return true;
+            };
+            s.available = []() { return ps2_settings::choice("TF_SOFT_PARTICLES") != "0"; };
+            s.unavailableHelp = "Turn it on first (the row above).";
+            ps2_settings::add(s);
+        }
         // (TODO 399) The distance haze (the game's depth fog) strength: the F1 slider, live. 100% = the console's; terrain and trees alike.
         {
             ps2_settings::Setting s;
@@ -7446,16 +7465,16 @@ namespace nr
             s.choices = {{"auto", "Auto"}, {"bilinear", "Bilinear"}, {"fsr1", "FSR 1"}};
             s.makeChoices = []() {
                 std::vector<ps2_settings::Choice> c = {{"auto", "Auto"}, {"bilinear", "Bilinear"}, {"fsr1", "FSR 1"}};
-                if (taa::sdkPresent() && !play_mode::deck()) // (a Steam Deck's chip: FSR 1, a tenth of its cost)
+                if (taa::sdkPresent())
                     c.push_back({"fsr", "FSR 3 / 4"});
                 else if (ps2_settings::choice("TF_NATIVE_UPSCALER") == "fsr") // (chosen elsewhere: what it does here)
                     c.push_back({"fsr", "FSR 3 / 4 (not here: FSR 1)"});
                 return c;
             };
             s.defaultValue = graphics_driver::defaultFor("TF_NATIVE_UPSCALER", "bilinear"); // (TODO 295: FSR 1 on built-in graphics)
-            if (taa::sdkPresent() && !play_mode::deck())
-                s.help += " FSR 3 / 4 (AMD FidelityFX, temporal: FSR 4 where the Radeon driver offers it - RX 7000 and 9000 - "
-                          "FSR 3.1 elsewhere): the sharpest picture from a render scale under 100%. At 100% it smooths edges (it "
+            if (taa::sdkPresent())
+                s.help += " FSR 3 / 4 (AMD FidelityFX, temporal: FSR 4 where AMD's library offers it - Radeon RX 6000 and later, the newest "
+                          "Ryzen - FSR 3.1 elsewhere): the sharpest picture from a render scale under 100%. At 100% it smooths edges (it "
                           "replaces Smooth edges); with FSR 3.1 distant trees shimmer at 100%, and there Bilinear with Smooth "
                           "edges is the steadier picture. Its presets are on the Render scale row (Native AA, Quality, Balanced, Performance, "
                           "Ultra Performance). Costs GPU time: for graphics cards, not built-in graphics (there FSR 1 is the "

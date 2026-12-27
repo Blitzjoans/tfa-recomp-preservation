@@ -5245,6 +5245,42 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    namespace
+    {
+        std::mutex g_nameMutex;
+        std::string g_name; // (the card the device was made on)
+
+        void noteAdapterName()
+        {
+#if defined(_WIN32)
+            IDXGIFactory4 *factory = nullptr;
+            IDXGIAdapter1 *adapter = nullptr;
+            if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+            {
+                factory->EnumAdapterByLuid(g.device->GetAdapterLuid(), IID_PPV_ARGS(&adapter));
+                factory->Release();
+            }
+            DXGI_ADAPTER_DESC1 desc{};
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)))
+            {
+                char name[256] = {};
+                WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
+                std::fprintf(stderr, "[native render] drawing on: %s\n", name);
+                std::lock_guard lock(g_nameMutex);
+                g_name = name;
+            }
+            if (adapter)
+                adapter->Release();
+#endif
+        }
+    }
+
+    std::string adapterName()
+    {
+        std::lock_guard lock(g_nameMutex);
+        return g_name;
+    }
+
     bool start()
     {
         if (g.device || g.failed)
@@ -5281,7 +5317,23 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
             release(dred);
         }
 #endif
-        if (const HRESULT made = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device)); FAILED(made))
+        IUnknown *asked = nullptr; // (the first card, unless a test names another: TF_D3D_ADAPTER=<n>, in DXGI's order)
+#if defined(_WIN32)
+        if (const char *n = std::getenv("TF_D3D_ADAPTER"); n && *n)
+        {
+            IDXGIFactory1 *factory = nullptr;
+            IDXGIAdapter1 *adapter = nullptr;
+            if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+            {
+                if (SUCCEEDED(factory->EnumAdapters1(static_cast<UINT>(std::atoi(n)), &adapter)))
+                    asked = adapter;
+                factory->Release();
+            }
+        }
+#endif
+        const HRESULT made = D3D12CreateDevice(asked, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device));
+        release(asked);
+        if (FAILED(made))
         {
             // (With the debug layer on, a fullscreen window's start makes the device fail with
             // DXGI_ERROR_DEVICE_RESET, 887a0007 - debug runs take PS2X_FULLSCREEN=0.)
@@ -5289,6 +5341,8 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                          debugging ? " - with the debug layer, run windowed (PS2X_FULLSCREEN=0)" : "");
             return false;
         }
+        nr::taa::noteDevice(g.device);
+        noteAdapterName();
         nr::taa::probe(g.device); // (TODO 299, TF_TAA_PROBE=1: the FidelityFX SDK on this device)
 #if defined(_WIN32)
         // (TODO 163, with TF_NATIVE_DRED) A watch on the device every 50 ms: a GPU fault the OpenGL driver ends the process
@@ -8536,6 +8590,7 @@ namespace nr
             void setSpeedupsForced(int on) override { d3d::setSpeedupsForced(on); }
             uint64_t largeImageBytes() override { return d3d::largeImageBytes(); }
             std::optional<uint64_t> adapterMemoryMB() override { return d3d::adapterMemoryMB(); }
+            std::string adapterName() override { return d3d::adapterName(); }
             uint64_t largeImageRoom(uint64_t budget) override { return d3d::largeImageRoom(budget); }
             double gpuPictureMs() override { return d3d::gpuPictureMs(); }
             double gpuExtraMs() override { return d3d::gpuExtraMs(); }

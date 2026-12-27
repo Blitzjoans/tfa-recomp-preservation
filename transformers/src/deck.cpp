@@ -4,6 +4,7 @@
 
 #include "play_mode.h"
 #include "../native_render/nr_frame.h"
+#include "../native_render/nr_taa.h"
 
 #include "runtime/ps2_host_display.h"
 #include "runtime/ps2_host_input.h"
@@ -42,6 +43,7 @@ namespace deck
         Screen g_screen;
         std::atomic<uint32_t> g_changes{0u};
         int g_share = 100; // (SteamOS upscaling: the window's share of the screen, percent; the window's thread)
+        bool g_started = false; // (the window's loop runs: what the renderer can do is known)
 
         bool same(const Screen &a, const Screen &b)
         {
@@ -196,14 +198,22 @@ namespace deck
             return width > 0 && height > 0;
         }
 
+        // The share in use: the whole screen while the game's own FSR 3 / 4 enlarges the picture (it goes first).
+        int shareNow()
+        {
+            const bool own = g_started ? nr::taa::upscalerOn() : variable("TF_NATIVE_UPSCALER") == "fsr";
+            return own ? 100 : g_share;
+        }
+
         void apply(const Screen &s)
         {
             int width = 0, height = 0;
             const bool own = s.internal && s.width > 0;
-            nr::frame::setWholeWindow(g_share < 100);
-            if ((own || g_share < 100) && fullSize(s, width, height))
+            const int share = shareNow();
+            nr::frame::setWholeWindow(share < 100);
+            if ((own || share < 100) && fullSize(s, width, height))
             {
-                part(g_share, width, height);
+                part(share, width, height);
                 ps2_host_display::setScreenSize(width, height);
             }
             else
@@ -280,8 +290,8 @@ namespace deck
         };
         s.choices = {{"0", "Off"}, {"77", "77%"}, {"67", "67%"}, {"59", "59%"}, {"50", "50%"}};
         s.defaultValue = "0";
-        s.available = []() { return play_mode::deck(); };
-        s.unavailableHelp = "Only in the Steam Deck mode.";
+        s.available = []() { return play_mode::deck() && !nr::taa::upscalerOn(); };
+        s.unavailableHelp = "Not needed: the game's own FSR 3 / 4 is on and goes first.";
         s.apply = [](const std::string &value)
         {
             if (!play_mode::deck())
@@ -299,7 +309,7 @@ namespace deck
             return false;
         width = GetScreenWidth();
         height = GetScreenHeight();
-        return g_share < 100 && width < toWidth && height < toHeight;
+        return shareNow() < 100 && width < toWidth && height < toHeight;
     }
 
     std::string suggestedSize()
@@ -342,6 +352,7 @@ namespace deck
     {
         if (!play_mode::deck())
             return;
+        g_started = true;
         static uint32_t seen = 0u;
         static std::chrono::steady_clock::time_point next{};
         static int width = 0, height = 0;

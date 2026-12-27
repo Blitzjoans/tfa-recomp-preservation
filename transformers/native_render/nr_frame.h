@@ -161,6 +161,22 @@ namespace nr::frame
     inline std::atomic<float> g_softParticles{-1.0f};
     inline float softParticles() { return strengthOf(g_softParticles, "TF_SOFT_PARTICLES", 20000.0f, 1000000.0f); }
     inline void setSoftParticles(float r) { g_softParticles.store(std::clamp(r, 0.0f, 1000000.0f), std::memory_order_relaxed); }
+    // The same for the smoke and the flash of a shot on a wall (nr_frame.cpp's spriteForward), which the wall cuts in a straight
+    // line on the console and here: off by default, so a shot looks as it always did. TF_SOFT_SHOTS=1, or the F1 row, live.
+    inline std::atomic<int> g_softShots{-1};
+    inline bool softShots()
+    {
+        int v = g_softShots.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            const char *e = std::getenv("TF_SOFT_SHOTS");
+            int expected = -1;
+            g_softShots.compare_exchange_strong(expected, e && *e == '1' ? 1 : 0);
+            v = g_softShots.load(std::memory_order_relaxed);
+        }
+        return v == 1;
+    }
+    inline void setSoftShots(bool on) { g_softShots.store(on ? 1 : 0, std::memory_order_relaxed); }
     inline void setFogStrength(float s) { g_fogStrength.store(std::clamp(s, 0.0f, 1.5f), std::memory_order_relaxed); }
     inline void setBloomStrength(float s) { g_bloomStrength.store(std::clamp(s, 0.0f, 2.0f), std::memory_order_relaxed); }
     inline void setToneStrength(float s) { g_toneStrength.store(std::clamp(s, 0.0f, 1.0f), std::memory_order_relaxed); }

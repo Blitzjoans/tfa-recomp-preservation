@@ -158,6 +158,8 @@ namespace nr
         // The graphics card's video memory, MB (Direct3D 12: its adapter's dedicated memory; Vulkan: its largest
         // device-local heap); 0: none known; nothing: not known yet (the device's GPU not chosen yet).
         virtual std::optional<uint64_t> adapterMemoryMB() = 0;
+        // The graphics card's name; "" while it is not known.
+        virtual std::string adapterName() { return {}; }
         // (Issue #20) The large images' budget of the shared rules held to what the card has room for now (Direct3D 12:
         // no more than Windows lets us have on it, less the rest of ours and a margin; TF_HIRES_BUDGET_WINDOWS=0 off).
         // As it is by default (Vulkan).

@@ -75,6 +75,7 @@ namespace play_mode
                   {"TF_NATIVE_AA", "0"},
                   {"PS2X_GPU_MSAA", "0"},
                   {"TF_SOFT_PARTICLES", "0"},
+                  {"TF_SOFT_SHOTS", "0"},
                   {"TF_MOTION_TRAILS", "original"},
                   {"TF_SUN_SAMPLES", "0"},
                   {"TF_POOL_GROW", "1"},
@@ -149,7 +150,7 @@ namespace play_mode
             "TF_GRASS_DISTANCE", "TF_TERRAIN_DETAIL", "TF_ENEMY_DETAIL", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES",
             "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN", "TF_FPS_CAP", "TF_FRAME_RATE", "TF_FPS_LOCK",
             "TF_FRAME_PACING", "TF_NATIVE_BLOOM", "TF_NATIVE_BLOOM_STRENGTH", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
-            "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES",
+            "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS",
             "TF_FOG_STRENGTH"};
 
         enum class Mode { Pc, Ps2, Deck };

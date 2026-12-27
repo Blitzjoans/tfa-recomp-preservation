@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -46,6 +48,24 @@ namespace nr::taa
     namespace
     {
         std::atomic<bool> g_failed{false};
+        std::mutex g_tellMutex; // (what F1 is told: g_offer, g_running, g_device)
+        Offer g_offer;
+        std::string g_running;
+        void *g_device = nullptr;
+    }
+
+    bool failed() { return g_failed.load(std::memory_order_relaxed); }
+
+    std::string running()
+    {
+        std::lock_guard lock(g_tellMutex);
+        return failed() ? std::string() : g_running;
+    }
+
+    void noteDevice(void *device)
+    {
+        std::lock_guard lock(g_tellMutex);
+        g_device = device;
     }
 
     bool sdkPresent()
@@ -137,6 +157,82 @@ namespace nr::taa
             }();
             return loaded ? &functions : nullptr;
         }
+    }
+
+    namespace
+    {
+        // The library's answer, guarded: it is asked from the menu, and nothing it does there may end the game.
+        bool askVersions(const ffxFunctions *f, void *device, uint64_t &count, const char **names, uint64_t *ids)
+        {
+            __try
+            {
+                ffxQueryDescGetVersions versions{};
+                versions.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+                versions.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+                versions.device = device;
+                uint64_t there = 0;
+                versions.outputCount = &there;
+                if (f->Query(nullptr, &versions.header) != FFX_API_RETURN_OK)
+                    return false;
+                there = there > count ? count : there;
+                versions.versionIds = ids;
+                versions.versionNames = names;
+                if (f->Query(nullptr, &versions.header) != FFX_API_RETURN_OK)
+                    return false;
+                count = there;
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return false;
+            }
+        }
+
+        void askOnce(void *device)
+        {
+            Offer found;
+            found.state = Offer::State::NoAnswer;
+            const char *names[16] = {};
+            uint64_t ids[16] = {}, count = 16;
+            if (const ffxFunctions *f = sdk(); f && askVersions(f, device, count, names, ids))
+            {
+                found.state = Offer::State::Known;
+                // (the newest first; the ones a driver brings have a star at the end)
+                std::string all;
+                for (uint64_t i = 0; i < count; ++i)
+                {
+                    const std::string name = names[i] ? names[i] : "";
+                    all += (all.empty() ? "" : ", ") + name;
+                    const size_t digit = name.find_first_of("0123456789");
+                    if (digit == std::string::npos)
+                        continue;
+                    std::string *to = name[digit] == '4' ? &found.fsr4 : name[digit] == '3' ? &found.fsr3 : nullptr;
+                    if (to && to->empty())
+                        *to = name.substr(digit);
+                }
+                std::fprintf(stderr, "[taa] AMD's library offers on this graphics card: %s\n", all.empty() ? "nothing" : all.c_str());
+            }
+            else
+                std::fprintf(stderr, "[taa] AMD's library did not say what it offers on this graphics card\n");
+            std::lock_guard lock(g_tellMutex);
+            g_offer = found;
+        }
+    }
+
+    Offer offer()
+    {
+        if (backend().presentsWindow())
+            return {Offer::State::Vulkan, {}, {}};
+        if (!sdkPresent())
+            return {Offer::State::NoFiles, {}, {}};
+        std::lock_guard lock(g_tellMutex);
+        static bool asked = false;
+        if (!asked && g_device)
+        {
+            asked = true;
+            std::thread(askOnce, g_device).detach();
+        }
+        return g_offer;
     }
 
     void probe(void *device)
@@ -279,6 +375,10 @@ namespace nr::taa
             ffxQueryGetProviderVersion provider{};
             provider.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
             f->Query(&context, &provider.header);
+            {
+                std::lock_guard lock(g_tellMutex);
+                g_running = provider.versionName ? provider.versionName : "?";
+            }
             std::fprintf(stderr, "[taa] temporal upscaler: %s, %ux%u -> %ux%u%s (room to %ux%u); depth near %.4g far %.4g%s, fov %.1f deg, %.4g m a unit\n",
                          provider.versionName ? provider.versionName : "?", renderWidth, renderHeight, outputWidth, outputHeight,
                          renderWidth == outputWidth ? " (native AA)" : "", madeOW, madeOH, camera.nearZ, camera.farZ, camera.infinite ? " (infinite)" : "",
@@ -339,6 +439,7 @@ namespace nr::taa
         return done == FFX_API_RETURN_OK;
     }
 #else
+    Offer offer() { return {backend().presentsWindow() ? Offer::State::Vulkan : Offer::State::NoFiles, {}, {}}; }
     void probe(void *) {}
     bool upscale(void *, void *, void *, void *, void *, void *, void *, unsigned, unsigned, unsigned, unsigned, float, float, float, bool, float, float, float,
                  const Camera &)

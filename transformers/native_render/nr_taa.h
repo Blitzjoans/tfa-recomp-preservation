@@ -10,6 +10,7 @@
 //                         x, green the y, in clip space times <scale>; 1 = 20). The poses' matching runs for every frame.
 
 #include <cstdint>
+#include <string>
 
 namespace nr::taa
 {
@@ -24,6 +25,27 @@ namespace nr::taa
     bool sdkPresent();
     // The upscaler could not run on this device (no context, a dispatch refused): off from the next frame.
     void markFailed();
+    // What F1's Resolution says of FSR 3 / 4. The versions AMD's library offers on this graphics card are asked of the library
+    // itself, once, on a thread of its own, the first time they are wanted.
+    struct Offer
+    {
+        enum class State
+        {
+            Vulkan,   // (the library's files beside the game are Direct3D 12's)
+            NoFiles,  // the DLLs are not beside the game
+            Asking,   // no answer yet
+            Known,    // fsr4 / fsr3: the newest version of each on this card, "" for none
+            NoAnswer  // the library could not be asked
+        } state = State::Asking;
+        std::string fsr4, fsr3;
+    };
+    Offer offer();
+    // The version at work ("3.1.6"); "" while none is (off, nothing drawn yet, or it could not run).
+    std::string running();
+    // FSR 3 / 4 was chosen and could not run (markFailed).
+    bool failed();
+    // The renderer's device (an ID3D12Device), for offer().
+    void noteDevice(void *device);
     // The scene's camera as FSR wants it, fitted from the game's own projection each frame (nr_frame.cpp): the depth target
     // holds 16 x depthScale x z / w of each draw's matrix, linear in 1 / w - near and far in w's units, the vertical field of
     // view, w's units in metres (1 PS2 unit = 1 m). Defaults: no fit yet.

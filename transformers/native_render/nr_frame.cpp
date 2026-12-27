@@ -4401,10 +4401,10 @@ namespace nr::frame
                 }
                 // (TODO 351 b) Soft particles: a particle draw that tests the depth and does not write it reads the scene's depth in its
                 // shader like the fog's pass does (the read-only view), and fades near the surface behind it.
-                // An effect's sprite (the smoke and the flash of a shot on a wall) as well: spriteForward.
+                // An effect's sprite (the smoke and the flash of a shot on a wall) as well where the player asks for it: spriteForward.
                 const bool mayBeSoft = softParticles() > 0.0f && !fog && !tg.main && tgDepth && draw.mesh &&
                                        ((pass.test >> 16) & 1u) != 0u && ((pass.zbuf >> 32) & 1u) != 0u;
-                const float forward = mayBeSoft && !draw.mesh->particle ? spriteForward(draw, pass) * std::min(softParticles() / 20000.0f, 2.0f) : 0.0f;
+                const float forward = mayBeSoft && softShots() && !draw.mesh->particle ? spriteForward(draw, pass) * std::min(softParticles() / 20000.0f, 2.0f) : 0.0f;
                 const bool soft = mayBeSoft && (draw.mesh->particle || forward > 0.0f);
                 const float softRange = forward > 0.0f ? forward : softParticles();
                 const bool readsDepth = fog || soft;

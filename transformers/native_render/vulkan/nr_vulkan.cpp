@@ -4323,6 +4323,10 @@ namespace nr::vulkan
                 const int64_t mb = g_memoryMB.load(std::memory_order_acquire);
                 return mb < 0 ? std::nullopt : std::optional<uint64_t>(static_cast<uint64_t>(mb));
             }
+            std::string adapterName() override
+            {
+                return g_memoryMB.load(std::memory_order_acquire) < 0 ? std::string() : std::string(g.props.deviceName);
+            }
 
             double gpuPictureMs() override { return g_gpuPictureMs.load(std::memory_order_relaxed); }
             double gpuExtraMs() override { return 0.0; }

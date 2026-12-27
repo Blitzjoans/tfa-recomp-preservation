@@ -36,6 +36,8 @@
 #include "updates.h"
 #include "renderer_choice.h"
 #include "nr_frame.h"   // (Resolution's "Ahora" line: the size the picture is drawn at and shown at)
+#include "nr_backend.h" // (the graphics card's name)
+#include "nr_taa.h"     // (what FSR 3 / 4 can do here)
 #include "nr_install.h" // (nr_core S12: the menu shot's twin of the core's window)
 
 #include "ps2_runtime.h"
@@ -61,6 +63,7 @@
 #include <mutex>
 #include <sstream>
 #include <chrono>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -2339,7 +2342,7 @@ namespace mod_menu
                     port("TF_FOREST_TRUNK_PICTURES", "1"), port("TF_TRUNK_SOFT", "0"), port("TF_FOREST_TRUNK_LEAVES", "0"),
                     port("TF_NEAR_TREES", "fade"), port("TF_SMOOTH_TEXTURES", ""), port("TF_NATIVE_BLOOM", "0"),
                     port("TF_NATIVE_BLOOM_STRENGTH", "1.5"), port("TF_FOG_STRENGTH", "1"), port("TF_MOTION_TRAILS", "smooth"),
-                    port("TF_SOFT_PARTICLES", "20000"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
+                    port("TF_SOFT_PARTICLES", "20000"), port("TF_SOFT_SHOTS", "0"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
                     port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0")};
             }();
             return list;
@@ -2634,7 +2637,7 @@ namespace mod_menu
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
             "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
             "TF_DECK_UPSCALE", "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
-            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
             "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
@@ -2749,6 +2752,69 @@ namespace mod_menu
             ImGui::PopTextWrapPos();
         }
 
+        // Which FSR this device can use, each with its reason, and which one is the better here. FSR 4 and 3.1: as AMD's own
+        // library answers for the graphics card (nr_taa.h), not from a list of cards kept here.
+        void fsrHere(bool temporal)
+        {
+            using menu_text::fill;
+            using State = nr::taa::Offer::State;
+            const nr::taa::Offer offer = nr::taa::offer();
+            const std::string card = nr::backend().adapterName();
+            const bool builtIn = graphics_driver::lowEnd();
+            const bool offered = offer.state == State::Known && !(offer.fsr4.empty() && offer.fsr3.empty());
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            if (card.empty())
+                say::wrapped("What this device can use:");
+            else
+                ImGui::TextWrapped("%s", fill("What {0} can use:", {card}).c_str());
+            const auto line = [](bool yes, const std::string &text)
+            { ImGui::TextColored(yes ? ImVec4(0.55f, 0.85f, 0.55f, 1.0f) : ImVec4(0.62f, 0.62f, 0.66f, 1.0f), "%s", text.c_str()); };
+            switch (offer.state)
+            {
+            case State::Known:
+                line(!offer.fsr4.empty(), offer.fsr4.empty() ? fill("FSR 4: no. AMD's library does not offer it on this graphics card.", {})
+                                                             : fill("FSR 4: yes, version {0}. The sharpest.", {offer.fsr4}));
+                line(!offer.fsr3.empty(), offer.fsr3.empty()   ? fill("FSR 3.1: no. AMD's library does not offer it on this graphics card.", {})
+                                          : offer.fsr4.empty() ? fill("FSR 3.1: yes, version {0}.", {offer.fsr3})
+                                                               : fill("FSR 3.1: yes, version {0}, but FSR 4 goes first.", {offer.fsr3}));
+                break;
+            case State::Vulkan:
+#if defined(__ANDROID__)
+                line(false, fill("FSR 3 / 4: not in the Android version.", {}));
+#else
+                line(false, fill("FSR 3 / 4: no. This is the Vulkan version of the game, and FSR 3 / 4 is only in the Direct3D 12 one.", {}));
+#endif
+                break;
+            case State::NoFiles:
+                line(false, fill("FSR 3 / 4: no. AMD's two files (amd_fidelityfx) are not next to the game.", {}));
+                break;
+            case State::NoAnswer:
+                line(false, fill("FSR 3 / 4: not known. AMD's library does not answer on this graphics card.", {}));
+                break;
+            case State::Asking:
+                line(false, fill("FSR 3 / 4: asking AMD's library...", {}));
+                break;
+            }
+            line(true, fill("FSR 1: yes, on any graphics card. The lightest.", {}));
+            if (play_mode::deck())
+                line(!temporal, temporal ? fill("SteamOS's FSR: not needed. The game's own FSR 3 / 4 goes first.", {})
+                                         : fill("SteamOS's FSR: yes, as another way (SteamOS upscaling, below).", {}));
+            const char *best = nullptr;
+            if (builtIn)
+                best = (offered ? "Best here: FSR 1. FSR 3 / 4 smooths the edges more, but on built-in graphics it takes about as much work as it saves."
+                                     : "Best here: FSR 1.");
+            else
+                best = (offered ? "Best here: Render scale at 100% while the game runs smoothly. If it does not, FSR 3 / 4 with Render scale on Quality."
+                                     : "Best here: Render scale at 100% while the game runs smoothly. If it does not, FSR 1.");
+            ImGui::TextWrapped("%s", fill(best, {}).c_str());
+            if (offered && ps2_settings::choice("TF_NATIVE_UPSCALER") != "fsr")
+            {
+                if (menu_style::button(offer.fsr4.empty() ? "Use FSR 3.1 (Quality)" : "Use FSR 4 (Quality)"))
+                    apply(Option{"", {{"TF_NATIVE_UPSCALER", "fsr", {}}, {"TF_NATIVE_RENDER_SCALE", "67", {}}}});
+            }
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        }
+
         // What the three rows under it come to: the size the picture is drawn at now, the size it is shown at and what
         // enlarges it - FSR 1 only has work when the first is the smaller - and why a row has no effect.
         void resolutionNow()
@@ -2761,6 +2827,7 @@ namespace mod_menu
             using menu_text::fill;
             int width = 0, height = 0, toWidth = 0, toHeight = 0;
             const bool steam = deck::steamUpscales(width, height, toWidth, toHeight);
+            const std::string running = nr::taa::running();
             ImGui::PushTextWrapPos(0.0f);
             if (steam)
                 ImGui::TextColored(kNoteColour, "%s", fill("Now: drawn at {0}, and SteamOS enlarges the whole picture to {1}.",
@@ -2769,8 +2836,16 @@ namespace mod_menu
             {
                 const std::string from = sizeText(s.width, s.height), to = sizeText(s.toWidth, s.toHeight);
                 std::string line;
-                if (temporal)
+                if (temporal && running.empty()) // (nothing drawn with it yet)
                     line = fill("Now: FSR 3 / 4 is on. Drawn at {0}% and shown at {1}.", {std::to_string(scale), to});
+                else if (temporal && scale >= 100)
+                    line = fill("Now: the game's own FSR {0} is on and smooths the edges. Drawn at {1}, the whole screen.", {running, to});
+                else if (temporal)
+                {
+                    const float ratio = nr::frame::renderRatio(scale);
+                    line = fill("Now: the game's own FSR {0} is on. Drawn at {1} and shown at {2}.",
+                                {running, sizeText(static_cast<int>(std::lround(s.width * ratio)), static_cast<int>(std::lround(s.height * ratio))), to});
+                }
                 else if (!nr::frame::enlarges(static_cast<float>(s.width), static_cast<float>(s.height), static_cast<float>(s.toWidth), static_cast<float>(s.toHeight)))
                     line = fill("Now: drawn at {0}, the whole screen. FSR is not needed.", {from});
                 else
@@ -2778,6 +2853,10 @@ namespace mod_menu
                                        : "Now: drawn at {0} and stretched to {1} without FSR.", {from, to});
                 ImGui::TextColored(kNoteColour, "%s", line.c_str());
             }
+            const char *asked = std::getenv("TF_NATIVE_UPSCALER"); // (as this run started: a new choice waits for a restart)
+            if (!temporal && !steam && asked && std::strcmp(asked, "fsr") == 0)
+                say::disabled("FSR 3 / 4 is chosen but could not start here: the game's FSR 1 takes its place.");
+            fsrHere(temporal);
             if (steam)
                 say::disabled("Render scale, Horizontal resolution and Upscaler wait meanwhile: the picture would be enlarged twice.");
             else if (temporal)
@@ -2792,6 +2871,8 @@ namespace mod_menu
                 if (steam)
                     say::disabled("FSR in Steam's performance overlay: for it to read ON, press the ... button (Steam's quick menu) > Performance > "
                                   "Scaling Filter > FSR. With another filter SteamOS enlarges it without FSR, and it reads OFF.");
+                else if (temporal)
+                    say::disabled("FSR in Steam's performance overlay: OFF is normal here. It does not count the game's own FSR.");
                 else
                 {
                     ImGui::TextDisabled("%s", fill("FSR in Steam's performance overlay: OFF is normal here. It tells of SteamOS's own FSR, which has "
@@ -3071,6 +3152,7 @@ namespace mod_menu
                 keyRow("TF_NATIVE_BLOOM_STRENGTH");
                 keyRow("TF_MOTION_TRAILS");
                 keyRow("TF_SOFT_PARTICLES");
+                keyRow("TF_SOFT_SHOTS");
                 keyRow("TF_NATIVE_TONEMAP");
                 keyRow("TF_NATIVE_TONE_STRENGTH");
                 keyRow("TF_NATIVE_CLARITY");
