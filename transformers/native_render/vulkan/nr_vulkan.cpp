@@ -393,7 +393,7 @@ namespace nr::vulkan
             bool copyTimed[kSlots] = {};
             bool picTimed[kSlots] = {};
             // ---- figures ----
-            uint64_t presented = 0, notPresented = 0;
+            uint64_t presented = 0, notPresented = 0, noWindowPicture = 0; // (the last: frames drawn with no window picture free)
             Clock::time_point since{};
         };
         State g;
@@ -3125,6 +3125,8 @@ namespace nr::vulkan
                         windowPicture = t.index;
                         windowValue = vk::window::nextValue();
                     }
+                    else
+                        ++g.noWindowPicture;
                 }
                 // The picture into the window: the swapchain's next image, the picture fitted into it (bars black).
                 uint32_t imageIndex = 0;
@@ -3181,13 +3183,18 @@ namespace nr::vulkan
                     vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &toHost, 0, nullptr, 0, nullptr);
                 }
                 g.recording = false;
-                if (!ok(vkEndCommandBuffer(c), "vkEndCommandBuffer"))
+                const auto notSubmitted = [windowPicture]() {
+                    if (windowPicture >= 0)
+                        vk::window::released(windowPicture, 0u);
                     return false;
+                };
+                if (!ok(vkEndCommandBuffer(c), "vkEndCommandBuffer"))
+                    return notSubmitted();
                 if (g.ringGpu.buffer)
                     copyRings(s);
                 const bool uploads = g.upBegun[s];
                 if (uploads && !ok(vkEndCommandBuffer(g.upCmd[s]), "vkEndCommandBuffer (uploads)"))
-                    return false;
+                    return notSubmitted();
                 g.upBegun[s] = false;
                 // b1: the picture's constants - the first picture's (the extra moment pictures, TF_POSES: milestone 4), its
                 // camera's turn written into them just before the submit (PictureOut::beforeSubmit).
@@ -3231,7 +3238,7 @@ namespace nr::vulkan
                 {
                     std::lock_guard<std::mutex> q(vk::window::queueMutex());
                     if (!ok(vkQueueSubmit(g.queue, 1, &si, g.fence[s]), "vkQueueSubmit"))
-                        return false;
+                        return notSubmitted();
                 }
                 if (windowPicture >= 0)
                 {
@@ -3253,7 +3260,7 @@ namespace nr::vulkan
                         }
                         pacer().submit(windowValue, moment, [windowPicture, windowValue, has3D, tick, dueNs](int64_t readyNs) {
                             vk::window::published(windowPicture, windowValue, has3D, tick, dueNs, readyNs);
-                        });
+                        }, [windowPicture, windowValue]() { vk::window::released(windowPicture, windowValue); });
                     }
                     else
                         vk::window::published(windowPicture, windowValue, has3D, tick, dueNs, 0);
@@ -3297,13 +3304,14 @@ namespace nr::vulkan
                 {
                     if (vk::window::on())
                         vk::window::takeCounts(g.presented, g.notPresented); // (the game's window's presents)
-                    std::fprintf(stderr, "[vulkan] %.1f pictures a second shown in its window (%llu not shown) over %.0f s; last frame %llu draws, "
+                    std::fprintf(stderr, "[vulkan] %.1f pictures a second shown in its window (%llu not shown, %llu with no window picture free) over %.0f s; last frame %llu draws, "
                                          "%llu descriptor sets bound (%llu made, %zu kept), %zu pipelines; slots read as white %llu, targets moved to be read %llu\n",
-                                 static_cast<double>(g.presented) / seconds, static_cast<unsigned long long>(g.notPresented), seconds,
+                                 static_cast<double>(g.presented) / seconds, static_cast<unsigned long long>(g.notPresented),
+                                 static_cast<unsigned long long>(g.noWindowPicture), seconds,
                                  static_cast<unsigned long long>(g.drawsThisFrame), static_cast<unsigned long long>(g.setChangesThisFrame),
                                  static_cast<unsigned long long>(g.setsThisFrame), g.sets.size(), g.pipelines.size(),
                                  static_cast<unsigned long long>(g.staleSlots), static_cast<unsigned long long>(g.movedForRead));
-                    g.presented = g.notPresented = 0;
+                    g.presented = g.notPresented = g.noWindowPicture = 0;
                     g.since = Clock::now();
                 }
                 return true;

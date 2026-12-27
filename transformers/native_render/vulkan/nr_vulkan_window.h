@@ -76,6 +76,10 @@ namespace nr::vk::window
     // the window from now on. `dueNs` (its frame's moment), `readyNs` (the GPU seen done; 0: now) and `has3D` for the
     // pacing log.
     void published(int index, uint64_t value, bool has3D, uint64_t tick, int64_t dueNs, int64_t readyNs);
+    // Not handed over after all: left out by the pacer for the frame rate cap (its `value` passed), or its frame not submitted
+    // (value 0) - free again. Without it a left-out picture stays held for good, and after a few of them the window has
+    // pictures for every other frame only.
+    void released(int index, uint64_t value);
     // The next value to signal (the render thread's own count).
     uint64_t nextValue();
 

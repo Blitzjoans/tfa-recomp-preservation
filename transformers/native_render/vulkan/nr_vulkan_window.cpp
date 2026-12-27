@@ -16,6 +16,7 @@ namespace nr::vk::window
     void deviceGone() {}
     bool takeFree(uint32_t, uint32_t, VkFormat, Target &) { return false; }
     void published(int, uint64_t, bool, uint64_t, int64_t, int64_t) {}
+    void released(int, uint64_t) {}
     uint64_t nextValue() { return 0u; }
     bool latest(unsigned int &, int &, int &, uint64_t &, bool &, uint64_t &, int64_t &, int64_t &) { return false; }
     bool upscale(unsigned int, const float[4], int, int, float, bool, unsigned int &) { return false; }
@@ -1479,6 +1480,20 @@ namespace nr::vk::window
             s.lastNs = p.readyNs;
         }
         s.picCv.notify_all();
+    }
+
+    void released(int index, uint64_t value)
+    {
+        State &s = S();
+        std::lock_guard<std::mutex> lock(s.picMutex);
+        if (index < 0 || index >= kPictures)
+            return;
+        Picture &p = s.pics[index];
+        p.pending = false;
+        if (value)
+            p.value = value;
+        else
+            p.layout = VK_IMAGE_LAYOUT_UNDEFINED; // (its copy never ran)
     }
 
     bool latest(unsigned int &texture, int &width, int &height, uint64_t &serial, bool &has3D, uint64_t &tick, int64_t &dueNs, int64_t &readyNs)
