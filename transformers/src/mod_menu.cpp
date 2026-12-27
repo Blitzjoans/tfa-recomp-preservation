@@ -3,6 +3,7 @@
 #include "mod_menu.h"
 #include "game_menu_list.h"
 #include "pc_settings_row.h"
+#include "deck.h"
 #include "play_mode.h"
 #include "pad_look.h"
 
@@ -33,6 +34,7 @@
 #include "state_manager.h"
 #include "updates.h"
 #include "renderer_choice.h"
+#include "nr_frame.h"   // (Resolution's "Ahora" line: the size the picture is drawn at and shown at)
 #include "nr_install.h" // (nr_core S12: the menu shot's twin of the core's window)
 
 #include "ps2_runtime.h"
@@ -2525,12 +2527,42 @@ namespace mod_menu
                     {"High", {{"PS2X_GPU_AA", "1", {}}, {"PS2X_GPU_MSAA", "8", {}}}}};
         }
 
+        const ImVec4 kNoteColour(0.55f, 0.75f, 1.0f, 1.0f); // (what is so now, as hdInUse says it)
+
+        // The name of a screen's shape between `before` and `after` ("" for one without a name of its own).
+        std::string shapeName(int width, int height, const char *before, const char *after)
+        {
+            if (width <= 0 || height <= 0)
+                return "";
+            const float shape = static_cast<float>(width) / static_cast<float>(height);
+            static constexpr std::pair<float, const char *> kShapes[] = {{4.0f / 3.0f, "4:3"}, {1.6f, "16:10"}, {16.0f / 9.0f, "16:9"}, {64.0f / 27.0f, "21:9"}, {43.0f / 18.0f, "21:9"}};
+            for (const auto &[ratio, name] : kShapes)
+                if (std::fabs(shape - ratio) < 0.012f)
+                    return before + std::string(name) + after;
+            return "";
+        }
+
         std::vector<Option> aspectRatios()
         {
             const auto wide = [](const char *label, const char *aspect)
             { return Option{label, {{"PS2X_WIDESCREEN", "1", {}}, {"TF_ASPECT", aspect, {}}}}; };
-            return {{"4:3", {{"PS2X_WIDESCREEN", "0", {}}}}, wide("16:9", "16:9"), wide("21:9", "21:9"), wide("Match screen", "screen"),
+            return {{"4:3", {{"PS2X_WIDESCREEN", "0", {}}}}, wide("16:10", "16:10"), wide("16:9", "16:9"), wide("21:9", "21:9"),
+                    wide(("Match screen" + shapeName(GetScreenWidth(), GetScreenHeight(), " (", ")")).c_str(), "screen"),
                     wide("Ultrawide 2.4:1", "2.4")};
+        }
+
+        // The Steam Deck mode's screen, in place of the rows that choose one: the mode does it by itself.
+        void deckScreen()
+        {
+            if (g_list)
+                return;
+            const int w = GetScreenWidth(), h = GetScreenHeight();
+            const std::string size = std::to_string(w) + " \xC3\x97 " + std::to_string(h) + shapeName(w, h, ", ", "");
+            const deck::Screen s = deck::screen();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(kNoteColour, "%s", ((s.internal ? "Pantalla de la Steam Deck: " : s.known ? "Monitor o tele: " : "Pantalla: ") + size).c_str());
+            ImGui::TextDisabled("La resoluci\xC3\xB3n y la pantalla completa se ponen solas, y cambian al conectar o quitar un monitor.");
+            ImGui::PopTextWrapPos();
         }
 
         std::vector<Option> buttonPrompts()
@@ -2577,7 +2609,7 @@ namespace mod_menu
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
             "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
             "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
-            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_LANDING_DUST", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
             "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
@@ -2611,8 +2643,13 @@ namespace mod_menu
         void pageDisplay()
         {
             pageHeading("Screen");
-            keyRow("PS2X_FULLSCREEN");
-            keyRow("PS2X_MONITOR");
+            if (play_mode::deck())
+                deckScreen();
+            else
+            {
+                keyRow("PS2X_FULLSCREEN");
+                keyRow("PS2X_MONITOR");
+            }
             mergedRow("aspect", "Aspect ratio", "The shape of the picture. Wider shows more at the sides.", aspectRatios(), false);
             keyRow("TF_SCREEN_SHAPE"); // (TODO 341: the menus' and the movies' shape - start_screens.cpp)
             keyRow("TF_FOV");
@@ -2687,6 +2724,38 @@ namespace mod_menu
             ImGui::PopTextWrapPos();
         }
 
+        // What the three rows under it come to: the size the picture is drawn at now, the size it is shown at and what
+        // enlarges it - FSR 1 only has work when the first is the smaller - and why a row has no effect.
+        void resolutionNow()
+        {
+            if (g_list || ps2_settings::value("TF_RENDERER") != "native")
+                return;
+            const nr::frame::Shown s = nr::frame::shown();
+            const int scale = nr::frame::renderScale(), across = nr::frame::horizontalScale();
+            const bool temporal = nr::taa::upscalerOn();
+            const auto size = [](int w, int h) { return std::to_string(w) + " \xC3\x97 " + std::to_string(h); };
+            ImGui::PushTextWrapPos(0.0f);
+            if (s.width > 0 && s.toWidth > 0)
+            {
+                std::string line;
+                if (temporal)
+                    line = "Ahora: FSR 3 / 4 encendido. Se dibuja al " + std::to_string(scale) + " % y se ve a " + size(s.toWidth, s.toHeight) + ".";
+                else if (!nr::frame::enlarges(static_cast<float>(s.width), static_cast<float>(s.height), static_cast<float>(s.toWidth), static_cast<float>(s.toHeight)))
+                    line = "Ahora: se dibuja a " + size(s.width, s.height) + ", toda la pantalla. FSR no hace falta.";
+                else
+                    line = "Ahora: se dibuja a " + size(s.width, s.height) + (s.fsr1 ? " y FSR 1 lo ampl\xC3\xAD" "a a " : " y se estira sin FSR a ") +
+                           size(s.toWidth, s.toHeight) + ".";
+                ImGui::TextColored(kNoteColour, "%s", line.c_str());
+            }
+            if (temporal)
+                ImGui::TextDisabled("Horizontal resolution no se puede cambiar con FSR 3 / 4: pon Upscaler en FSR 1.");
+            else if (across < 100 && across >= scale)
+                ImGui::TextDisabled("Horizontal resolution (%d %%) no a\xC3\xB1" "ade nada mientras Render scale est\xC3\xA9 en %d %%.", across, scale);
+            if (play_mode::deck())
+                ImGui::TextDisabled("El indicador FSR del panel de Steam es otro, el de la consola: aqu\xC3\xAD lo normal es que salga apagado.");
+            ImGui::PopTextWrapPos();
+        }
+
         void pageGraphics()
         {
             // (in the order of a PC game's menu: the preset, then resolution, distance, vegetation, textures, edges, effects, and
@@ -2698,6 +2767,7 @@ namespace mod_menu
             if (advanced("graphics-renderer"))
                 keyRow("TF_RENDERER");
             advancedEnd();
+            resolutionNow();
             keyRow("TF_NATIVE_RENDER_SCALE");
             keyRow("TF_NATIVE_SCALE_X");
             keyRow("TF_NATIVE_UPSCALER");
@@ -2952,6 +3022,7 @@ namespace mod_menu
                 keyRow("TF_NATIVE_BLOOM_STRENGTH");
                 keyRow("TF_MOTION_TRAILS");
                 keyRow("TF_SOFT_PARTICLES");
+                keyRow("TF_LANDING_DUST");
                 keyRow("TF_NATIVE_TONEMAP");
                 keyRow("TF_NATIVE_TONE_STRENGTH");
                 keyRow("TF_NATIVE_CLARITY");
@@ -3445,6 +3516,7 @@ namespace mod_menu
         bool g_navEnter = false; // a page just entered: its focus reset inside its window
         bool g_holdBlock = false; // closed with a pad button: the game's input stays blocked until it is let go
         menu_style::NavInput g_navIn;
+        bool g_restartWaits = false, g_restartOffered = false, g_restartFocus = false; // (the Restart button and the pad's focus)
 
         struct MenuPad
         {
@@ -3621,7 +3693,10 @@ namespace mod_menu
             if (ImGui::GetCurrentContext())
             {
                 const ImGuiIO &io = ImGui::GetIO();
-                if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                // (a Steam Deck's trackpads move the mouse at the lightest touch, and the next press then only showed the
+                // focus again: a row that would not change. There a click takes the menu from the controller, not a move.)
+                const bool moved = (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) && !deck::isDeck() && !play_mode::deck();
+                if (moved || ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     g_navPad = false;
             }
             if (anyPress(in) && !g_navPad)
@@ -3684,7 +3759,7 @@ namespace mod_menu
                     g_navShowAll = true;
                 else if (in.down)
                     stepPage(1);
-                if (in.confirm)
+                if (in.confirm || in.right) // (the page is to the right of the tabs)
                 {
                     g_navLevel = 1;
                     g_navEnter = true;
@@ -3989,9 +4064,19 @@ namespace mod_menu
                 // gives the focus back to the row that made it appear.
                 static bool restartWas = false;
                 const bool restartNow = (anyPending() || hd_progress::readyToRestart()) && !ps2_settings::restarting() && !g_modRestarting;
-                if (restartNow && !restartWas && g_navPad && g_navLevel == 1)
+                // (Not after Left / Right: they go through a row's choices, and the first that asks for a restart would end the
+                // walk - Low to High goes by Medium. Leaving the page then goes to the button first: below, at navEnd.)
+                if (restartNow && !restartWas)
+                    g_restartOffered = false;
+                const bool stepped = g_navIn.left || g_navIn.right;
+                if (restartNow && g_navPad && g_navLevel == 1 && ((!restartWas && !stepped) || g_restartFocus))
+                {
                     navFocusNext();
+                    g_restartOffered = true;
+                }
+                g_restartFocus = false;
                 restartWas = restartNow;
+                g_restartWaits = restartNow && restartShown;
             }
             if (restartShown)
             {
@@ -4069,7 +4154,12 @@ namespace mod_menu
                 dl->AddText(f.text, size * 0.75f, ImVec2(pad, bottom + size * 2.2f), colour("amber"), g_modRestartError.c_str());
             ext::restartGame(false); // (an extension's restart dialog, while it is open: port_ext.h)
             if (navEnd()) // (Circle in the page, nothing held: back to the tabs)
-                g_navLevel = 0;
+            {
+                if (g_restartWaits && !g_restartOffered)
+                    g_restartFocus = true;
+                else
+                    g_navLevel = 0;
+            }
             ImGui::End();
         }
 #endif

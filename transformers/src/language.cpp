@@ -296,6 +296,15 @@ namespace language
         }
     }
 
+    uint32_t current()
+    {
+#if defined(TF_GAME_PAL)
+        return wanted();
+#else
+        return 1u;
+#endif
+    }
+
     void addSettings()
     {
 #if defined(TF_GAME_PAL)

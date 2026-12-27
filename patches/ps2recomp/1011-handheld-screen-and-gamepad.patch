@@ -1,0 +1,252 @@
+Subject: [PATCH] A handheld's own screen size, and its gamepad before its trackpads
+
+ps2_host_display::setScreenSize: borderless full screen at a size the game knows better than the system says (Proton in a
+Steam Deck's Gaming Mode names the size Steam gave the game, not its 1280x800 screen), a window of that size without a
+frame; setFullScreenExact: no extra row. The window is placed again when either changes, and put back when something else
+resized it. ps2_host_input::setHandheld: a mouse that moves (a trackpad under a finger) is not the device used last, and
+the gamepad's look is Xbox's. Nothing changes unless a game calls them.
+
+diff --git a/ps2xRuntime/include/runtime/ps2_host_display.h b/ps2xRuntime/include/runtime/ps2_host_display.h
+index f4164c8..57f7f16 100644
+--- a/ps2xRuntime/include/runtime/ps2_host_display.h
++++ b/ps2xRuntime/include/runtime/ps2_host_display.h
+@@ -236,6 +236,19 @@ namespace ps2_host_display
+     // for a window on the 144 Hz one. The period is the screen's mode's (144 Hz, exactly as
+     // Windows has it), the vertical blanks only where in it the refreshes fall.
+     void setWindow(void *nativeHandle);
++    // (patch 1011) The screen's own size, where the system tells the game another: Proton in a Steam Deck's Gaming Mode names
++    // the size Steam gave the game (1920x1080, say) and not its 1280x800 screen. Borderless full screen is then a window of
++    // this size at the screen's corner, which gamescope shows pixel for pixel. 0, 0 (the default): the system's word. Any
++    // thread; a full screen window follows at its next picture.
++    void setScreenSize(int width, int height);
++    bool screenSize(int &width, int &height); // false: the system's word
++    // Borderless full screen at the screen's exact size, not a row taller (under gamescope the extra row is scaled away: a
++    // softer picture). PS2X_FULLSCREEN_EXACT, when set, still says so itself.
++    void setFullScreenExact(bool exact);
++    bool fullScreenExact();
++    // Whether the full screen window is to be placed again: true once after setScreenSize or placeFullScreenAgain.
++    void placeFullScreenAgain();
++    bool takePlaceFullScreen();
+     // Whether the screen refreshes when pictures come rather than on a clock of its own: variable
+     // refresh (FreeSync, G-Sync), seen in its vertical blanks - they do not keep to the mode's
+     // period. Its refreshes then follow the game's pictures, so nothing here follows them: the
+diff --git a/ps2xRuntime/include/runtime/ps2_host_input.h b/ps2xRuntime/include/runtime/ps2_host_input.h
+index a4febf2..ad6b419 100644
+--- a/ps2xRuntime/include/runtime/ps2_host_input.h
++++ b/ps2xRuntime/include/runtime/ps2_host_input.h
+@@ -100,6 +100,14 @@ namespace ps2_host_input
+         Gamepad
+     };
+     Device lastDevice();
++    // (patch 1011) A handheld PC with the controller built in (a Steam Deck), where a finger on a trackpad is a mouse that
++    // moves and Steam's own layouts send keys: MouseIgnored - the mouse never makes the keyboard the device used last;
++    // GamepadOnly - nothing does, the gamepad is always the one used. In both the controller's look is Xbox's until a real
++    // one is seen, and never the 360 pad's (what Steam's virtual pad calls itself). Nothing changes in what they do in the
++    // game. No (the default) elsewhere. Any thread.
++    enum class Handheld { No, MouseIgnored, GamepadOnly };
++    void setHandheld(Handheld handheld);
++    Handheld handheld();
+     enum class PadStyle { PlayStation, Xbox };
+     // Unknown and Steam Input virtual pads use Xbox labels. Native Sony bypasses this test.
+     inline PadStyle padStyleForName(const char *name)
+diff --git a/ps2xRuntime/src/lib/gs/gs_gpu.cpp b/ps2xRuntime/src/lib/gs/gs_gpu.cpp
+index 1b412ba..2ee575d 100644
+--- a/ps2xRuntime/src/lib/gs/gs_gpu.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_gpu.cpp
+@@ -370,7 +370,9 @@ bool ps2_gpu::createContext()
+     else
+     {
+         const int monitor = GetCurrentMonitor();
+-        const double width = GetMonitorWidth(monitor), height = GetMonitorHeight(monitor);
++        int ownWidth = 0, ownHeight = 0;
++        const bool own = ps2_host_display::screenSize(ownWidth, ownHeight); // (patch 1011: the screen's own size, where known)
++        const double width = own ? ownWidth : GetMonitorWidth(monitor), height = own ? ownHeight : GetMonitorHeight(monitor);
+         const auto nearest = [](double v) { return static_cast<int>(std::ceil(v - 0.5)); }; // (halfway: down)
+         scaleY = nearest(height / 448.0);
+         scaleX = ps2_host_display::widescreenTv() ? nearest(std::min(width, height * 16.0 / 9.0) / 512.0) : scaleY;
+diff --git a/ps2xRuntime/src/lib/ps2_host_display.cpp b/ps2xRuntime/src/lib/ps2_host_display.cpp
+index 6f8efb1..3f02cdb 100644
+--- a/ps2xRuntime/src/lib/ps2_host_display.cpp
++++ b/ps2xRuntime/src/lib/ps2_host_display.cpp
+@@ -976,6 +976,33 @@ namespace ps2_host_display
+         return vblankPeriod();
+     }
+ 
++    // (patch 1011: ps2_host_display.h)
++    namespace
++    {
++        std::atomic<uint32_t> g_ownScreen{0u}; // (width << 16 | height; 0: none given)
++        std::atomic<bool> g_fullScreenExact{false}, g_placeAgain{false};
++    }
++    void setScreenSize(int width, int height)
++    {
++        const bool given = width > 0 && height > 0 && width < 65536 && height < 65536;
++        const uint32_t size = given ? static_cast<uint32_t>(width) << 16 | static_cast<uint32_t>(height) : 0u;
++        if (g_ownScreen.exchange(size, std::memory_order_relaxed) != size)
++            g_placeAgain.store(true, std::memory_order_relaxed);
++    }
++    bool screenSize(int &width, int &height)
++    {
++        const uint32_t size = g_ownScreen.load(std::memory_order_relaxed);
++        if (size == 0u)
++            return false;
++        width = static_cast<int>(size >> 16);
++        height = static_cast<int>(size & 0xFFFFu);
++        return true;
++    }
++    void setFullScreenExact(bool exact) { g_fullScreenExact.store(exact, std::memory_order_relaxed); }
++    bool fullScreenExact() { return g_fullScreenExact.load(std::memory_order_relaxed); }
++    void placeFullScreenAgain() { g_placeAgain.store(true, std::memory_order_relaxed); }
++    bool takePlaceFullScreen() { return g_placeAgain.exchange(false, std::memory_order_relaxed); }
++
+     void setWindow(void *nativeHandle)
+     {
+ #if defined(_WIN32)
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index e5571bb..4d04563 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -677,8 +677,23 @@ namespace ps2_host_input
+ 
+     PadStyle lastPadStyle() { return g_padStyle.load(std::memory_order_relaxed); }
+ 
++    // (patch 1011: ps2_host_input.h)
++    namespace
++    {
++        std::atomic<Handheld> g_handheld{Handheld::No};
++    }
++    void setHandheld(Handheld handheld)
++    {
++        g_handheld.store(handheld, std::memory_order_relaxed);
++        if (handheld != Handheld::No && g_lastDevice.load(std::memory_order_relaxed) < 0)
++            g_padStyle.store(PadStyle::Xbox, std::memory_order_relaxed);
++    }
++    Handheld handheld() { return g_handheld.load(std::memory_order_relaxed); }
++
+     Device lastDevice()
+     {
++        if (handheld() == Handheld::GamepadOnly)
++            return Device::Gamepad;
+         const int d = g_lastDevice.load(std::memory_order_relaxed);
+         if (d >= 0)
+             return static_cast<Device>(d);
+@@ -1235,10 +1250,14 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         {
+             rx = mouseX;
+             ry = mouseY;
+-            keyboardUsed = true;
++            keyboardUsed = keyboardUsed || ps2_host_input::handheld() == ps2_host_input::Handheld::No; // (patch 1011)
+         }
+     }
+ 
++    // (patch 1011) A handheld's trackpads are a mouse that is always there: not the device the player uses.
++    if (ps2_host_input::handheld() == ps2_host_input::Handheld::GamepadOnly)
++        keyboardUsed = false;
++
+     // The last device used: a key this read wins over a gamepad held from before only when the
+     // gamepad is idle (both at once: the gamepad, which the player is more likely holding).
+     if (gamepadConnected && (gamepadUsed || g_lastDevice.load(std::memory_order_relaxed) < 0))
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index b49ffc2..955e925 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -73,8 +73,31 @@ static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x
+ // bottom is not seen. With the DXGI swap chain (ps2_host_present.h) full screen is the screen's
+ // exact size: its flips do not hold GL back. PS2X_FULLSCREEN_EXACT=1: the screen's size; 0: a
+ // pixel taller.
++//
++// (patch 1011) Where the screen's own size is known better than the system's word (ps2_host_display::setScreenSize), the
++// window is made that size without its frame, and never the system's size first: a window that covers what the system calls
++// the screen is marked full screen, and gamescope then gives it that size itself.
++static bool g_ownSizeFull = false;
+ static void setFullScreen(bool on)
+ {
++    int ownWidth = 0, ownHeight = 0;
++    if (on && ps2_host_display::screenSize(ownWidth, ownHeight))
++    {
++        const Vector2 origin = GetMonitorPosition(GetCurrentMonitor());
++        if (IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE))
++            ToggleBorderlessWindowed();
++        if (!IsWindowState(FLAG_WINDOW_UNDECORATED))
++            SetWindowState(FLAG_WINDOW_UNDECORATED);
++        SetWindowSize(ownWidth, ownHeight);
++        SetWindowPosition(static_cast<int>(origin.x), static_cast<int>(origin.y));
++        g_ownSizeFull = true;
++        return;
++    }
++    if (g_ownSizeFull)
++    {
++        g_ownSizeFull = false;
++        ClearWindowState(FLAG_WINDOW_UNDECORATED);
++    }
+     if (on != IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE))
+         ToggleBorderlessWindowed();
+     // raylib's borderless window is also made always-on-top (GLFW_FLOATING): Alt+Tab then brought
+@@ -83,18 +106,43 @@ static void setFullScreen(bool on)
+     if (on && IsWindowState(FLAG_WINDOW_TOPMOST))
+         ClearWindowState(FLAG_WINDOW_TOPMOST);
+     static const char *exactEnv = std::getenv("PS2X_FULLSCREEN_EXACT");
+-    const bool exact = (exactEnv && *exactEnv) ? *exactEnv != '0' : ps2_host_present::active();
+-    if (on && !exact)
++    const bool asked = ps2_host_display::fullScreenExact(); // (patch 1011)
++    const bool exact = (exactEnv && *exactEnv) ? *exactEnv != '0' : ps2_host_present::active() || asked;
++    if (on && (!exact || asked))
+     {
+         const int monitor = GetCurrentMonitor();
+-        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor) + 1);
++        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor) + (exact ? 0 : 1));
+     }
+ }
+ 
++// (patch 1011) Every picture: the full screen window placed again when the screen changed (a Steam Deck put in its dock),
++// and a window of the screen's own size that something else resized put back, a few times at most.
++static int g_displayMode = 0;
++static void keepFullScreen()
++{
++    const bool again = ps2_host_display::takePlaceFullScreen();
++    if (g_displayMode != 1)
++        return;
++    static int since = 0, tries = 0;
++    int width = 0, height = 0;
++    const bool off = g_ownSizeFull && ps2_host_display::screenSize(width, height) &&
++                     (GetScreenWidth() != width || GetScreenHeight() != height);
++    since = off ? since + 1 : 0;
++    if (!again && (since < 60 || tries >= 5))
++        return;
++    if (again)
++        tries = 0;
++    else
++        ++tries;
++    since = 0;
++    std::cerr << "[window] full screen placed again: " << (again ? "the screen changed" : "the window had another size") << ", "
++              << GetScreenWidth() << "x" << GetScreenHeight() << " before" << std::endl;
++    setFullScreen(true);
++}
++
+ // PS2X_FULLSCREEN: 0 a window, 1 borderless full screen (above), 2 exclusive full screen (the
+ // screen given to the game at its own resolution, as games of the time had it; the window is
+ // restored as it was when it leaves). F11 switches between a window and the full screen last used.
+-static int g_displayMode = 0;
+ static int g_lastFullMode = 1;
+ 
+ // (TODO 282) Exclusive full screen at the screen's exact size. The window was sized to the screen while it still had
+@@ -3923,6 +3971,7 @@ void PS2Runtime::run()
+             PollInputEvents();
+         }
+         ps2_host_input::updateFromWindow();
++        keepFullScreen(); // (patch 1011)
+ 
+         if (IsKeyPressed(KEY_F3))
+         {
+diff --git a/ps2xRuntime/src/lib/ps2_xinput_rumble.cpp b/ps2xRuntime/src/lib/ps2_xinput_rumble.cpp
+index 602bd9b..138d695 100644
+--- a/ps2xRuntime/src/lib/ps2_xinput_rumble.cpp
++++ b/ps2xRuntime/src/lib/ps2_xinput_rumble.cpp
+@@ -460,5 +460,6 @@ namespace ps2x::xinput
+ 
+ namespace ps2_host_input
+ {
+-    bool xbox360Pads() { return ps2x::xinput::g_pads360.load(std::memory_order_relaxed); }
++    // (patch 1011: Steam's virtual pad on a handheld names itself a 360 pad: the Xbox buttons as they are now)
++    bool xbox360Pads() { return handheld() == Handheld::No && ps2x::xinput::g_pads360.load(std::memory_order_relaxed); }
+ }

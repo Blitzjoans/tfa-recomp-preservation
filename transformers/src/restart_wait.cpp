@@ -8,7 +8,9 @@
 #include <tlhelp32.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cwchar>
+#include <string>
 #include <vector>
 
 void tfHoldExitWatchdog(); // (profiler.cpp: the watchdog that ends a process 5 s after the stop request is told to leave this one)
@@ -50,35 +52,119 @@ static bool launcherTracksTheProcess()
     return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
 }
 
-void restart_wait::wait()
+// The processes `parent` started from this program, still running: the game, started again.
+static std::vector<HANDLE> gamesStartedBy(DWORD parent, DWORD access)
 {
-    if (!launcherTracksTheProcess())
-        return;
+    std::vector<HANDLE> children;
     wchar_t path[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0u)
-        return;
+        return children;
     const wchar_t *slash = std::wcsrchr(path, L'\\');
     const wchar_t *name = slash ? slash + 1 : path;
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0u);
     if (snapshot == INVALID_HANDLE_VALUE)
-        return;
-    // The processes this one started from this program: the game, started again.
-    std::vector<HANDLE> children;
+        return children;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
-    const DWORD me = GetCurrentProcessId();
     for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
     {
-        if (entry.th32ParentProcessID != me || entry.th32ProcessID == me || _wcsicmp(entry.szExeFile, name) != 0)
+        if (entry.th32ParentProcessID != parent || entry.th32ProcessID == parent || entry.th32ProcessID == GetCurrentProcessId() ||
+            _wcsicmp(entry.szExeFile, name) != 0)
             continue;
-        if (const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, entry.th32ProcessID))
+        if (const HANDLE process = OpenProcess(access, FALSE, entry.th32ProcessID))
             children.push_back(process);
         if (children.size() >= MAXIMUM_WAIT_OBJECTS)
             break;
     }
     CloseHandle(snapshot);
+    return children;
+}
+
+// The keeper this process was started by, or by whose game it was: there and running this program.
+static bool keptByAnother()
+{
+    wchar_t value[16] = {};
+    if (GetEnvironmentVariableW(L"TF_RESTART_KEEPER", value, 16) == 0u)
+        return false;
+    const DWORD id = std::wcstoul(value, nullptr, 10);
+    if (id == 0u || id == GetCurrentProcessId())
+        return false;
+    const HANDLE keeper = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!keeper)
+        return false;
+    wchar_t mine[MAX_PATH] = {}, its[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    const bool there = WaitForSingleObject(keeper, 0u) == WAIT_TIMEOUT && GetModuleFileNameW(nullptr, mine, MAX_PATH) != 0u &&
+                       QueryFullProcessImageNameW(keeper, 0u, its, &size) && _wcsicmp(mine, its) == 0;
+    CloseHandle(keeper);
+    return there;
+}
+
+bool restart_wait::keep(int &code)
+{
+    if (!launcherTracksTheProcess())
+        return false;
+    wchar_t value[16] = {};
+    if (GetEnvironmentVariableW(L"TF_RESTART_KEEPER", value, 16) != 0u && std::wcscmp(value, L"0") == 0)
+        return false;
+    if (keptByAnother())
+        return false;
+    std::swprintf(value, 16, L"%lu", GetCurrentProcessId());
+    SetEnvironmentVariableW(L"TF_RESTART_KEEPER", value);
+    const std::wstring line = GetCommandLineW();
+    std::vector<wchar_t> command(line.begin(), line.end());
+    command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    GetStartupInfoW(&startup); // (its output where this one's goes, its window as this one's was asked for)
+    startup.lpReserved = nullptr;
+    startup.cbReserved2 = 0;
+    startup.lpReserved2 = nullptr;
+    startup.dwFlags |= STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, 0u, nullptr, nullptr, &startup, &process))
+    {
+        SetEnvironmentVariableW(L"TF_RESTART_KEEPER", nullptr); // (this process is the game then, as without a keeper)
+        return false;
+    }
+    CloseHandle(process.hThread);
+    // The game, then the one it started again before it ended (found by its parent: an ended process keeps its number for as
+    // long as a handle to it is open).
+    HANDLE game = process.hProcess;
+    DWORD id = process.dwProcessId;
+    for (;;)
+    {
+        WaitForSingleObject(game, INFINITE);
+        DWORD ended = 0u;
+        GetExitCodeProcess(game, &ended);
+        code = static_cast<int>(ended);
+        const std::vector<HANDLE> next = gamesStartedBy(id, SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION);
+        CloseHandle(game);
+        if (next.empty())
+            return true;
+        game = next.back();
+        id = GetProcessId(game);
+        for (size_t i = 0; i + 1u < next.size(); ++i)
+            CloseHandle(next[i]);
+    }
+}
+
+void restart_wait::wait()
+{
+    if (!launcherTracksTheProcess())
+        return;
+    const std::vector<HANDLE> children = gamesStartedBy(GetCurrentProcessId(), SYNCHRONIZE);
     if (children.empty())
         return;
+    if (keptByAnother())
+    {
+        std::fprintf(stderr, "[restart] the game started again: this one ends, the keeper holds the launcher's place\n");
+        std::fflush(stderr);
+        return;
+    }
     tfHoldExitWatchdog();
     std::fprintf(stderr, "[restart] the game started again (%zu process): this one waits for it to end, so the launcher keeps its place\n",
                  children.size());
@@ -95,5 +181,6 @@ void restart_wait::wait()
     TerminateProcess(GetCurrentProcess(), 0u);
 }
 #else
+bool restart_wait::keep(int &) { return false; }
 void restart_wait::wait() {}
 #endif

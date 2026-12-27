@@ -262,12 +262,21 @@ namespace nr::frame
         g_scaleAuto.store(0, std::memory_order_relaxed); // (the player's choice: no dynamic scale from now on)
         g_floorWaived.store(false, std::memory_order_relaxed);
     }
-    // The dynamic scale again after a scale of the player's (F1: Render scale's Auto, the preset's reset): as it starts.
+    // The dynamic scale again after a scale of the player's (F1: Render scale's Auto, the preset's reset): as it starts - 67%,
+    // or what TF_DYNAMIC_SCALE_START says (the Steam Deck's 100%: graphics_driver.cpp).
+    inline int autoScaleStart()
+    {
+        static const int start = [] {
+            const char *e = std::getenv("TF_DYNAMIC_SCALE_START");
+            return e && *e ? std::clamp(std::atoi(e), 50, 100) : 67;
+        }();
+        return start;
+    }
     inline void setRenderScaleToAuto()
     {
         g_minLines.store(480, std::memory_order_relaxed);
         g_floorWaived.store(false, std::memory_order_relaxed);
-        g_renderScale.store(67, std::memory_order_relaxed);
+        g_renderScale.store(autoScaleStart(), std::memory_order_relaxed);
         g_scaleAuto.store(1, std::memory_order_relaxed);
     }
     // (TF_NATIVE_SCALE_X, the F1 setting "Horizontal resolution", live, 25..100, default 100) The most of the window's width the
@@ -386,6 +395,27 @@ namespace nr::frame
     inline bool enlarges(float srcW, float srcH, float w, float h)
     {
         return w > srcW * 0.99f && h > srcH * 0.99f && (w > srcW * 1.01f || h > srcH * 1.01f);
+    }
+    // What the window did with the last picture (nr_present.cpp's fsr::draw; the F1 menu's Resolution says it): drawn at
+    // width x height, shown at toWidth x toHeight, enlarged by FSR 1 or by the plain stretch.
+    struct Shown
+    {
+        int width = 0, height = 0, toWidth = 0, toHeight = 0;
+        bool fsr1 = false;
+    };
+    inline std::atomic<uint64_t> g_shownSizes{0u};
+    inline std::atomic<bool> g_shownFsr{false};
+    inline void noteShown(float w, float h, float toW, float toH, bool fsr1)
+    {
+        const auto part = [](float v) { return static_cast<uint64_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 65535)); };
+        g_shownSizes.store(part(w) << 48 | part(h) << 32 | part(toW) << 16 | part(toH), std::memory_order_relaxed);
+        g_shownFsr.store(fsr1, std::memory_order_relaxed);
+    }
+    inline Shown shown()
+    {
+        const uint64_t v = g_shownSizes.load(std::memory_order_relaxed);
+        return {static_cast<int>(v >> 48), static_cast<int>(v >> 32 & 0xFFFFu), static_cast<int>(v >> 16 & 0xFFFFu), static_cast<int>(v & 0xFFFFu),
+                g_shownFsr.load(std::memory_order_relaxed)};
     }
     // The size FSR 1 draws at for a destination of dstW x dstH: the destination itself, or held to upscaleLines() (same
     // shape). False when the held size would not enlarge the source by more than 1 % in either direction - then FSR is not worth

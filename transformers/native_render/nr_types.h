@@ -64,6 +64,7 @@ namespace nr
         bool primitive = false;  // a microcode primitive's (vlMicrocodePrimitive: sprites the device builds itself), this frame's
         bool ocean = false;      // the FFT ocean's grid patch (vlxWaterEffect: its packet read from the list), this frame's
         bool devicePrimitive = false; // (TODO 295) the render device's own primitive's strips (slot 29), this frame's
+        bool effect = false; // a primitive the game builds as it draws (emitPrimitivePieces: an effect's quads), this frame's
         uint32_t type = 0; // the batches' type (docs/RENDERER.md: 3 ST colour position, 4 ST normal position, ...)
         uint32_t prim = 0;  // the strips' GS PRIM, context 1's tag: bit 6 ABE (blending), bit 5 FGE (fog)
         uint32_t prim2 = 0; // context 2's tag (the lit meshes' base pass)

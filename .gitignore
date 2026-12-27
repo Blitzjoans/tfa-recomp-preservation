@@ -47,6 +47,7 @@ settings.ini
 settings.ini.bak*
 # (the PS2 mode's settings and the mode last played: transformers/src/play_mode.cpp)
 settings_ps2.ini*
+settings_deck.ini*
 play_mode.txt
 
 # The renderer's compiled shaders, written while playing (an update would otherwise take them for

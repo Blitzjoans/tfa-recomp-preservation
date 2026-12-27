@@ -4630,6 +4630,7 @@ namespace nr
             for (PrimitivePiece &piece : pieces)
             {
                 piece.mesh->id = g_nextId++;
+                piece.mesh->effect = true;
                 trackUpTo(rdram, piece.end);
                 g_packetEnd = piece.end;
                 Draw d;
@@ -7361,7 +7362,9 @@ namespace nr
                 s.help += " With the Upscaler on FSR 3 / 4, its presets: Native AA (FSR's edge smoothing at the window's resolution), "
                           "Quality, Balanced, Performance and Ultra Performance (drawn at 67%, 58%, 50% and 33% and brought up "
                           "to the window by FSR).";
-            s.defaultValue = graphics_driver::defaultFor("TF_NATIVE_RENDER_SCALE", "100"); // (TODO 295: 67% on built-in graphics)
+            // (TODO 295: Auto on built-in graphics. Not the percentage it starts at: a value that is the default leaves
+            // settings.ini, and a 67% the player had chosen was Auto again at the next start.)
+            s.defaultValue = graphics_driver::lowEnd() ? "auto" : "100";
             s.apply = [](const std::string &value) {
                 if (value == "auto")
                 {
@@ -7443,14 +7446,14 @@ namespace nr
             s.choices = {{"auto", "Auto"}, {"bilinear", "Bilinear"}, {"fsr1", "FSR 1"}};
             s.makeChoices = []() {
                 std::vector<ps2_settings::Choice> c = {{"auto", "Auto"}, {"bilinear", "Bilinear"}, {"fsr1", "FSR 1"}};
-                if (taa::sdkPresent())
+                if (taa::sdkPresent() && !play_mode::deck()) // (a Steam Deck's chip: FSR 1, a tenth of its cost)
                     c.push_back({"fsr", "FSR 3 / 4"});
                 else if (ps2_settings::choice("TF_NATIVE_UPSCALER") == "fsr") // (chosen elsewhere: what it does here)
                     c.push_back({"fsr", "FSR 3 / 4 (not here: FSR 1)"});
                 return c;
             };
             s.defaultValue = graphics_driver::defaultFor("TF_NATIVE_UPSCALER", "bilinear"); // (TODO 295: FSR 1 on built-in graphics)
-            if (taa::sdkPresent())
+            if (taa::sdkPresent() && !play_mode::deck())
                 s.help += " FSR 3 / 4 (AMD FidelityFX, temporal: FSR 4 where the Radeon driver offers it - RX 7000 and 9000 - "
                           "FSR 3.1 elsewhere): the sharpest picture from a render scale under 100%. At 100% it smooths edges (it "
                           "replaces Smooth edges); with FSR 3.1 distant trees shimmer at 100%, and there Bilinear with Smooth "

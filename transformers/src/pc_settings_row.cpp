@@ -32,6 +32,7 @@
 #include <utility>
 #include <vector>
 #include "game_version.h" // (TF_GA: the code addresses that differ in the PAL release)
+#include "language.h"
 
 namespace pc_settings_row
 {
@@ -380,6 +381,29 @@ namespace pc_settings_row
                 return false;
             const uint8_t *p = getConstMemPtr(rdram, chars);
             return p && std::memcmp(p, text, length + 1u) == 0;
+        }
+
+        // The Start menu's QUIT GAME and its question in the game's language: all around them is the game's own text, which has
+        // five. (A key stays the English text's: a save state made in one language is read in any. The bytes are the game's
+        // font's, Windows-1252.)
+        const std::string *inTheGamesLanguage(const std::string *text)
+        {
+            struct Word
+            {
+                std::string in[5]; // (by the console's number less one: English, French, Spanish, German, Italian)
+            };
+            static const Word words[] = {
+                {{"QUIT GAME", "QUITTER LE JEU", "SALIR DEL JUEGO", "SPIEL BEENDEN", "ESCI DAL GIOCO"}},
+                {{"QUIT GAME?", "QUITTER LE JEU ?", "\xBFSALIR DEL JUEGO?", "SPIEL BEENDEN?", "USCIRE DAL GIOCO?"}},
+                {{"Yes", "Oui", "S\xED", "Ja", "S\xEC"}},
+                {{"No", "Non", "No", "Nein", "No"}},
+            };
+            const uint32_t l = language::current();
+            if (text && l >= 2u && l <= 5u)
+                for (const Word &w : words)
+                    if (w.in[0] == *text)
+                        return &w.in[l - 1u];
+            return text;
         }
 
         // The text of one of our keys ("PC" and eight hex digits), or null.
@@ -2569,7 +2593,7 @@ namespace pc_settings_row
             }
             // (With the pages off a key is ours only in a state made with them on, for the frames until cleanInput has it away.)
             const uint32_t result = getRegU32(ctx, 4), key = getRegU32(ctx, 5);
-            const std::string *text = (g_on || g_clean) && inRam(key) && inRam(result) ? ourText(rdram, key) : nullptr;
+            const std::string *text = (g_on || g_clean) && inRam(key) && inRam(result) ? inTheGamesLanguage(ourText(rdram, key)) : nullptr;
             const uint32_t frame = sp - kFrameSize;
             uint8_t *p = text && inRam(frame) ? getMemPtr(rdram, frame) : nullptr;
             if (!p || text->size() > kMaxText)

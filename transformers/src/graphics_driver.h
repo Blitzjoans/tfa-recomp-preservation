@@ -22,6 +22,8 @@ namespace graphics_driver
     // ... and those values put in place at the start for every one of them settings.ini (or the environment) does not set,
     // so what reads them sees them. Once the player picks a value it is kept in settings.ini as any other choice.
     void applyLowEndDefaults();
+    // main(), first of all: what applyLowEndDefaults set for the game this one was started again by, taken back.
+    void forgetInherited();
     // The card in a line for the HD texture tools (hd_textures\.gpu.json: card, its memory, low end or not).
     void writeGpuFile(const std::string &hdDir);
     // The warning for the F1 menu ("" when the driver is not known to be too old).

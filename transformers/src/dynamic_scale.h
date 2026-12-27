@@ -9,6 +9,11 @@
 // drawing waits for it (canGiveWay). A render scale the player sets (the F1 setting, settings.ini,
 // TF_NATIVE_RENDER_SCALE) turns it off for good. TF_DYNAMIC_SCALE=0 / 1 says so for tests. The F1 row shows
 // "Auto (now N%)" while it runs.
+//
+// On a Steam Deck (play_mode::deck) it starts at 100% of the screen - its own has 1280x800 pixels - and has finer steps: 100,
+// 90, 80, 72, 67, 60, 54, 50%. There the cost follows the pixels (measured on a chip like the Deck's: 11.4 ms at 100%, 5.8
+// at 67% with 60% of the pixels; 22.9 at 1920x1080 with twice them), so a step goes straight to the largest size whose cost,
+// worked out from the one drawn now, fits.
 
 namespace dynamic_scale
 {

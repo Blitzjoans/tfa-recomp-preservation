@@ -24,6 +24,7 @@
 #include "nr_backend.h"
 #include "nr_install.h"
 #include "menu_mouse.h"
+#include "deck.h"
 #include "play_mode.h"
 #include "playrec.h"
 #include "start_screens.h"
@@ -157,7 +158,7 @@ namespace
     // (PS2X_WIDESCREEN) 16:9. PS2X_WINDOW and full screen are left alone.
     void sizeWindowForScreen()
     {
-        if (std::getenv("PS2X_WINDOW") || IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE))
+        if (std::getenv("PS2X_WINDOW") || IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) || play_mode::deck())
             return;
         const int monitor = GetCurrentMonitor();
         const int height = std::max(480, GetMonitorHeight(monitor) * 2 / 3);
@@ -343,6 +344,9 @@ void androidLeave(); // (android/android_main.cpp)
 
 int main(int argc, char *argv[])
 {
+    // (under Steam or Proton: this process only keeps the launcher's place, and the game is the next one - restart_wait.h)
+    if (int code = 0; !(argc >= 2 && std::strcmp(argv[1], "--bake-shaders") == 0) && restart_wait::keep(code))
+        return code;
     // (the game is a windows program: started from a command window, it writes into it - console_attach.h)
     console_attach::attachParent();
 #if defined(__linux__)
@@ -403,25 +407,32 @@ int main(int argc, char *argv[])
 #endif
         }
     }
+    // (The same for what the low-end defaults set for the game this one was started again by: kept, a render scale the player
+    // had chosen was the automatic one again after a restart, and another play mode began with this one's.)
+    graphics_driver::forgetInherited();
     // The environment the game was started with (before settings.ini fills it): what the updater and
     // a start again get (updates.h, TODO 104).
     updates::noteLaunchEnvironment();
     // (TODO 279) The places of the new folder layout that are there, as the switches the game already has.
     install_layout::apply();
+    // Whether this is a Steam Deck, and its screen (deck.h): the modes ask.
+    deck::begin();
     // The PC and PS2 modes (play_mode.h): settings.ini put back as the file in use, for the steps below that look after it.
     play_mode::begin();
     // A play recording's replay (TF_PLAY_REPLAY, playrec.h): its recorded settings into the environment, settings.ini
     // left out, hidden, silent, turbo.
     playrec::prepareReplay();
     // (0.7.1) Built-in or low-end graphics: once, the graphics rows of settings.ini back to the laptop defaults (a copy
-    // kept; laptop_reset.h). Before the file is read.
-    laptop_reset::run();
+    // kept; laptop_reset.h). Before the file is read. Not on a Steam Deck: its mode has those values and a file of its own.
+    if (!deck::isDeck())
+        laptop_reset::run();
     // (TODO 339) The old Ultra preset's forest moved to the new Ultra's, once per settings file, in the file itself.
     ultra_migrate::run();
     // The settings panel's choices (settings.ini, F5 while playing) into the environment before
     // anything reads it: a variable already set wins (ps2_settings.h).
     play_mode::select(); // (the mode's own file: settings.ini, or settings_ps2.ini)
     ps2_settings::loadFile();
+    deck::prepare(); // (the Steam Deck mode's window and prompts, over what a file says of them)
     startStep("settings read");
     // Respect saved display choices; a first launch from the couch starts full screen.
     if (const char *mode = std::getenv("RECOMPLAUNCHER_MODE"); mode && std::string(mode) == "bigpicture" &&
@@ -612,6 +623,7 @@ int main(int argc, char *argv[])
             [](PS2Runtime &rt, void *userData)
             {
                 auto *panel = static_cast<PS2DebugPanel *>(userData);
+                deck::frame(); // (a dock plugged in or out)
                 ultrawide::noteWindow(GetScreenWidth(), GetScreenHeight()); // (TF_ASPECT=screen)
                 hd_movies::draw(rt); // (an upscaled movie over the picture: hd_movies.h)
                 mod_menu::draw(rt);

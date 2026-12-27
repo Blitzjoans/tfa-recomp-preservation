@@ -65,6 +65,9 @@ namespace menu_style
     void navFocusNext();
     // True while a row is held (Left / Right change it).
     bool navHolding();
+    // Before a choiceRow whose choice asks a question first: the controller's Left / Right hold it (Cross then sets it), in
+    // place of setting it at each press as on every other row.
+    void nextRowAsks();
 
     // The help shown in the footer: what the pointer is on (set by the rows this frame).
     void setHelp(const std::string &help);

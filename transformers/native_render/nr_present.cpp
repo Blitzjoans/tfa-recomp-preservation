@@ -894,6 +894,7 @@ void main()
                   float dstW, float dstH)
         {
             static const bool byBackend = backend().presentsWindow();
+            frame::noteShown(srcW, srcH, dstW, dstH, false);
             if (!frame::fsrOn() || !frame::enlarges(srcW, srcH, dstW, dstH) || (!byBackend && !ready()))
                 return false;
             int ow = 0, oh = 0;
@@ -908,6 +909,7 @@ void main()
                 unsigned int up = 0u;
                 if (!backend().upscaleWindowPicture(texture, src, ow, oh, sharp, held, up))
                     return false;
+                frame::noteShown(srcW, srcH, dstW, dstH, true);
                 const Texture2D enlarged{up, ow, oh, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
                 DrawTexturePro(enlarged, Rectangle{0.0f, 0.0f, static_cast<float>(ow), static_cast<float>(oh)}, Rectangle{dstX, dstY, dstW, dstH},
                                Vector2{0.0f, 0.0f}, 0.0f, WHITE);
@@ -959,6 +961,7 @@ void main()
                                Vector2{0.0f, 0.0f}, 0.0f, WHITE);
                 gltime::end();
             }
+            frame::noteShown(srcW, srcH, dstW, dstH, true);
             // (told for each new size, the first few)
             static int lastW = 0, lastH = 0;
             if ((width != lastW || height != lastH) && g_drawn < 8u)

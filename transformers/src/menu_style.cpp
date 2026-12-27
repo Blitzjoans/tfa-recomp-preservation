@@ -2,6 +2,8 @@
 
 #include "menu_style.h"
 
+#include "deck.h"
+
 #include "imgui.h"
 #include "raylib.h"
 
@@ -46,21 +48,33 @@ namespace menu_style
         {
             bool inPage = false;
             NavInput in;
-            int index = 0;          // widgets drawn so far this frame
-            int count = 0;          // ... and the frame before
-            int focus = 0;
+            // The widgets, each by its own name: a row stays the focused one when another comes or goes above it (the "reset the
+            // changed settings" button comes with the first change: counted by their places, Left and Right went on in the row above).
+            std::vector<ImGuiID> now;    // drawn so far this frame
+            std::vector<ImGuiID> before; // ... and the frame before
+            ImGuiID focus = 0u;          // (0: the page's first)
+            int place = 0;               // ... its place in `before`
             bool scroll = false;    // bring the focused widget into view
             bool hold = false;      // a row held: Left / Right step it
-            int holdId = -1, holdValue = 0;
+            ImGuiID holdId = 0u;
+            int holdValue = 0;
             bool backTaken = false;
             bool focusNext = false; // navFocusNext
-            int returnFocus = -1;   // where Circle takes the focus back to
+            ImGuiID returnFocus = 0u; // where Circle takes the focus back to
+            bool rowAsks = false;   // nextRowAsks
         } g_nav;
 
-        // The widget being drawn: its place in the focus order, and whether it has the focus.
-        int navItem()
+        bool navThere(const std::vector<ImGuiID> &list, ImGuiID id) { return std::find(list.begin(), list.end(), id) != list.end(); }
+
+        // The widget being drawn, by its name in the page (a second one of the same name gets another), and whether it has the focus.
+        ImGuiID navItem(ImGuiID name)
         {
-            const int id = g_nav.index++;
+            ImGuiID id = name ? name : 1u;
+            while (navThere(g_nav.now, id))
+                id = id * 16777619u + 1u;
+            g_nav.now.push_back(id);
+            if (g_nav.inPage && g_nav.focus == 0u)
+                g_nav.focus = id;
             if (g_nav.inPage && g_nav.focusNext)
             {
                 g_nav.focusNext = false;
@@ -73,7 +87,7 @@ namespace menu_style
             return id;
         }
 
-        bool navFocused(int id) { return g_nav.inPage && id == g_nav.focus; }
+        bool navFocused(ImGuiID id) { return g_nav.inPage && id == g_nav.focus; }
 
         // Cross for the focused widget: taken once.
         bool navTakeConfirm()
@@ -107,6 +121,13 @@ namespace menu_style
                     return dir / name;
             if (std::strcmp(name, "Bahnschrift.ttf") == 0 && fs::exists("C:/Windows/Fonts/bahnschrift.ttf", e))
                 return "C:/Windows/Fonts/bahnschrift.ttf";
+#if defined(_WIN32)
+            // (Proton has no Bahnschrift: its own Arial, not ImGui's small pixel font scaled up)
+            if (std::strcmp(name, "Bahnschrift.ttf") == 0 && deck::possible())
+                for (const char *file : {"C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/verdana.ttf", "C:/Windows/Fonts/tahoma.ttf"})
+                    if (fs::exists(file, e))
+                        return file;
+#endif
 #if defined(__linux__)
             // The system's own sans (SteamOS / Arch, Debian / Ubuntu, Fedora paths) in place of the Windows fonts: else
             // ImGui's built-in pixel font is scaled up, blocky.
@@ -194,7 +215,8 @@ namespace menu_style
     }
     float textSize() { return std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f * handheldScale(), 15.0f, 40.0f); }
 #else
-    float textSize() { return std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f, 15.0f, 40.0f); }
+    // (the Steam Deck's own screen, the Windows build through Proton: the same larger text as Linux's above)
+    float textSize() { return std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f * (deck::handheld() ? 1.35f : 1.0f), 15.0f, 40.0f); }
 #endif
 
     unsigned int colour(const char *name)
@@ -396,9 +418,11 @@ namespace menu_style
         // (TODO 212) The controller: Cross flips an On / Off row, holds a row of more choices (Left / Right step it,
         // Cross sets it, Circle lets go), Circle at a held row lets go unchanged.
         int chosen = -1;
-        const int navId = navItem();
+        const ImGuiID navId = navItem(ImGui::GetID("nav"));
         const bool focused = navFocused(navId);
         const bool held = focused && g_nav.hold && g_nav.holdId == navId;
+        const bool asks = g_nav.rowAsks;
+        g_nav.rowAsks = false;
         if (focused && enabled && count > 0)
         {
             if (held)
@@ -420,6 +444,20 @@ namespace menu_style
                     g_nav.hold = false;
                 }
             }
+            else if (g_nav.in.left != g_nav.in.right)
+            {
+                // Left / Right set the next choice at once: a value that had to be held first, and was let go with Circle, was
+                // taken for a row that could not be changed.
+                const int next = std::clamp(current + (g_nav.in.right ? 1 : -1), 0, count - 1);
+                if (asks)
+                {
+                    g_nav.hold = true;
+                    g_nav.holdId = navId;
+                    g_nav.holdValue = next;
+                }
+                else if (next != current)
+                    chosen = next;
+            }
             else if (navTakeConfirm())
             {
                 if (count == 2)
@@ -432,7 +470,7 @@ namespace menu_style
                 }
             }
         }
-        const bool holding = held && g_nav.hold;
+        const bool holding = focused && g_nav.hold && g_nav.holdId == navId;
         if (holding)
             current = g_nav.holdValue; // (shown as it would be set)
         if (focused)
@@ -629,7 +667,7 @@ namespace menu_style
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const ImVec2 b(a.x + dim.x, a.y + dim.y);
         bool clicked = ImGui::InvisibleButton(label, dim);
-        const int navId = navItem(); // (TODO 212: Cross presses the focused button)
+        const ImGuiID navId = navItem(ImGui::GetItemID()); // (TODO 212: Cross presses the focused button)
         const bool focused = navFocused(navId);
         if (focused && navTakeConfirm())
             clicked = true;
@@ -676,7 +714,7 @@ namespace menu_style
     {
         g_nav.inPage = inPage;
         g_nav.in = inPage ? input : NavInput{};
-        g_nav.index = 0;
+        g_nav.now.clear();
         g_nav.backTaken = false;
         if (!inPage)
         {
@@ -684,26 +722,23 @@ namespace menu_style
             g_nav.focusNext = false;
             return;
         }
-        if (!g_nav.hold && g_nav.count > 0)
+        if (!g_nav.hold && !g_nav.before.empty())
         {
-            if (g_nav.in.up && g_nav.focus > 0)
+            const int step = (g_nav.in.down ? 1 : 0) - (g_nav.in.up ? 1 : 0);
+            const int to = std::clamp(g_nav.place + step, 0, static_cast<int>(g_nav.before.size()) - 1);
+            if (step != 0 && to != g_nav.place)
             {
-                --g_nav.focus;
+                g_nav.place = to;
+                g_nav.focus = g_nav.before[static_cast<size_t>(to)];
                 g_nav.scroll = true;
-                g_nav.returnFocus = -1;
-            }
-            if (g_nav.in.down && g_nav.focus < g_nav.count - 1)
-            {
-                ++g_nav.focus;
-                g_nav.scroll = true;
-                g_nav.returnFocus = -1;
+                g_nav.returnFocus = 0u;
             }
         }
         // Circle at a widget that took the focus by itself (the Restart button): back to where it was.
-        if (!g_nav.hold && g_nav.in.back && g_nav.returnFocus >= 0)
+        if (!g_nav.hold && g_nav.in.back && g_nav.returnFocus != 0u)
         {
             g_nav.focus = g_nav.returnFocus;
-            g_nav.returnFocus = -1;
+            g_nav.returnFocus = 0u;
             g_nav.scroll = true;
             g_nav.in.back = false;
             g_nav.backTaken = true;
@@ -714,20 +749,23 @@ namespace menu_style
     {
         if (!g_nav.inPage)
             return false;
-        g_nav.count = g_nav.index;
-        if (g_nav.focus >= g_nav.count)
-            g_nav.focus = std::max(0, g_nav.count - 1);
-        if (g_nav.hold && g_nav.holdId >= g_nav.count)
+        // (The focused one gone - a button that did its work: the one that has its place now.)
+        if (!g_nav.now.empty() && !navThere(g_nav.now, g_nav.focus))
+            g_nav.focus = g_nav.now[static_cast<size_t>(std::clamp(g_nav.place, 0, static_cast<int>(g_nav.now.size()) - 1))];
+        g_nav.place = static_cast<int>(std::find(g_nav.now.begin(), g_nav.now.end(), g_nav.focus) - g_nav.now.begin());
+        if (g_nav.hold && !navThere(g_nav.now, g_nav.holdId))
             g_nav.hold = false;
+        g_nav.before = g_nav.now;
         return g_nav.in.back && !g_nav.backTaken;
     }
 
     void navReset()
     {
-        g_nav.focus = 0;
-        g_nav.count = 0;
+        g_nav.focus = 0u;
+        g_nav.place = 0;
+        g_nav.before.clear();
         g_nav.hold = false;
-        g_nav.returnFocus = -1;
+        g_nav.returnFocus = 0u;
         g_nav.focusNext = false;
         g_nav.scroll = false;
         ImGui::SetScrollY(0.0f); // (the page's window: called while it is the current one)
@@ -736,6 +774,8 @@ namespace menu_style
     void navFocusNext() { g_nav.focusNext = true; }
 
     bool navHolding() { return g_nav.hold; }
+
+    void nextRowAsks() { g_nav.rowAsks = true; }
 
     void setHelp(const std::string &help) { g_help = help; }
     const std::string &help() { return g_help; }

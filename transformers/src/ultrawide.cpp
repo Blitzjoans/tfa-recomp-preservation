@@ -538,7 +538,7 @@ namespace ultrawide
         s.help = "With Widescreen on: the game's own 16:9, or wider (hor+: more at the sides, the HUD at the screen's "
                  "edges), or narrower for a 16:10 or 4:3 screen (less at the sides). 'The screen's' follows the window, from "
                  "4:3 up to 2.4:1. Movies stay 4:3.";
-        s.choices = {{"16:9", "16:9 (the game's)"}, {"21:9", "21:9"}, {"screen", "The screen's"}, {"2.4", "2.4:1 (the widest)"}};
+        s.choices = {{"16:9", "16:9 (the game's)"}, {"16:10", "16:10"}, {"21:9", "21:9"}, {"screen", "The screen's"}, {"2.4", "2.4:1 (the widest)"}};
         s.defaultValue = "screen"; // (the window's shape: a 16:9 window stays 16:9, an ultrawide one fills)
         s.apply = [](const std::string &value)
         {

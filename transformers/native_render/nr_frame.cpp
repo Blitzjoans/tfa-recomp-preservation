@@ -2215,6 +2215,38 @@ namespace nr::frame
     }
 
 
+    // The soft particles for an effect's sprites - quads the game builds as it draws, facing the camera, blended,
+    // not written to the depth: the smoke and the flash of a shot. Where a wall goes through such a quad it ends in a
+    // straight cut (on the PS2 too, in its softer picture). How far to bring it nearer the eye, in Z24 units: a quarter of
+    // its size. What the wall is in front of fades out over as much, so all that was seen stays as it was and the cut is
+    // gone. 0: not such a sprite - a quad lying on something (a mark, a ring, a shadow) has its corners at different depths.
+    float spriteForward(const Draw &draw, const Pass &pass)
+    {
+        const std::vector<Vertex> &vs = draw.mesh->vertices;
+        if (!draw.mesh->effect || draw.mesh->immediate || !((pass.prim >> 6) & 1u) || vs.empty() || vs.size() % 4u != 0u || vs.size() > 256u)
+            return 0.0f;
+        const float *m = pass.matrix;
+        float least = 1e30f;
+        for (size_t i = 0; i < vs.size(); i += 4u)
+        {
+            float w0 = 1e30f, w1 = -1e30f;
+            for (size_t k = i; k < i + 4u; ++k)
+            {
+                const float w = m[3] * vs[k].x + m[7] * vs[k].y + m[11] * vs[k].z + m[15];
+                w0 = std::min(w0, w), w1 = std::max(w1, w);
+            }
+            if (!(w0 > 1.0f) || w1 - w0 > 0.002f * w1)
+                return 0.0f;
+            const Vertex &a = vs[i], &b = vs[i + 1u], &c = vs[i + 2u];
+            const float side = std::min(std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z)),
+                                        std::sqrt((c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y) + (c.z - a.z) * (c.z - a.z)));
+            const float z = (m[2] * a.x + m[6] * a.y + m[10] * a.z + m[14]) / w0;
+            const float share = std::min(0.25f * side / w0, 0.25f); // (of its distance; the depth goes as one over it)
+            least = std::min(least, z * share / (1.0f - share));
+        }
+        return least >= 1.0f ? least : 0.0f;
+    }
+
     void render(const Frame &input, const std::string &shotPath)
     {
         taaUp::frameStart(); // (TODO 299: no jitter until this frame's dispatch has run)
@@ -4367,9 +4399,12 @@ namespace nr::frame
                 }
                 // (TODO 351 b) Soft particles: a particle draw that tests the depth and does not write it reads the scene's depth in its
                 // shader like the fog's pass does (the read-only view), and fades near the surface behind it.
-                const float softRange = softParticles();
-                const bool soft = softRange > 0.0f && !fog && !tg.main && tgDepth && draw.mesh && draw.mesh->particle &&
-                                  ((pass.test >> 16) & 1u) != 0u && ((pass.zbuf >> 32) & 1u) != 0u;
+                // An effect's sprite (the smoke and the flash of a shot on a wall) as well: spriteForward.
+                const bool mayBeSoft = softParticles() > 0.0f && !fog && !tg.main && tgDepth && draw.mesh &&
+                                       ((pass.test >> 16) & 1u) != 0u && ((pass.zbuf >> 32) & 1u) != 0u;
+                const float forward = mayBeSoft && !draw.mesh->particle ? spriteForward(draw, pass) * std::min(softParticles() / 20000.0f, 2.0f) : 0.0f;
+                const bool soft = mayBeSoft && (draw.mesh->particle || forward > 0.0f);
+                const float softRange = forward > 0.0f ? forward : softParticles();
                 const bool readsDepth = fog || soft;
                 if (&tg != current || readsDepth != currentFog)
                 {
@@ -4969,6 +5004,16 @@ namespace nr::frame
                                      static_cast<unsigned long long>(given), static_cast<unsigned long long>(byDate),
                                      static_cast<unsigned long long>(byTop), static_cast<unsigned long long>(byAdd));
                 }
+                // (The sprite's depth, z / w, that much nearer the eye, in the pictures between as well.)
+                float nearB[16], nearM[16];
+                if (forward > 0.0f)
+                {
+                    std::memcpy(nearB, pass.matrixB, sizeof(nearB));
+                    std::memcpy(nearM, pass.matrixM, sizeof(nearM));
+                    for (float *rows : {c.rows, nearB, nearM})
+                        for (int i = 0; i < 4; ++i)
+                            rows[4 * i + 2] += forward * rows[4 * i + 3];
+                }
                 c.fogx[0] = treeFog ? 1.0f : 0.0f;
                 {
                     // (TODO 351 b: the fade range in Z24 units; negative = an additive blend, whose colour fades too)
@@ -5012,7 +5057,7 @@ namespace nr::frame
                         haveFirst = true;
                         return true;
                     };
-                    if (!entry(c.rows, pass.matrixB, pass.matrixM, c.p[0]))
+                    if (!entry(c.rows, forward > 0.0f ? nearB : pass.matrixB, forward > 0.0f ? nearM : pass.matrixM, c.p[0]))
                     {
                         ++g_ringFull;
                         break;

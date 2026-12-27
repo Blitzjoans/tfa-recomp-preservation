@@ -34,6 +34,7 @@
 #include "objective_guide.h"
 #include "surround_mode.h"
 #include "pool_growth.h"
+#include "surface_impacts.h"
 #include "movement.h"
 #include "pickup_step.h"
 #include "ragdoll_step.h"
@@ -10203,6 +10204,7 @@ namespace
         surround_mode::addSettings(); // Sound: plain stereo or Pro Logic II for the 3D sounds (surround_mode.h)
         fast_load::addSettings();   // Gameplay: fast loading (fast_load.h)
         menu_fade_speed::addSettings(); // Gameplay: Menu speed Original / Double / Four times (menu_fade_speed.h, TODO 386)
+        surface_impacts::addSettings(); // Graphics: a landing on grass (surface_impacts.h)
         view_turn::addSettings();   // Gameplay: Scope sensitivity (view_turn.h, TODO 396)
         language::addSettings();    // Gameplay: the PAL release's language (language.h)
         mod_menu::addSettings();    // Controls: driving with W / S (mod_menu.h)
@@ -12032,6 +12034,7 @@ namespace
         revisit_music::install(runtime);  // a finished Antarctica's cliff music (revisit_music.h, TODO 83: an original PS2 bug)
         objective_guide::install(runtime); // (TODO 315) the objective guide: the triggers' wait, after revisit_music's (objective_guide.h)
         surround_mode::install(runtime);  // the 3D sounds' Pro Logic II phase inversion, off by default (surround_mode.h, TODO 305 (10))
+        surface_impacts::install(runtime); // a landing on grass: dust or the files' ring (surface_impacts.h)
         pool_growth::install(runtime);    // the game's look-and-sound pools x4 with the 256 MB RAM (pool_growth.h, N7 step 3)
         movement::install(runtime);       // the run on a modern stick (movement.h, TODO 41)
         ragdoll_step::install(runtime);   // the ragdolls stepped at the console's 1/30 s (ragdoll_step.cpp, TODO 182/172)

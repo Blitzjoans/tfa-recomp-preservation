@@ -1,7 +1,8 @@
-// The two play modes, PC and PS2: play_mode.h has the long form.
+// The play modes, PC, PS2 and Steam Deck: play_mode.h has the long form.
 
 #include "play_mode.h"
 
+#include "deck.h"
 #include "menu_style.h"
 #include "pc_settings_row.h"
 
@@ -73,6 +74,7 @@ namespace play_mode
                   {"TF_NATIVE_AA", "0"},
                   {"PS2X_GPU_MSAA", "0"},
                   {"TF_SOFT_PARTICLES", "0"},
+                  {"TF_LANDING_DUST", "ring"},
                   {"TF_MOTION_TRAILS", "original"},
                   {"TF_SUN_SAMPLES", "0"},
                   {"TF_POOL_GROW", "1"},
@@ -135,9 +137,32 @@ namespace play_mode
         constexpr const char *kPersonal[] = {"PS2X_MONITOR",      "PS2X_FULLSCREEN", "PS2X_AUDIO",           "PS2X_AUDIO_VOLUME",
                                              "TF_LANGUAGE",       "PS2X_PADMAP",     "PS2X_KEYMAP",          "PS2X_GAMEPAD_BACKEND"};
 
+        // What the Steam Deck mode does not take from the PC mode's file: the screen, the prompts and the graphics, which it
+        // has its own first values of. The rest - the crosshair, the sound, the language, the controls - is the player's.
+        constexpr const char *kDeckOwn[] = {
+            "PS2X_MONITOR", "PS2X_FULLSCREEN", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_PAD_PROMPTS", "TF_KEY_PROMPTS",
+            "TF_GFX_PRESET", "TF_RENDERER", "PS2X_GPU", "PS2X_GPU_SCALE", "PS2X_GPU_AA", "PS2X_GPU_MSAA", "PS2X_GPU_ANISOTROPY",
+            "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN",
+            "TF_NATIVE_MIN_LINES", "TF_EXACT_SCALE", "TF_NATIVE_AA", "TF_NATIVE_SSAA", "TF_NATIVE_QUALITY", "TF_DRAW_DISTANCE",
+            "TF_SCENERY_DISTANCE", "TF_FOREST_DISTANCE", "TF_FOREST_SPRITES", "TF_FOREST_FULL_DETAIL", "TF_FOREST_ADAPTIVE",
+            "TF_FOREST_TRUNK_PICTURES", "TF_FOREST_TRUNK_LEAVES", "TF_TRUNK_SOFT", "TF_NEAR_TREES", "TF_TREE_DITHER",
+            "TF_GRASS_DISTANCE", "TF_TERRAIN_DETAIL", "TF_ENEMY_DETAIL", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES",
+            "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN", "TF_FPS_CAP", "TF_FRAME_RATE", "TF_FPS_LOCK",
+            "TF_FRAME_PACING", "TF_NATIVE_BLOOM", "TF_NATIVE_BLOOM_STRENGTH", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES",
+            "TF_FOG_STRENGTH"};
+
+        enum class Mode { Pc, Ps2, Deck };
+        constexpr Mode kModes[] = {Mode::Pc, Mode::Ps2, Mode::Deck};
+        const char *wordOf(Mode m) { return m == Mode::Ps2 ? "ps2" : m == Mode::Deck ? "deck" : "pc"; }
+        const char *nameOf(Mode m) { return m == Mode::Ps2 ? "PS2" : m == Mode::Deck ? "Steam Deck" : "PC"; }
+
         bool g_available = false;
-        bool g_ps2 = false;
+        Mode g_mode = Mode::Pc;
         fs::path g_base; // the PC mode's file
+
+        // The modes the menu offers here: Steam Deck where there may be one.
+        int modesHere() { return deck::possible() || g_mode == Mode::Deck ? 3 : 2; }
 
         std::string trim(const std::string &s)
         {
@@ -171,7 +196,11 @@ namespace play_mode
         }
 
         fs::path modeFile() { return g_base.parent_path() / "play_mode.txt"; }
-        fs::path ps2File() { return g_base.parent_path() / (g_base.stem().string() + "_ps2" + g_base.extension().string()); }
+        fs::path fileOf(Mode m)
+        {
+            return m == Mode::Pc ? g_base
+                                 : g_base.parent_path() / (g_base.stem().string() + "_" + wordOf(m) + g_base.extension().string());
+        }
 
         // A line's variable ("" for a comment or a line without one), as ps2_settings reads them.
         std::string keyOf(const std::string &line)
@@ -213,10 +242,16 @@ namespace play_mode
         }
 
         // A mode's file with its first values: `personal` is the file its screen, volume, language and buttons come from.
-        std::vector<std::string> firstValues(bool ps2, const fs::path &personal)
+        // The Steam Deck mode's first file (`personal` the PC mode's) takes everything the player set there but kDeckOwn.
+        std::vector<std::string> firstValues(Mode mode, const fs::path &personal)
         {
+            const bool ps2 = mode == Mode::Ps2, onDeck = mode == Mode::Deck;
             std::vector<std::string> lines;
-            if (ps2)
+            if (onDeck)
+                lines = {"# The Steam Deck mode's settings (F1 > Display > Modo), a VARIABLE=value a line. The PC mode's are in " +
+                             g_base.filename().string() + ".",
+                         "# The screen is not here: the mode chooses it (the Deck's own 1280x800, or the monitor or TV connected)."};
+            else if (ps2)
                 lines = {"# The PS2 mode's settings (F1 > Display > Modo), a VARIABLE=value a line. The PC mode's are in " +
                              g_base.filename().string() + ".",
                          "# Changes made in F1 while playing in this mode are kept here."};
@@ -235,17 +270,36 @@ namespace play_mode
                     for (const Value &v : part.values)
                         lines.push_back(std::string(v.key) + "=" + v.value);
                 }
+            const std::vector<std::string> before = readLines(personal);
+            const auto among = [](const auto &list, const std::string &key)
+            { return std::find(std::begin(list), std::end(list), key) != std::end(list); };
+            const auto done = [](const std::string &key) { return key.size() > 5u && key.compare(key.size() - 5u, 5u, "_DONE") == 0; };
+            std::vector<std::string> taken; // (the variables already in the new file)
+            if (onDeck && personal == g_base)
+            {
+                section("From the PC mode, as it was when this file was made");
+                for (const std::string &line : before)
+                    if (const std::string key = keyOf(line); !key.empty() && !among(kDeckOwn, key) && !done(key) && !among(taken, key))
+                    {
+                        lines.push_back(trim(line));
+                        taken.push_back(key);
+                    }
+            }
             section("The options the game keeps in its saves, this mode's own");
-            lines.push_back(std::string(kInvertY) + (ps2 ? "=yes" : "=no"));
+            if (!among(taken, kInvertY))
+                lines.push_back(std::string(kInvertY) + (ps2 ? "=yes" : "=no"));
             for (const Value &v : kGameOptions)
-                lines.push_back(std::string(v.key) + "=" + v.value);
+                if (!among(taken, v.key))
+                    lines.push_back(std::string(v.key) + "=" + v.value);
             std::vector<std::string> kept, marks;
-            for (const std::string &line : readLines(personal))
+            for (const std::string &line : before)
             {
                 const std::string key = keyOf(line);
-                if (std::find(std::begin(kPersonal), std::end(kPersonal), key) != std::end(kPersonal))
+                if (among(taken, key) || (onDeck && among(kDeckOwn, key)))
+                    continue;
+                if (among(kPersonal, key))
                     kept.push_back(trim(line));
-                else if (!ps2 && key.size() > 5u && key.compare(key.size() - 5u, 5u, "_DONE") == 0)
+                else if (mode == Mode::Pc && done(key))
                     marks.push_back(trim(line)); // (laptop_reset's and ultra_migrate's: a file they looked at is not looked at again)
             }
             if (!marks.empty())
@@ -261,13 +315,40 @@ namespace play_mode
             return lines;
         }
 
-        // `ps2`'s file set back to its first values, the one there kept as <file>.bak-restaurar.
-        void resetFile(bool ps2)
+        // The PS2 mode's first values that came after its file was made, put in it: once each (a line says so - the value the
+        // player gives it later may be the row's own first one, which the file does not keep).
+        void addLaterValues(const fs::path &file)
         {
-            const fs::path file = ps2 ? ps2File() : g_base;
+            constexpr const char *kLater[] = {"TF_LANDING_DUST"};
+            const std::vector<std::string> before = readLines(file);
+            std::vector<std::string> lines = before;
+            for (const char *key : kLater)
+            {
+                const std::string mark = std::string("# Added later, once: ") + key;
+                bool there = false;
+                for (const std::string &line : before)
+                    there = there || trim(line) == mark || keyOf(line) == key;
+                if (there)
+                    continue;
+                for (const Part &part : ps2Values())
+                    for (const Value &v : part.values)
+                        if (std::string(v.key) == key)
+                        {
+                            lines.push_back(mark);
+                            lines.push_back(std::string(v.key) + "=" + v.value);
+                        }
+            }
+            if (!before.empty() && lines.size() != before.size())
+                writeLines(file, lines);
+        }
+
+        // `mode`'s file set back to its first values, the one there kept as <file>.bak-restaurar.
+        void resetFile(Mode mode)
+        {
+            const fs::path file = fileOf(mode);
             std::error_code error;
             const bool there = fs::exists(file, error);
-            const std::vector<std::string> lines = firstValues(ps2, there ? file : g_base);
+            const std::vector<std::string> lines = firstValues(mode, there ? file : g_base);
             if (there)
             {
                 fs::copy_file(file, file.string() + ".bak-restaurar", fs::copy_options::overwrite_existing, error);
@@ -316,40 +397,61 @@ namespace play_mode
             g_available = false; // (a play recording's replay took the settings file away since: no modes)
             return;
         }
-        const auto known = [](const std::string &m) { return m == "pc" || m == "ps2"; };
-        std::string mode = "pc";
-        if (known(next))
+        const auto known = [](const std::string &word, Mode &mode)
         {
-            mode = next;
-            setVariable("TF_PLAY_MODE", ""); // (the mode asked for in the menu, over the one the game was first started in)
-            writeLines(modeFile(), {mode});
-        }
-        else if (known(only))
-            mode = only;
-        else
-            for (const std::string &line : readLines(modeFile()))
-                if (const std::string word = lower(trim(line)); known(word))
-                    mode = word;
-        g_ps2 = mode == "ps2";
+            for (const Mode m : kModes)
+                if (word == wordOf(m))
+                {
+                    mode = m;
+                    return true;
+                }
+            return false;
+        };
         std::error_code error;
-        if (reset)
-            resetFile(g_ps2);
-        if (g_ps2 && !fs::exists(ps2File(), error))
+        Mode mode = Mode::Pc;
+        if (known(next, mode))
         {
-            if (!writeLines(ps2File(), firstValues(true, g_base)))
+            setVariable("TF_PLAY_MODE", ""); // (the mode asked for in the menu, over the one the game was first started in)
+            writeLines(modeFile(), {wordOf(mode)});
+        }
+        else if (known(only, mode))
+        {
+        }
+        else if (deck::isDeck() && !fs::exists(fileOf(Mode::Deck), error))
+        {
+            mode = Mode::Deck; // (the first start on a Deck, whatever mode the folder came in)
+            writeLines(modeFile(), {wordOf(mode)});
+        }
+        else
+        {
+            for (const std::string &line : readLines(modeFile()))
+                known(lower(trim(line)), mode);
+            if (mode == Mode::Deck && !deck::possible())
+                mode = Mode::Pc; // (the folder taken to a PC: the word stays for the Deck)
+        }
+        g_mode = mode;
+        if (reset)
+            resetFile(g_mode);
+        const fs::path file = fileOf(g_mode);
+        if (g_mode != Mode::Pc && !fs::exists(file, error))
+        {
+            if (!writeLines(file, firstValues(g_mode, g_base)))
             {
-                g_ps2 = false; // (its file could not be made: the PC mode, not a PS2 mode with the PC's settings)
+                g_mode = Mode::Pc; // (its file could not be made: the PC mode, not another mode with the PC's settings)
                 return;
             }
-            std::fprintf(stderr, "[play mode] %s made: the PS2 mode's first values\n", ps2File().string().c_str());
+            std::fprintf(stderr, "[play mode] %s made: the %s mode's first values\n", file.string().c_str(), nameOf(g_mode));
         }
-        if (g_ps2)
-            setVariable(kFileVariable, ps2File().string());
-        std::fprintf(stderr, "[play mode] %s\n", g_ps2 ? "PS2" : "PC");
+        if (g_mode == Mode::Ps2)
+            addLaterValues(file);
+        if (g_mode != Mode::Pc)
+            setVariable(kFileVariable, file.string());
+        std::fprintf(stderr, "[play mode] %s\n", nameOf(g_mode));
     }
 
     bool available() { return g_available; }
-    bool ps2() { return g_ps2; }
+    bool ps2() { return g_mode == Mode::Ps2; }
+    bool deck() { return g_mode == Mode::Deck; }
 
     std::vector<std::pair<const char *, const char *>> ps2Picture()
     {
@@ -359,33 +461,37 @@ namespace play_mode
         return out;
     }
 
-    const char *headerText() { return !g_available ? "" : g_ps2 ? "MODO PS2" : "MODO PC"; }
+    const char *headerText()
+    {
+        return !g_available ? "" : g_mode == Mode::Ps2 ? "MODO PS2" : g_mode == Mode::Deck ? "MODO STEAM DECK" : "MODO PC";
+    }
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
     namespace
     {
         enum class Ask { Nothing, Switch, Reset };
         Ask g_ask = Ask::Nothing;
+        Mode g_askMode = Mode::Pc; // (the mode asked for, while the question is up)
         bool g_focusYes = false, g_focusRow = false; // (the pad: to the question's button as it comes up, to the row when it goes)
         bool g_leaving = false; // the restart was asked for
 
-        void leave(PS2Runtime &runtime, bool toPs2, bool reset)
+        void leave(PS2Runtime &runtime, Mode to, bool reset)
         {
             // The game's own options as they are now, into this mode's file: the other mode's saves will bring other ones. Not
             // when this mode goes back to its first values: they are part of them.
             if (!reset)
                 pc_settings_row::keepGameOptions(runtime.memory().getRDRAM());
-            setVariable(kNextVariable, toPs2 ? "ps2" : "pc");
+            setVariable(kNextVariable, wordOf(to));
             setVariable(kResetVariable, reset ? "1" : "");
             g_leaving = true;
-            std::fprintf(stderr, "[play mode] %s the %s mode: the game starts again\n", reset ? "first values of" : "to", toPs2 ? "PS2" : "PC");
+            std::fprintf(stderr, "[play mode] %s the %s mode: the game starts again\n", reset ? "first values of" : "to", nameOf(to));
             ps2_settings::restartNow(runtime);
         }
     }
 
     void frame(PS2Runtime &runtime)
     {
-        // TF_PLAY_MODE_AT=<vblank>[,<vblank>...] (tests): the mode switched at each of those VBlanks, as the menu's row does it.
+        // TF_PLAY_MODE_AT=<vblank>[,<vblank>...] (tests): the next mode at each of those VBlanks, as the menu's row does it.
         // The ones done are taken out of the variable: the game that starts again goes on with the next.
         if (g_available && !g_leaving && !ps2_settings::restarting())
             if (const std::string plan = variable("TF_PLAY_MODE_AT"); !plan.empty())
@@ -393,7 +499,7 @@ namespace play_mode
                 {
                     const size_t comma = plan.find(',');
                     setVariable("TF_PLAY_MODE_AT", comma == std::string::npos ? std::string() : plan.substr(comma + 1));
-                    leave(runtime, !g_ps2, false);
+                    leave(runtime, kModes[(static_cast<int>(g_mode) + 1) % modesHere()], false);
                 }
         // The restart was not made (a movie, a loading screen: ps2_settings::restartMessage tells the player): the next
         // restart, for a setting, must not change the mode.
@@ -402,7 +508,7 @@ namespace play_mode
             g_leaving = false;
             setVariable(kNextVariable, "");
             setVariable(kResetVariable, "");
-            std::fprintf(stderr, "[play mode] the game was not started again: still the %s mode\n", g_ps2 ? "PS2" : "PC");
+            std::fprintf(stderr, "[play mode] the game was not started again: still the %s mode\n", nameOf(g_mode));
         }
     }
 
@@ -412,17 +518,26 @@ namespace play_mode
             return;
         const bool busy = ps2_settings::restarting();
         menu_style::heading("Modo de juego");
-        const int now = g_ps2 ? 1 : 0;
-        const int shown = g_ask == Ask::Switch ? 1 - now : now;
+        const int now = static_cast<int>(g_mode);
+        const int shown = g_ask == Ask::Switch ? static_cast<int>(g_askMode) : now;
+        std::vector<std::string> names;
+        for (int i = 0; i < modesHere(); ++i)
+            names.push_back(nameOf(kModes[i]));
         if (std::exchange(g_focusRow, false))
             menu_style::navFocusNext();
+        menu_style::nextRowAsks(); // (Left / Right go past a mode without asking about it)
         const int chosen = menu_style::choiceRow(
-            "play-mode", "Modo", {"PC", "PS2"}, shown, !busy, nullptr,
-            "PC: el port con sus mejoras. PS2: lo m\xC3\xA1s parecido a la consola. Cada modo guarda sus propios ajustes; las partidas "
-            "son las mismas. Al cambiar, el juego se reinicia y vuelve a donde estabas.");
+            "play-mode", "Modo", names, shown, !busy, nullptr,
+            std::string("PC: el port con sus mejoras. PS2: lo m\xC3\xA1s parecido a la consola. ") +
+                (names.size() > 2u ? "Steam Deck: pantalla, resoluci\xC3\xB3n y botones se ajustan solos a la consola o a la pantalla "
+                                     "que conectes. "
+                                   : "") +
+                "Cada modo guarda sus propios ajustes; las partidas son las mismas. Al cambiar, el juego se reinicia y vuelve a donde "
+                "estabas.");
         if (chosen >= 0 && chosen != shown)
         {
             g_ask = chosen == now ? Ask::Nothing : Ask::Switch;
+            g_askMode = kModes[chosen];
             g_focusYes = g_ask == Ask::Switch;
         }
         if (busy)
@@ -447,25 +562,23 @@ namespace play_mode
         };
         if (g_ask == Ask::Switch)
         {
-            if (question(g_ps2 ? "El juego se reinicia en modo PC y vuelve a donde est\xC3\xA1s."
-                               : "El juego se reinicia en modo PS2 y vuelve a donde est\xC3\xA1s.",
-                         g_ps2 ? "Cambiar a PC" : "Cambiar a PS2"))
+            const std::string to = nameOf(g_askMode);
+            if (question(("El juego se reinicia en modo " + to + " y vuelve a donde est\xC3\xA1s.").c_str(), ("Cambiar a " + to).c_str()))
             {
                 g_ask = Ask::Nothing;
-                leave(runtime, !g_ps2, false);
+                leave(runtime, g_askMode, false);
             }
             return;
         }
         if (g_ask == Ask::Reset)
         {
-            if (question(g_ps2 ? "El modo PS2 vuelve a sus valores iniciales y el juego se reinicia donde est\xC3\xA1s. El modo PC no cambia. "
-                                 "Se conservan pantalla, volumen, idioma y botones del mando."
-                               : "El modo PC vuelve a sus valores iniciales y el juego se reinicia donde est\xC3\xA1s. El modo PS2 no cambia. "
-                                 "Se conservan pantalla, volumen, idioma y botones del mando.",
+            if (question((std::string("El modo ") + nameOf(g_mode) +
+                          " vuelve a sus valores iniciales y el juego se reinicia donde est\xC3\xA1s. Los otros modos no cambian. "
+                          "Se conservan pantalla, volumen, idioma y botones del mando.").c_str(),
                          "Restaurar"))
             {
                 g_ask = Ask::Nothing;
-                leave(runtime, g_ps2, true);
+                leave(runtime, g_mode, true);
             }
             return;
         }

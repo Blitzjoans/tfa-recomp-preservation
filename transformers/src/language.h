@@ -10,6 +10,8 @@ struct R5900Context;
 namespace language
 {
     void addSettings();
+    // The language the game is in, by the console's number: 1 English, 2 French, 3 Spanish, 4 German, 5 Italian (the USA disc: 1).
+    uint32_t current();
     // The language the game asks the console for (sceScfGetLanguage): the setting's.
     void install(PS2Runtime &runtime);
     // Once a frame on the game's thread (the frame kick): the running game set to the setting's language when it

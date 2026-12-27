@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 
 #if defined(_WIN32)
@@ -141,8 +142,11 @@ namespace graphics_driver
 
     bool lowEnd()
     {
+        static const char *const said = std::getenv("TF_LOW_END");
+        if (play_mode::deck() && !(said && *said)) // (whatever memory Proton gives its graphics chip)
+            return true;
         static const bool low = [] {
-            if (const char *e = std::getenv("TF_LOW_END"); e && *e)
+            if (const char *e = said; e && *e)
                 return *e == '1';
             const Info &i = info();
             // (Unknown card - no DXGI, another system: not low end, nothing changes.) 3.5 GB: a 4 GB card reports a little
@@ -171,6 +175,23 @@ namespace graphics_driver
         // scale starts at 67% and the dynamic render scale (dynamic_scale.h) holds the rate between 67 and 50%; false (the
         // fallback): a fixed 54%.
         constexpr bool kLowEndDynamic = true;
+        // On a Steam Deck the dynamic scale starts at the whole of its small screen (Low at 1280x800: 11.4 ms of a chip like
+        // the Deck's in the widest view of Amazon, where 1920x1080 took 22.9), with every step below it down to 50%.
+        constexpr const char *kDeckScale = "100";
+        // The variables below that are no setting of the menu's: a restart leaves them in the new game's environment.
+        constexpr const char *kLowEndOwn[] = {"TF_NATIVE_MIN_LINES", "TF_DYNAMIC_SCALE", "TF_DYNAMIC_SCALE_START"};
+        constexpr const char *kLowEndSet = "TF_LOW_END_SET"; // (those of them set here, a letter each)
+        void setVariable(const char *name, const char *value)
+        {
+#if defined(_WIN32)
+            _putenv_s(name, value); // (an empty value removes it)
+#else
+            if (*value)
+                setenv(name, value, 1);
+            else
+                unsetenv(name);
+#endif
+        }
         // (TODO 476) and the Trees row's cheapest step, Console (Forest distance 1x, Far trees flat), as the F1 Low preset
         // sets it.
         constexpr LowEndDefault kLowEndDefaults[] = {{"TF_DRAW_DISTANCE", "1"}, {"TF_FOREST_DISTANCE", "1"}, {"TF_FOREST_SPRITES", "0"},
@@ -201,6 +222,18 @@ namespace graphics_driver
         return normal;
     }
 
+    void forgetInherited()
+    {
+        const char *marks = std::getenv(kLowEndSet);
+        if (!marks || !*marks)
+            return;
+        const std::string set = marks;
+        for (size_t i = 0; i < std::size(kLowEndOwn); ++i)
+            if (set.find(static_cast<char>('a' + i)) != std::string::npos)
+                setVariable(kLowEndOwn[i], "");
+        setVariable(kLowEndSet, "");
+    }
+
     void applyLowEndDefaults()
     {
         if (!lowEnd())
@@ -217,7 +250,20 @@ namespace graphics_driver
             }
             return;
         }
-        std::string applied;
+        std::string applied, own;
+        const auto setOwn = [&own](size_t which, const char *value)
+        {
+            const char *there = std::getenv(kLowEndOwn[which]);
+            if (there && *there)
+                return false;
+            setVariable(kLowEndOwn[which], value);
+            own += static_cast<char>('a' + which);
+            return true;
+        };
+        // (A preset of the player's other than Low: its trees are on Auto, which the settings file cannot say - a line without
+        // a value counts as none - and the Low preset's came back at the next start.)
+        const char *preset = std::getenv("TF_GFX_PRESET");
+        const bool otherPreset = preset && *preset && std::strcmp(preset, "low") != 0;
         for (const LowEndDefault &d : kLowEndDefaults)
         {
             const char *set = std::getenv(d.key);
@@ -226,35 +272,25 @@ namespace graphics_driver
             const bool autoScale = set && std::strcmp(d.key, "TF_NATIVE_RENDER_SCALE") == 0 && std::strcmp(set, "auto") == 0;
             if (set && *set && !autoScale)
                 continue;
+            if (otherPreset && (std::strcmp(d.key, "TF_FOREST_DISTANCE") == 0 || std::strcmp(d.key, "TF_FOREST_SPRITES") == 0))
+                continue;
+            const bool scaleRow = std::strcmp(d.key, "TF_NATIVE_RENDER_SCALE") == 0;
+            const char *value = scaleRow && play_mode::deck() ? kDeckScale : d.value;
             // (the PS2 mode draws all the console drew: it does not take these from the Low preset, its own defaults hold)
             if (play_mode::ps2() && (std::strcmp(d.key, "TF_NATIVE_SCALE_X") == 0 || std::strcmp(d.key, "TF_OCCLUSION_CULL") == 0 ||
                                      std::strcmp(d.key, "TF_SMALL_OBJECTS") == 0))
                 continue;
-#if defined(_WIN32)
-            _putenv_s(d.key, d.value);
-#else
-            setenv(d.key, d.value, 1);
-#endif
-            applied += (applied.empty() ? "" : ", ") + std::string(d.key) + "=" + d.value;
-            if (std::strcmp(d.key, "TF_NATIVE_RENDER_SCALE") == 0 && !(std::getenv("TF_NATIVE_MIN_LINES") && *std::getenv("TF_NATIVE_MIN_LINES")))
-            {
-#if defined(_WIN32)
-                _putenv_s("TF_NATIVE_MIN_LINES", "480");
-#else
-                setenv("TF_NATIVE_MIN_LINES", "480", 1);
-#endif
+            setVariable(d.key, value);
+            applied += (applied.empty() ? "" : ", ") + std::string(d.key) + "=" + value;
+            if (scaleRow && setOwn(0, "480"))
                 applied += " (at least 480 lines)";
-            }
-            if (std::strcmp(d.key, "TF_NATIVE_RENDER_SCALE") == 0 && kLowEndDynamic && !(std::getenv("TF_DYNAMIC_SCALE") && *std::getenv("TF_DYNAMIC_SCALE")))
-            {
-#if defined(_WIN32)
-                _putenv_s("TF_DYNAMIC_SCALE", "1");
-#else
-                setenv("TF_DYNAMIC_SCALE", "1", 1);
-#endif
-                applied += " (dynamic: 67-50% to hold the rate)";
-            }
+            if (scaleRow && kLowEndDynamic && setOwn(1, "1"))
+                applied += std::string(" (dynamic: ") + value + "-50% to hold the rate)";
         }
+        if (play_mode::deck())
+            setOwn(2, kDeckScale); // (where the Render scale's Auto starts again when it is chosen back)
+        if (!own.empty())
+            setVariable(kLowEndSet, own.c_str());
         if (!applied.empty())
             std::fprintf(stderr, "[graphics] built-in or low-end graphics: the Low preset's %s (not set in settings.ini)\n", applied.c_str());
     }
