@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.tfarmada.recomp"
-    android:versionCode="2"
-    android:versionName="0.2"
+    android:versionCode="3"
+    android:versionName="0.3"
     android:installLocation="auto">
 
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="true" />
@@ -23,22 +23,32 @@
         android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true">
 
-        <!-- (every change a foldable makes when it is folded or opened is the activity's own to take: SDL's cannot be made
-             again while the game runs) -->
+        <!-- What the icon opens: the game at once, or the screen that takes its files out of a .zip -->
         <activity
-            android:name="org.tfarmada.recomp.GameActivity"
+            android:name="org.tfarmada.recomp.StartActivity"
             android:exported="true"
-            android:launchMode="singleInstance"
-            android:alwaysRetainTaskState="true"
-            android:screenOrientation="sensorLandscape"
             android:resizeableActivity="true"
-            android:preferMinimalPostProcessing="true"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|colorMode|touchscreen|keyboard|keyboardHidden|navigation|mcc|mnc">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- (every change a foldable makes when it is folded or opened is the activity's own to take: SDL's cannot be made
+             again while the game runs) -->
+        <activity
+            android:name="org.tfarmada.recomp.GameActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:alwaysRetainTaskState="true"
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="true"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|colorMode|touchscreen|keyboard|keyboardHidden|navigation|mcc|mnc" />
 
         <activity
             android:name="org.tfarmada.recomp.RestartActivity"

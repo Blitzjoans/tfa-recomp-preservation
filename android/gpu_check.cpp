@@ -1,10 +1,11 @@
 // What the phone's GPU offers of what the Vulkan renderer asks (nr_vulkan.cpp, canDraw), in a few lines for the start's
-// message when the game's files are not there yet. The system's Vulkan opened by itself: the renderer's is not started.
+// screen (StartActivity.java), when the game's files are not there yet. The system's Vulkan opened by itself: the renderer's is not started.
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <jni.h>
 
 #include <string>
 #include <vector>
@@ -69,4 +70,9 @@ std::string gpuReport()
         destroy(instance, nullptr);
     __android_log_write(ANDROID_LOG_INFO, "TransformersArmada", out.c_str());
     return out; // (the library stays open: its driver may have threads of its own)
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_org_tfarmada_recomp_StartActivity_gpu(JNIEnv *env, jclass)
+{
+    return env->NewStringUTF(gpuReport().c_str());
 }

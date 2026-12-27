@@ -12,6 +12,7 @@ The APK holds code made from the player's own disc: for the player's own phone, 
 import argparse
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -90,7 +91,7 @@ def java_home(tools):
     return dict(os.environ, JAVA_HOME=str(tools / "jdk"), PATH=str(tools / "jdk" / "bin") + os.pathsep + os.environ["PATH"])
 
 
-def package(tools):
+def package(tools, serial):
     env = java_home(tools)
     here = ROOT / "android"
     work = BUILD / "apk"
@@ -111,15 +112,20 @@ def package(tools):
     if icon:
         (res / "drawable" / "icon.xml").unlink()
         (res / "drawable" / "icon.png").write_bytes(icon)
+    version = re.search(r'versionName="([^"]+)"', (here / "AndroidManifest.xml").read_text(encoding="utf-8"))[1]
+    elf = serial.replace("-", "_")[:-2] + "." + serial[-2:] # (SLES-52388: SLES_523.88)
+    (res / "values" / "made.xml").write_text(f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+        f'    <string name="elf_name" translatable="false">{elf}</string>\n    <string name="version" translatable="false">{version}</string>\n'
+        "</resources>\n", encoding="utf-8")
     run([bt / "aapt2.exe", "compile", "--dir", res, "-o", work / "res.zip"])
     shutil.copy2(ROOT / "settings.example.ini", work / "assets" / "settings.example.ini")
     base = work / "base.apk"
     run([bt / "aapt2.exe", "link", "-o", base, "-I", jar, "--manifest", here / "AndroidManifest.xml", "-A", work / "assets",
-         "--rename-manifest-package", PACKAGE, "--min-sdk-version", MIN_API, "--target-sdk-version", TARGET_API, work / "res.zip"])
+         "--rename-manifest-package", PACKAGE, "--min-sdk-version", MIN_API, "--target-sdk-version", TARGET_API, "--java", work / "r", work / "res.zip"])
 
     # SDL's Java and the port's own
     sdl = PC / "_deps" / "ps2x_sdl3-src" / "android-project" / "app" / "src" / "main" / "java"
-    sources = sorted(sdl.rglob("*.java")) + sorted((here / "java").rglob("*.java"))
+    sources = sorted(sdl.rglob("*.java")) + sorted((here / "java").rglob("*.java")) + sorted((work / "r").rglob("*.java"))
     (work / "sources.txt").write_text("\n".join('"' + slashes(s) + '"' for s in sources), encoding="utf-8")
     run([tools / "jdk" / "bin" / "javac.exe", "-nowarn", "-encoding", "UTF-8", "--release", "11", "-classpath", jar, "-d", work / "classes",
          "@" + slashes(work / "sources.txt")], env=env)
@@ -162,7 +168,7 @@ def main():
             configure(tools, o.serial)
         native(o.target, o.keep_going, o.jobs)
     if not o.only_native:
-        package(tools)
+        package(tools, o.serial)
 
 
 main()

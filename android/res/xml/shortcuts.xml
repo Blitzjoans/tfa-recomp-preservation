@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon's own menu (a long press): the start's screen with the game there, for its log. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="log"
+        android:enabled="true"
+        android:icon="@drawable/icon"
+        android:shortcutShortLabel="@string/log">
+        <intent
+            android:action="org.tfarmada.recomp.SHOW"
+            android:targetPackage="org.tfarmada.recomp"
+            android:targetClass="org.tfarmada.recomp.StartActivity" />
+    </shortcut>
+</shortcuts>

@@ -24,12 +24,20 @@ activity for the window, the sound and the pads, and the Vulkan renderer. Nothin
 
     adb install -r out/build-android/TransformersArmada.apk
 
-Open it once: it makes its folder and says that the game's files are missing. Copy the disc's folder there and open it again:
+Or send the APK to the phone and open it there. The first time it asks for the game's files, in either way:
 
-    adb push game /sdcard/Android/data/org.tfarmada.recomp/files/
+- **From a .zip on the phone** (its own button): any zip with the `game` folder in it, wherever in the zip - the PC's whole
+  folder will do. Only that folder is taken; a copy cut short goes on where it was, and the phone's saved games are never
+  replaced.
+- **From the PC**, once the app has been opened:
 
-By USB without adb: `Internal storage/Android/data/org.tfarmada.recomp/files/game`. Uninstalling the app deletes the folder,
-the saved games in it too.
+      adb push game /sdcard/Android/data/org.tfarmada.recomp/files/
+
+  By USB without adb: `Internal storage/Android/data/org.tfarmada.recomp/files/game`. 
+
+Uninstalling the app deletes the folder, the saved games in it too. A new APK over the old one keeps it.
+
+After a crash the app offers its log to share; a long press on its icon ("Registro") does too, at any time.
 
 In that folder:
 
