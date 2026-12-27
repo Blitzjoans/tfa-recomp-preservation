@@ -4696,6 +4696,10 @@ namespace mod_menu
             }
         }
         ps2_overlay::begin();
+        // (SDL3's window has no ImGui frame until Vulkan's device is there: the menu reopened after a restart comes before it on
+        // a phone, and ImGui has no font yet)
+        if (!ImGui::GetCurrentContext() || !ImGui::GetCurrentContext()->WithinFrameScope)
+            return;
         if (ownInput)
             feedOverlayInput();
         // (TODO 404, a test aid: TF_IMGUI_TIME_TEST=1 with the menu open, e.g. TF_MOD_MENU=1) ImGui's clock against the wall

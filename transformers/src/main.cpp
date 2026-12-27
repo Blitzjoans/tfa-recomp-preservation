@@ -337,6 +337,10 @@ static void startStep(const char *what)
     std::fflush(stderr);
 }
 
+#if defined(__ANDROID__)
+void androidLeave(); // (android/android_main.cpp)
+#endif
+
 int main(int argc, char *argv[])
 {
     // (the game is a windows program: started from a command window, it writes into it - console_attach.h)
@@ -733,6 +737,9 @@ int main(int argc, char *argv[])
         std::fflush(stdout);
         std::fflush(stderr);
         restart_wait::wait(); // (after a restart: stays until the game started again ends, so a launcher keeps the game's place)
+#if defined(__ANDROID__)
+        androidLeave(); // (android/android_main.cpp: the app closed, or started again)
+#endif
         std::_Exit(0);
     }
     catch (const std::exception &e)

@@ -29,6 +29,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -309,6 +310,8 @@ public class StartActivity extends Activity {
             case ApplicationExitInfo.REASON_CRASH:
             case ApplicationExitInfo.REASON_CRASH_NATIVE:
                 return "Error del programa" + more;
+            case ApplicationExitInfo.REASON_EXIT_SELF:
+                return e.getStatus() != 0 ? "Se cerró con el error " + e.getStatus() : null;
             case ApplicationExitInfo.REASON_ANR:
                 return "Dejó de responder" + more;
             case ApplicationExitInfo.REASON_LOW_MEMORY:
@@ -328,16 +331,14 @@ public class StartActivity extends Activity {
                 e.getReason(), e.getStatus(), e.getDescription()));
         }
         File runs = new File(mFiles, "runs");
-        File last = null;
         File[] logs = runs.listFiles((folder, name) -> name.startsWith("play_") && name.endsWith(".err"));
-        for (File f : logs != null ? logs : new File[0]) {
-            if (last == null || f.lastModified() > last.lastModified()) {
-                last = f;
-            }
-        }
         append(s, new File(runs, "crash.txt"), 12_000, 0);
-        if (last != null) {
-            append(s, last, 16_000, 48_000);
+        if (logs != null) {
+            // (the last two: a game started again by a setting has a short one of its own; the newest first, by their names' dates)
+            Arrays.sort(logs, (a, b) -> b.getName().compareTo(a.getName()));
+            for (int i = 0; i < Math.min(2, logs.length); ++i) {
+                append(s, logs[i], 14_000, 30_000);
+            }
         }
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Registro de Transformers Armada")
             .putExtra(Intent.EXTRA_TEXT, s.toString());

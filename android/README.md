@@ -58,5 +58,6 @@ gesture, or Select + Start opens the port's menu.
 
 - VU1's microcode runs without its translator to machine code (x86 only), and the emulated GS - the menus, the movies -
   is drawn by the CPU.
-- No HD movies (no FFmpeg), no updater, no Discord.
+- No FFmpeg: the game's movies are decoded by the runtime's own small MPEG-2 decoder (`Mpeg2Decoder.cpp`, PS2Recomp patch
+  1010; `PS2X_MPEG_DECODER=own` tries it on the PC). No HD movies, no updater, no Discord.
 - Off the screen the game stands still; folding or opening the phone makes the window's surface again.

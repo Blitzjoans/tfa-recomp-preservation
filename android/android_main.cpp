@@ -224,6 +224,13 @@ namespace
     }
 }
 
+// The game's end (main.cpp, which never returns: its threads are still there).
+void androidLeave()
+{
+    __android_log_print(ANDROID_LOG_INFO, kTag, "the game ended%s", g_again ? ", to start again" : "");
+    leave(g_again);
+}
+
 // For the touch controls (android/java/.../GameActivity.java): 1 the window is there, 2 the F1 menu is open.
 extern "C" JNIEXPORT jint JNICALL Java_org_tfarmada_recomp_GameActivity_nativeState(JNIEnv *, jclass)
 {
@@ -282,8 +289,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     setpriority(PRIO_PROCESS, 0, -4);
     std::string name = g_folder + "/TransformersRecomp";
     char *argv[] = {name.data(), nullptr};
-    const int code = gameMain(1, argv);
-    __android_log_print(ANDROID_LOG_INFO, kTag, "the game ended (code %d)%s", code, g_again ? ", to start again" : "");
-    leave(g_again);
-    return code;
+    gameMain(1, argv);
+    androidLeave();
+    return 0;
 }
