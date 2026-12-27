@@ -18,6 +18,7 @@
 #include "support_report.h"
 #include "photo_mode.h"
 #include "menu_logo.h"
+#include "menu_text.h"
 #include "menu_style.h"
 #include "menu_mouse.h"
 #include "pad_speaker.h"
@@ -478,9 +479,9 @@ namespace mod_menu
             {
                 std::lock_guard<std::mutex> guard(g_codeLock);
                 if (g_codeActive)
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Entering: %s", g_codeName.c_str());
+                    say::coloured(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Entering: %s", g_codeName.c_str());
                 else
-                    ImGui::TextWrapped("Open the screen a code belongs to, then press Enter: the code is typed for you and the "
+                    say::wrapped("Open the screen a code belongs to, then press Enter: the code is typed for you and the "
                                        "game runs its own cheat. Red Alert says so when the game accepts one.");
             }
             const char *section = nullptr;
@@ -496,9 +497,19 @@ namespace mod_menu
                 if (menu_style::smallButton("Enter"))
                     enterCode(cheat);
                 ImGui::SameLine();
-                ImGui::TextUnformatted(cheat.does);
+                say::plain(cheat.does);
                 if (ImGui::IsItemHovered())
-                    menu_style::setHelp(std::string("Buttons: ") + cheat.code);
+                {
+                    std::string buttons = std::string(menu_text::t("Buttons")) + ": ";
+                    const std::string code = cheat.code;
+                    for (size_t at = 0; at < code.size();)
+                    {
+                        const size_t end = std::min(code.find(", ", at), code.size());
+                        buttons += (at ? ", " : "") + menu_text::t(code.substr(at, end - at));
+                        at = end + 2;
+                    }
+                    menu_style::setHelp(buttons);
+                }
                 ImGui::PopID();
             }
         }
@@ -691,7 +702,7 @@ namespace mod_menu
             const std::string base = std::string("Transformers ") + (region == save_io::Region::Pal ? "PAL " : "NTSC ") + stampNow();
             std::string error;
             const bool ok = asFolder ? save_io::writeFolder(out, dir / base, error) : save_io::writePsu(out, dir / (base + ".psu"), error);
-            g_saveMessage = ok ? "Exported to " + (asFolder ? (dir / base / out.directory) : (dir / (base + ".psu"))).string()
+            g_saveMessage = ok ? menu_text::fill("Exported to {0}", {(asFolder ? (dir / base / out.directory) : (dir / (base + ".psu"))).string()})
                                : "Export failed: " + error;
         }
 
@@ -699,9 +710,9 @@ namespace mod_menu
         {
             const auto dates = save_io::slotDates(save);
             if (dates.empty())
-                ImGui::TextDisabled("    no slot used");
+                say::disabled("    no slot used");
             for (const std::string &date : dates)
-                ImGui::TextDisabled("    slot saved %s (UTC)", date.c_str());
+                say::disabled("    slot saved %s (UTC)", date.c_str());
         }
 
         // (TODO 279) Where the saves are, opened in Explorer: saves\ of the new folder layout, else the memory card's
@@ -721,7 +732,7 @@ namespace mod_menu
             if (ImGui::IsItemHovered())
                 menu_style::setHelp("Your saves on this PC. Copy this folder to back them up.");
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", note.empty() ? install_layout::savesDir(cardFolder()).string().c_str() : note.c_str());
+            say::disabled("%s", note.empty() ? install_layout::savesDir(cardFolder()).string().c_str() : note.c_str());
         }
 
         // One list of import candidates with an Import button per save. `where` = nullptr: the import folder's own
@@ -736,23 +747,23 @@ namespace mod_menu
                 {
                     const std::string card = f.path.parent_path().filename().string();
                     if (f.saves.empty())
-                        ImGui::TextWrapped("Found %s in %s (the game's own card folder), but no Transformers save is in it.",
+                        say::wrapped("Found %s in %s (the game's own card folder), but no Transformers save is in it.",
                                            f.path.filename().string().c_str(), card.c_str());
                     else
-                        ImGui::TextWrapped("Found %s in %s (the game's own card folder). Import it?",
+                        say::wrapped("Found %s in %s (the game's own card folder). Import it?",
                                            f.path.filename().string().c_str(), card.c_str());
                 }
                 else
                 {
-                    ImGui::TextUnformatted(f.path.filename().string().c_str());
+                    say::plain(f.path.filename().string().c_str());
                     if (f.saves.empty())
-                        ImGui::TextDisabled("    %s", f.error.c_str());
+                        say::disabled("    %s", f.error.c_str());
                 }
                 for (size_t k = 0; k < f.saves.size(); ++k)
                 {
                     const save_io::Save &save = f.saves[k];
                     ImGui::PushID(static_cast<int>(k));
-                    ImGui::Text("    %s", save_io::regionName(save.region));
+                    say::text("    %s", save_io::regionName(save.region));
                     ImGui::SameLine();
                     if (menu_style::smallButton("Import"))
                     {
@@ -764,8 +775,8 @@ namespace mod_menu
                     slotList(save);
                     if (ImGui::BeginPopupModal("Import this save?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
                     {
-                        ImGui::TextUnformatted("It replaces the save on the port's memory card.");
-                        ImGui::TextUnformatted("The current one is copied to Saves\\Backups first.");
+                        say::plain("It replaces the save on the port's memory card.");
+                        say::plain("The current one is copied to Saves\\Backups first.");
                         if (menu_style::button("Import", true))
                         {
                             if (g_confirmList && g_confirmFound < g_confirmList->size() &&
@@ -830,12 +841,12 @@ namespace mod_menu
             save_io::Save current;
             if (cardSave(current))
             {
-                ImGui::TextUnformatted(current.directory.c_str());
+                say::plain(current.directory.c_str());
                 slotList(current);
             }
             else
-                ImGui::TextDisabled("No save yet (%s)", cardFolder().string().c_str());
-            ImGui::TextUnformatted("Export it:");
+                say::disabled("No save yet (%s)", cardFolder().string().c_str());
+            say::plain("Export it:");
             ImGui::SameLine();
             if (menu_style::smallButton("NTSC .psu"))
                 exportSave(save_io::Region::Ntsc, false);
@@ -853,29 +864,29 @@ namespace mod_menu
             openSavesRow();
 
             menu_style::heading("Import from the Saves folder");
-            ImGui::TextWrapped("%s", savesFolder().string().c_str());
+            say::wrapped("%s", savesFolder().string().c_str());
             if (menu_style::smallButton("Open the folder"))
                 OpenURL(savesFolder().string().c_str());
             ImGui::SameLine();
             if (menu_style::smallButton("Refresh"))
                 scanSaves();
             if (g_found.empty() && g_stray.empty())
-                ImGui::TextDisabled("Nothing here yet: put .psu, .max, .psv, .ps2 cards or save folders in it.");
+                say::disabled("Nothing here yet: put .psu, .max, .psv, .ps2 cards or save folders in it.");
             else if (g_found.empty())
-                ImGui::TextDisabled("Nothing in this folder.");
+                say::disabled("Nothing in this folder.");
             foundList(g_found, nullptr);
             // (TODO 467) A save put in the game's own card folder (mc0 / mc1) instead of the folder above.
             foundList(g_stray, "Found");
             if (!g_saveMessage.empty())
             {
                 ImGui::Separator();
-                ImGui::TextWrapped("%s", g_saveMessage.c_str());
+                say::wrapped("%s", g_saveMessage.c_str());
             }
             // (TODO 467) The running game keeps the card it read at the start: a restart loads the imported save.
             if (g_importedNeedsRestart && runtime)
             {
                 if (g_importRestarting)
-                    ImGui::TextDisabled("Restarting...");
+                    say::disabled("Restarting...");
                 else if (menu_style::button("Restart the game", true))
                 {
                     g_importRestartError.clear();
@@ -889,7 +900,7 @@ namespace mod_menu
                 if (ImGui::IsItemHovered())
                     menu_style::setHelp("Starts the game again at the title screen. Progress not saved in this session is lost.");
                 if (!g_importRestartError.empty())
-                    ImGui::TextWrapped("Restart failed: %s. Close the game and start it again.", g_importRestartError.c_str());
+                    say::wrapped("Restart failed: %s. Close the game and start it again.", g_importRestartError.c_str());
             }
         }
 
@@ -1358,7 +1369,7 @@ namespace mod_menu
 
         void drawControls()
         {
-            ImGui::TextWrapped("Click Change, then press the key or mouse button, or turn the mouse wheel (Esc, the controller's Circle / B, or "
+            say::wrapped("Click Change, then press the key or mouse button, or turn the mouse wheel (Esc, the controller's Circle / B, or "
                                "waiting 8 seconds, cancels). Shift, Ctrl and Alt can be chosen too. A key moves: if another row had it, it is "
                                "taken off there. Add keeps the old ones too. Default puts that row back as it came; Clear empties it. "
                                "F1, F3, F6, F7, F8, F9 and F11 stay the game window's own keys. "
@@ -1402,7 +1413,7 @@ namespace mod_menu
             }
             if (g_capturing >= 0)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a key or mouse button, or turn the wheel, for: %s", kControls[g_capturing].label);
+                say::coloured(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a key or mouse button, or turn the wheel, for: %s", menu_text::t(kControls[g_capturing].label));
                 // (held state, not raylib's pressed queue: the runtime polls input several times a
                 // frame. Waits until everything held when Change was clicked is let go.)
                 int code = -1;
@@ -1445,7 +1456,7 @@ namespace mod_menu
                     const std::string name = ps2_host_input::keyName(code);
                     if (g_captureNote.rfind(name + " ", 0) != 0 || ImGui::GetTime() - g_captureNoteAt > 1.0)
                         std::fprintf(stderr, "[mod menu] keys: %s refused for '%s' (it %s)\n", name.c_str(), kControls[g_capturing].label, why);
-                    g_captureNote = name + " cannot be used: it " + why + ". Press another key.";
+                    g_captureNote = menu_text::fill("{0} cannot be used: it {1}. Press another key.", {name, menu_text::t(why)});
                     g_captureNoteAt = ImGui::GetTime();
                     g_captureArmed = false;
                 }
@@ -1467,13 +1478,13 @@ namespace mod_menu
                         if (without == other)
                             continue;
                         setList(c.input, without);
-                        movedFrom += (movedFrom.empty() ? "" : ", ") + std::string(c.label);
+                        movedFrom += (movedFrom.empty() ? "" : ", ") + std::string(menu_text::t(c.label));
                         std::fprintf(stderr, "[mod menu] keys: %s taken off '%s' (now %s)\n", name.c_str(), c.label,
                                      without.empty() ? "-" : without.c_str());
                     }
                     setList(input, list);
                     std::fprintf(stderr, "[mod menu] keys: '%s' is now %s\n", kControls[g_capturing].label, list.c_str());
-                    g_captureNote = movedFrom.empty() ? "" : name + " was taken off: " + movedFrom + ".";
+                    g_captureNote = movedFrom.empty() ? "" : menu_text::fill("{0} was taken off: {1}.", {name, movedFrom});
                     g_captureNoteAt = ImGui::GetTime();
                     g_capturing = -1;
                     g_captureEndedAt = ImGui::GetTime();
@@ -1481,7 +1492,7 @@ namespace mod_menu
             }
             if (!g_captureNote.empty() && ImGui::GetTime() - g_captureNoteAt < 10.0)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", g_captureNote.c_str());
+                say::coloured(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", g_captureNote.c_str());
             }
             if (ImGui::BeginTable("controls", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX))
             {
@@ -1490,14 +1501,14 @@ namespace mod_menu
                     ImGui::PushID(i);
                     ImGui::TableNextRow(0, menu_style::textSize() * 2.0f);
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted(kControls[i].label);
+                    say::plain(kControls[i].label);
                     ImGui::TableSetColumnIndex(1);
                     const std::string list = listFor(layout, kControls[i].input);
                     if (g_capturing == i)
-                        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a key... (Esc cancels, %.0f s)",
+                        say::coloured(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a key... (Esc cancels, %.0f s)",
                                            std::max(0.0, 8.0 - (ImGui::GetTime() - g_captureAt)));
                     else
-                        ImGui::TextUnformatted(list.empty() ? "-" : list.c_str());
+                        say::plain(list.empty() ? "-" : list.c_str());
                     ImGui::TableSetColumnIndex(2);
                     // (TODO 431) The click that ended a capture (a mouse button taken as the key) is not also a new Change / Add,
                     // nor one of a capture under way: 0.4 s after one ends, and while one runs, they take no click.
@@ -1568,6 +1579,8 @@ namespace mod_menu
                                           "LB", "RB", "LT", "RT", "LS", "RS", "Menu", "View"};
         const char *const kPadSwitch[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "B", "A", "Y", "X",
                                             "L", "R", "ZL", "ZR", "Left stick press", "Right stick press", "+", "-"};
+        const char *const kPadSteam[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "A", "B", "X", "Y",
+                                           "L1", "R1", "L2", "R2", "L3", "R3", "Menu", "View"};
         int g_padCapturing = -1;   // the row waiting for a controller button
         bool g_padArmed = false;   // everything held at the click let go
         double g_padCaptureAt = 0.0;
@@ -1647,13 +1660,14 @@ namespace mod_menu
         {
             const bool xbox = ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::Xbox;
             const pad_look::Look look = xbox ? pad_look::look() : pad_look::Look::PlayStation; // (the pad behind Steam Input, Nintendo's)
-            const char *const *names = look == pad_look::Look::Nintendo ? kPadSwitch : look == pad_look::Look::PlayStation ? kPadPlayStation : kPadXbox;
-            ImGui::TextWrapped("Which controller button does what. Click Change, then press the controller button (Esc, or "
+            const char *const *names = look == pad_look::Look::Nintendo ? kPadSwitch : look == pad_look::Look::PlayStation ? kPadPlayStation
+                                       : look == pad_look::Look::Steam ? kPadSteam : kPadXbox;
+            say::wrapped("Which controller button does what. Click Change, then press the controller button (Esc, or "
                                "waiting 8 seconds, cancels). The F1 menu's own buttons stay as they are.");
             const std::string layout = ps2_host_input::padBindings();
             if (g_padCapturing >= 0)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a controller button for: %s", kPadRows[g_padCapturing].label);
+                say::coloured(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Press a controller button for: %s", menu_text::t(kPadRows[g_padCapturing].label));
                 bool any = false;
                 const int held = padHeld(any);
                 if (!any)
@@ -1679,7 +1693,7 @@ namespace mod_menu
                     ImGui::PushID(1000 + i);
                     ImGui::TableNextRow(0, menu_style::textSize() * 2.0f);
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted(kPadRows[i].label);
+                    say::plain(kPadRows[i].label);
                     ImGui::TableSetColumnIndex(1);
                     std::string shown;
                     const std::string list = listFor(layout, kPadRows[i].input);
@@ -1695,9 +1709,9 @@ namespace mod_menu
                     }
                     const bool moved = list != kPadRows[i].input;
                     if (moved)
-                        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", shown.empty() ? "-" : shown.c_str());
+                        say::coloured(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", shown.empty() ? "-" : shown.c_str());
                     else
-                        ImGui::TextUnformatted(shown.empty() ? "-" : shown.c_str());
+                        say::plain(shown.empty() ? "-" : shown.c_str());
                     ImGui::TableSetColumnIndex(2);
                     if (menu_style::smallButton("Change"))
                     {
@@ -2462,12 +2476,13 @@ namespace mod_menu
             if (names.empty())
                 return;
             const std::string &base = now.options[static_cast<size_t>(now.base)].label;
-            std::string line = "Not as in " + base + ": ";
+            std::string line;
             for (size_t i = 0; i < names.size(); ++i)
-                line += (i ? ", " : "") + names[i];
+                line += (i ? ", " : "") + menu_text::t(names[i]);
+            line = menu_text::fill("Not as in {0}: {1}", {menu_text::t(base), line});
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            const std::string reset = names.size() == 1 ? "Reset 1 changed setting to " + base
-                                                        : "Reset " + std::to_string(names.size()) + " changed settings to " + base;
+            const std::string reset = names.size() == 1 ? menu_text::fill("Reset 1 changed setting to {0}", {menu_text::t(base)})
+                                                        : menu_text::fill("Reset {0} changed settings to {1}", {std::to_string(names.size()), menu_text::t(base)});
             if (menu_style::button(reset.c_str()))
                 apply(Option{base, now.changed});
             ImGui::PushTextWrapPos(0.0f);
@@ -2551,17 +2566,25 @@ namespace mod_menu
                     wide("Ultrawide 2.4:1", "2.4")};
         }
 
+        std::string sizeText(int width, int height) { return std::to_string(width) + "\xC2\xA0\xC3\x97\xC2\xA0" + std::to_string(height); } // (one word: never cut at a line's end)
+
         // The Steam Deck mode's screen, in place of the rows that choose one: the mode does it by itself.
         void deckScreen()
         {
             if (g_list)
                 return;
             const int w = GetScreenWidth(), h = GetScreenHeight();
-            const std::string size = std::to_string(w) + " \xC3\x97 " + std::to_string(h) + shapeName(w, h, ", ", "");
+            const std::string size = sizeText(w, h) + shapeName(w, h, ", ", "");
             const deck::Screen s = deck::screen();
             ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(kNoteColour, "%s", ((s.internal ? "Pantalla de la Steam Deck: " : s.known ? "Monitor o tele: " : "Pantalla: ") + size).c_str());
-            ImGui::TextDisabled("La resoluci\xC3\xB3n y la pantalla completa se ponen solas, y cambian al conectar o quitar un monitor.");
+            int width = 0, height = 0, toWidth = 0, toHeight = 0;
+            const std::string name = menu_text::t(s.internal ? "The Steam Deck's screen" : s.known ? "Monitor or TV" : "Screen");
+            const bool steam = deck::steamUpscales(width, height, toWidth, toHeight);
+            const std::string line = steam ? name + ": " + sizeText(toWidth, toHeight) + shapeName(toWidth, toHeight, ", ", "") +
+                                                 menu_text::fill(" (the game at {0}, SteamOS upscaling)", {sizeText(width, height)})
+                                           : name + ": " + size;
+            ImGui::TextColored(kNoteColour, "%s", line.c_str());
+            say::disabled("The resolution and the full screen are set by themselves, and change when a monitor is plugged in or out.");
             ImGui::PopTextWrapPos();
         }
 
@@ -2575,6 +2598,8 @@ namespace mod_menu
             return {{"Match device", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "auto", {}}}},
                     {"PlayStation", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "ps", {"auto"}}}},
                     {"Xbox", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "xbox", {}}}},
+                    {"Steam Deck", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "steam", {}}}},
+                    {"Xbox 360", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "xbox360", {}}}},
                     {"Nintendo Switch", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "switch", {}}}},
                     {"Keyboard", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "keys", {}}}},
                     {"PS2 (original)",
@@ -2608,8 +2633,8 @@ namespace mod_menu
             // (Kept in settings.ini only, never a row: the HD texture pack's folder and the HD set's - the Graphics
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
             "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
-            "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
-            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_LANDING_DUST", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_DECK_UPSCALE", "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
+            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
             "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
@@ -2681,7 +2706,7 @@ namespace mod_menu
                 return;
             menu_style::heading("Graphics driver");
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")));
-            ImGui::TextWrapped("%s", w.c_str());
+            say::wrapped("%s", w.c_str());
             ImGui::PopStyleColor();
         }
 
@@ -2705,10 +2730,10 @@ namespace mod_menu
             if (off)
                 line = "HD textures are Off: the game's own textures.";
             else if (!pack.empty() && pack == was)
-                line = "In use: your PCSX2 texture pack (" + pack + "). While it is chosen, it is used instead of the HD textures "
-                       "made here.";
+                line = menu_text::fill("In use: your PCSX2 texture pack ({0}). While it is chosen, it is used instead of the HD textures "
+                                       "made here.", {pack});
             else if (!pack.empty())
-                line = "Chosen for the next start: your PCSX2 texture pack (" + pack + ").";
+                line = menu_text::fill("Chosen for the next start: your PCSX2 texture pack ({0}).", {pack});
             else if (!was.empty())
                 line = "The pack is still in use until you restart the game.";
             else if (madeSet)
@@ -2718,9 +2743,9 @@ namespace mod_menu
             else
                 line = "In use: the game's own textures, until HD textures are made here.";
             ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "%s", line.c_str());
+            say::coloured(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "%s", line.c_str());
             if (const std::string st = hd_pack::status(); !st.empty())
-                ImGui::TextWrapped("%s", st.c_str());
+                say::wrapped("%s", st.c_str());
             ImGui::PopTextWrapPos();
         }
 
@@ -2733,26 +2758,48 @@ namespace mod_menu
             const nr::frame::Shown s = nr::frame::shown();
             const int scale = nr::frame::renderScale(), across = nr::frame::horizontalScale();
             const bool temporal = nr::taa::upscalerOn();
-            const auto size = [](int w, int h) { return std::to_string(w) + " \xC3\x97 " + std::to_string(h); };
+            using menu_text::fill;
+            int width = 0, height = 0, toWidth = 0, toHeight = 0;
+            const bool steam = deck::steamUpscales(width, height, toWidth, toHeight);
             ImGui::PushTextWrapPos(0.0f);
-            if (s.width > 0 && s.toWidth > 0)
+            if (steam)
+                ImGui::TextColored(kNoteColour, "%s", fill("Now: drawn at {0}, and SteamOS enlarges the whole picture to {1}.",
+                                                           {sizeText(width, height), sizeText(toWidth, toHeight)}).c_str());
+            else if (s.width > 0 && s.toWidth > 0)
             {
+                const std::string from = sizeText(s.width, s.height), to = sizeText(s.toWidth, s.toHeight);
                 std::string line;
                 if (temporal)
-                    line = "Ahora: FSR 3 / 4 encendido. Se dibuja al " + std::to_string(scale) + " % y se ve a " + size(s.toWidth, s.toHeight) + ".";
+                    line = fill("Now: FSR 3 / 4 is on. Drawn at {0}% and shown at {1}.", {std::to_string(scale), to});
                 else if (!nr::frame::enlarges(static_cast<float>(s.width), static_cast<float>(s.height), static_cast<float>(s.toWidth), static_cast<float>(s.toHeight)))
-                    line = "Ahora: se dibuja a " + size(s.width, s.height) + ", toda la pantalla. FSR no hace falta.";
+                    line = fill("Now: drawn at {0}, the whole screen. FSR is not needed.", {from});
                 else
-                    line = "Ahora: se dibuja a " + size(s.width, s.height) + (s.fsr1 ? " y FSR 1 lo ampl\xC3\xAD" "a a " : " y se estira sin FSR a ") +
-                           size(s.toWidth, s.toHeight) + ".";
+                    line = fill(s.fsr1 ? "Now: drawn at {0}, and the game's own FSR 1 enlarges it to {1}."
+                                       : "Now: drawn at {0} and stretched to {1} without FSR.", {from, to});
                 ImGui::TextColored(kNoteColour, "%s", line.c_str());
             }
-            if (temporal)
-                ImGui::TextDisabled("Horizontal resolution no se puede cambiar con FSR 3 / 4: pon Upscaler en FSR 1.");
+            if (steam)
+                say::disabled("Render scale, Horizontal resolution and Upscaler wait meanwhile: the picture would be enlarged twice.");
+            else if (temporal)
+                say::disabled("Horizontal resolution cannot be changed with FSR 3 / 4: set Upscaler to FSR 1.");
             else if (across < 100 && across >= scale)
-                ImGui::TextDisabled("Horizontal resolution (%d %%) no a\xC3\xB1" "ade nada mientras Render scale est\xC3\xA9 en %d %%.", across, scale);
+                ImGui::TextDisabled("%s", fill("Horizontal resolution ({0}%) adds nothing while Render scale is at {1}%.",
+                                               {std::to_string(across), std::to_string(scale)}).c_str());
             if (play_mode::deck())
-                ImGui::TextDisabled("El indicador FSR del panel de Steam es otro, el de la consola: aqu\xC3\xAD lo normal es que salga apagado.");
+            {
+                // (deck.h: what Steam's own FSR ON / OFF says, and how to have it on. The filter chosen in Steam's menu cannot be
+                // read from here: only told.)
+                if (steam)
+                    say::disabled("FSR in Steam's performance overlay: for it to read ON, press the ... button (Steam's quick menu) > Performance > "
+                                  "Scaling Filter > FSR. With another filter SteamOS enlarges it without FSR, and it reads OFF.");
+                else
+                {
+                    ImGui::TextDisabled("%s", fill("FSR in Steam's performance overlay: OFF is normal here. It tells of SteamOS's own FSR, which has "
+                                                   "nothing to enlarge while the game fills the screen; the game's own FSR is not counted.", {}).c_str());
+                    ImGui::TextDisabled("%s", fill("To turn it ON and save battery: 1) SteamOS upscaling, below, at {0}. 2) The ... button (Steam's quick "
+                                                   "menu) > Performance > Scaling Filter > FSR.", {deck::suggestedSize()}).c_str());
+                }
+            }
             ImGui::PopTextWrapPos();
         }
 
@@ -2771,6 +2818,8 @@ namespace mod_menu
             keyRow("TF_NATIVE_RENDER_SCALE");
             keyRow("TF_NATIVE_SCALE_X");
             keyRow("TF_NATIVE_UPSCALER");
+            if (g_list || play_mode::deck())
+                keyRow("TF_DECK_UPSCALE"); // (deck.h; the other modes have nothing to do with it)
             if (advanced("graphics-upscaler"))
             {
                 keyRow("TF_NATIVE_UPSCALE_LINES");
@@ -2784,7 +2833,7 @@ namespace mod_menu
             if (!g_list && ps2_settings::value("TF_RENDERER") == "native")
             {
                 ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextDisabled("With the native renderer the game is drawn at the window's size: its resolution is the Render scale "
+                say::disabled("With the native renderer the game is drawn at the window's size: its resolution is the Render scale "
                                     "setting, above. This row sets only the menus and movies.");
                 ImGui::PopTextWrapPos();
             }
@@ -2854,14 +2903,14 @@ namespace mod_menu
                     {
                         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")));
                         if (graphics_driver::softwareOnly()) // (TODO 356)
-                            ImGui::TextWrapped("Windows shows this session no graphics card (a remote desktop, or no graphics driver "
+                            say::wrapped("Windows shows this session no graphics card (a remote desktop, or no graphics driver "
                                                "installed): HD textures are not made now.");
                         else
-                            ImGui::TextWrapped("Built-in or low-end graphics: HD textures are not made on this PC (they make the "
+                            say::wrapped("Built-in or low-end graphics: HD textures are not made on this PC (they make the "
                                                "game stutter or crash on it).");
                         ImGui::PopStyleColor();
                         if (!note.empty() && ImGui::GetTime() - noteAt < 6.0)
-                            ImGui::TextWrapped("%s", note.c_str());
+                            say::wrapped("%s", note.c_str());
                         // (TODO 290 (17)) Their only HD textures: a PCSX2 texture pack of the player's own, used where it is.
                         if (menu_style::button("I have HD textures (PCSX2 pack)"))
                             hd_pack::choose();
@@ -2946,9 +2995,9 @@ namespace mod_menu
                         ImGui::Dummy(ImVec2(0.0f, 6.0f));
                         menu_style::heading("Make HD textures?");
                         ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextUnformatted(disk);
-                        ImGui::TextUnformatted(time);
-                        ImGui::TextUnformatted(whilePlaying ? "The game runs a little slower until they are done."
+                        say::plain(disk);
+                        say::plain(time);
+                        say::plain(whilePlaying ? "The game runs a little slower until they are done."
                                                             : "Nothing changes while you play: the window prepares the disc's images, then "
                                                               "waits. Start the game again afterwards to use them.");
                         ImGui::PopTextWrapPos();
@@ -2965,12 +3014,12 @@ namespace mod_menu
                             card = false;
                     }
                     else if (verify.state == "running")
-                        ImGui::TextDisabled("Verifying the HD textures: %lld of %lld files checked", verify.done, verify.total);
+                        say::disabled("Verifying the HD textures: %lld of %lld files checked", verify.done, verify.total);
                     else if (verify.state == "done" && makeLabel == "Verify HD textures")
                     {
                         ImGui::PushTextWrapPos(0.0f);
                         for (const std::string &l : verify.lines)
-                            ImGui::TextDisabled("%s", l.c_str());
+                            say::disabled("%s", l.c_str());
                         ImGui::PopTextWrapPos();
                     }
                     // (TODO 352) What the small window is doing, for as long as it is so (the note above lasts seconds).
@@ -2978,7 +3027,7 @@ namespace mod_menu
                         if (const std::string status = hd_progress::statusLine(); !status.empty())
                         {
                             ImGui::PushTextWrapPos(0.0f);
-                            ImGui::TextColored(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "%s", status.c_str());
+                            say::coloured(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "%s", status.c_str());
                             ImGui::PopTextWrapPos();
                         }
                     // (PR #20) The preset: saved to hd_options.json, and the small window shrinks or makes what it needs.
@@ -2994,7 +3043,7 @@ namespace mod_menu
                         noteAt = ImGui::GetTime();
                     }
                     if (!note.empty() && ImGui::GetTime() - noteAt < 10.0)
-                        ImGui::TextDisabled("%s", note.c_str());
+                        say::disabled("%s", note.c_str());
                     hdInUse(makeLabel == "Verify HD textures" || makeLabel == "Verifying HD textures");
                     }
                 }
@@ -3022,7 +3071,6 @@ namespace mod_menu
                 keyRow("TF_NATIVE_BLOOM_STRENGTH");
                 keyRow("TF_MOTION_TRAILS");
                 keyRow("TF_SOFT_PARTICLES");
-                keyRow("TF_LANDING_DUST");
                 keyRow("TF_NATIVE_TONEMAP");
                 keyRow("TF_NATIVE_TONE_STRENGTH");
                 keyRow("TF_NATIVE_CLARITY");
@@ -3151,7 +3199,7 @@ namespace mod_menu
             // plainly, not the old letters in silence.)
             if (!g_list)
                 if (const SettingRow *crisp = rowFor("TF_CRISP_TEXT"); crisp && crisp->available && valueOf(*crisp) != "0" && !hd_progress::crispFontsFound())
-                    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Sharp text: not made yet - the HD textures step makes them");
+                    say::coloured(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Sharp text: not made yet - the HD textures step makes them");
             mergedRow("prompts", "Button prompts",
                       "Which buttons the game shows in its hints. Match device: your keys, or your controller's buttons.",
                       buttonPrompts(), false);
@@ -3179,7 +3227,7 @@ namespace mod_menu
                     speedrun_timer::reset();
                 const speedrun_timer::View v = speedrun_timer::view();
                 for (size_t i = 0; i < v.splits.size(); ++i)
-                    ImGui::TextDisabled("Level %zu   %s", i + 1, speedrun_timer::format(v.splits[i]).c_str());
+                    say::disabled("Level %zu   %s", i + 1, speedrun_timer::format(v.splits[i]).c_str());
             }
             }
             advancedEnd();
@@ -3222,7 +3270,7 @@ namespace mod_menu
             keyRow("TF_APEX_FORWARD_EXTRA_KEY"); // (TODO 326: the wheel up moves forward too)
             if (!g_list)
             {
-                ImGui::TextWrapped("Walk: the move keys (W A S D). Jump: Space, and the extra jump key (the wheel down). Move forward: W, and "
+                say::wrapped("Walk: the move keys (W A S D). Jump: Space, and the extra jump key (the wheel down). Move forward: W, and "
                                    "the extra key (the wheel up). A wheel notch is a short press; while these use the wheel, the right-click "
                                    "aim's zoom steps leave it to them. Aim down sights: the right mouse button. A gamepad keeps its own "
                                    "buttons, and the stick's tilt walks or sprints.");
@@ -3260,10 +3308,10 @@ namespace mod_menu
                         if (!has)
                             continue;
                         if (others.empty())
-                            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s: only on %s - it has no key while Apex movement is on (Controls > Keys)",
-                                               c.label, name.c_str());
+                            say::coloured(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s: only on %s - it has no key while Apex movement is on (Controls > Keys)",
+                                               menu_text::t(c.label), name.c_str());
                         else
-                            ImGui::TextDisabled("%s moves to %s (it was also on %s)", c.label, others.c_str(), name.c_str());
+                            say::disabled("%s moves to %s (it was also on %s)", menu_text::t(c.label), others.c_str(), name.c_str());
                     }
                 }
             }
@@ -3308,7 +3356,7 @@ namespace mod_menu
                 state_manager::drawRecordings(closeMenu);
             pageHeading("For testing");
             if (!g_list)
-                ImGui::TextDisabled("Switches for tests and the developers' own options (most of these take effect from the next level).");
+                say::disabled("Switches for tests and the developers' own options (most of these take effect from the next level).");
             settingRows(Page::Other);
         }
 
@@ -3340,7 +3388,7 @@ namespace mod_menu
                 return;
             }
             menu_style::heading("When something goes wrong");
-            ImGui::TextWrapped("A report is one zip file with the game's logs, your settings and your PC's details. "
+            say::wrapped("A report is one zip file with the game's logs, your settings and your PC's details. "
                                "No saves and nothing of the game's own files are in it. Send it with your bug report.");
             if (menu_style::button("Make a report"))
             {
@@ -3353,7 +3401,7 @@ namespace mod_menu
             if (menu_style::button("Open logs folder"))
                 support_report::openFolder(install_layout::logsDir());
             if (!g_reportNote.empty())
-                ImGui::TextWrapped("%s", g_reportNote.c_str());
+                say::wrapped("%s", g_reportNote.c_str());
         }
 
         bool pageShown(Page page)
@@ -3807,6 +3855,23 @@ namespace mod_menu
         void drawMenu(PS2Runtime &runtime)
         {
             using namespace menu_style;
+            // TF_MENU_TEXT_MISSING=1 (tests): every row's texts asked for once, shown or not (menu_text.h logs the ones without a translation).
+            static bool asked = [] { const char *e = std::getenv("TF_MENU_TEXT_MISSING"); return !e || *e != '1'; }();
+            if (!std::exchange(asked, true))
+            {
+                for (const SettingRow &r : rows())
+                {
+                    menu_text::t(labelOf(r));
+                    menu_text::t(r.help);
+                    for (const auto &c : r.choices)
+                        menu_text::t(choiceLabel(r, c));
+                }
+                for (const Words &w : kWords)
+                    menu_text::t(w.label), menu_text::t(w.help);
+                for (const auto &options : {presets(), trees(), aspectRatios(), buttonPrompts(), volumes()})
+                    for (const Option &o : options)
+                        menu_text::t(o.label);
+            }
             const float w = static_cast<float>(GetScreenWidth()), h = static_cast<float>(GetScreenHeight());
             const float size = textSize();
             const float pad = size * 1.6f;
@@ -3839,9 +3904,9 @@ namespace mod_menu
                 dl->AddText(f.title, titleSize, ImVec2(pad, pad * 0.6f), IM_COL32(255, 255, 255, 255), "TRANSFORMERS");
                 titleExtent = f.title->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "TRANSFORMERS");
             }
-            std::string under = "ARMADA   //   COMMAND CONSOLE";
+            std::string under = menu_text::t("ARMADA   //   COMMAND CONSOLE");
             if (const char *mode = play_mode::headerText(); *mode)
-                under += std::string("   //   ") + mode;
+                under += std::string("   //   ") + menu_text::t(mode);
             dl->AddText(f.heading, size * 0.62f, ImVec2(pad + size * 0.1f, pad * 0.6f + titleExtent.y + size * 0.1f), colour("blue"),
                         under.c_str());
             {
@@ -3884,7 +3949,7 @@ namespace mod_menu
                                      ImGui::GetIO().Framerate);
                     }
                 }
-                const char *keys = menuKeys();
+                const char *keys = menu_text::t(menuKeys());
                 const ImVec2 ke = f.heading->CalcTextSizeA(size * 0.55f, FLT_MAX, 0.0f, keys);
                 dl->AddText(f.heading, size * 0.55f, ImVec2(w - pad - ke.x, pad * 0.8f), colour("dim"), keys);
                 const ImVec2 fe = f.heading->CalcTextSizeA(size * 0.55f, FLT_MAX, 0.0f, fps);
@@ -3892,13 +3957,13 @@ namespace mod_menu
                 float lineY = pad * 0.8f + ke.y + fe.y + 12.0f;
                 if (updates::updateAvailable()) // (TODO 104: a newer version - the About page)
                 {
-                    const char *update = "UPDATE AVAILABLE - ABOUT";
+                    const char *update = menu_text::t("UPDATE AVAILABLE - ABOUT");
                     const ImVec2 ue = f.heading->CalcTextSizeA(size * 0.55f, FLT_MAX, 0.0f, update);
                     dl->AddText(f.heading, size * 0.55f, ImVec2(w - pad - ue.x, lineY), colour("amber"), update);
                     lineY += ue.y + 6.0f;
                 }
                 // (TODO 219) The HD textures still being made: how far they are.
-                if (const std::string hd = hd_progress::line(); !hd.empty())
+                if (const std::string hd = menu_text::t(hd_progress::line()); !hd.empty())
                 {
                     const ImVec2 he = f.heading->CalcTextSizeA(size * 0.55f, FLT_MAX, 0.0f, hd.c_str());
                     dl->AddText(f.heading, size * 0.55f, ImVec2(w - pad - he.x, lineY), colour("blue"), hd.c_str());
@@ -3960,7 +4025,7 @@ namespace mod_menu
                 const bool hot = ImGui::IsItemHovered();
                 dl->AddLine(ImVec2(ra.x, ra.y - size * 0.3f), ImVec2(rb.x, ra.y - size * 0.3f), colour("line"), 1.0f);
                 dl->AddText(f.text, size * 0.9f, ImVec2(ra.x, ra.y + rowH * 0.5f - size * 0.5f), hot ? colour("text") : colour("dim"),
-                            "Show all settings");
+                            menu_text::t("Show all settings"));
                 const float sh = size * 1.0f, sw = sh * 1.9f;
                 const ImVec2 ka(rb.x - sw, ra.y + (rowH - sh) * 0.5f), kb(rb.x, ka.y + sh);
                 dl->AddRectFilled(ka, kb, all ? colour("blue") : IM_COL32(30, 37, 49, 255), sh * 0.5f);
@@ -4013,13 +4078,6 @@ namespace mod_menu
             // (TODO 286 c) Quit game at the bottom right: its button, or once pressed "Yes, quit" and "No, keep playing" in
             // its place; the restart button (when one waits) to its left.
             ++g_menuFrames;
-            const auto buttonWidth = [&](const char *label)
-            {
-                std::string t(label);
-                for (char &c : t)
-                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                return f.heading->CalcTextSizeA(size * 0.62f, FLT_MAX, 0.0f, t.c_str()).x + size * 1.8f;
-            };
             const bool quitAsked = g_quitAskedFrame != 0u;
             const float gap = size * 0.5f;
             const float quitWidth = quitAsked ? buttonWidth("Yes, quit") + gap + buttonWidth("No, keep playing") : buttonWidth("Quit game");
@@ -4036,14 +4094,14 @@ namespace mod_menu
             const char *const restartLabel = modRestart ? "Restart game" : hdRestart ? "Restart for HD textures" : "Restart to apply";
             const float restartWidth = !restartShown ? 0.0f
                                        : (ps2_settings::restarting() || g_modRestarting)
-                                             ? f.text->CalcTextSizeA(size, FLT_MAX, 0.0f, "Restarting...").x + gap
+                                             ? f.text->CalcTextSizeA(size, FLT_MAX, 0.0f, menu_text::t("Restarting...")).x + gap
                                              : buttonWidth(restartLabel) + gap;
-            const std::string helpText = quitAsked ? std::string("Quit the game? Your settings are kept; what you did since "
+            const std::string helpText = quitAsked ? menu_text::t("Quit the game? Your settings are kept; what you did since "
                                                                  "the game last saved is lost.")
-                                         : modRestart ? std::string("Mod changes need a restart. Save your game first; restart returns to the title screen.")
+                                         : modRestart ? menu_text::t("Mod changes need a restart. Save your game first; restart returns to the title screen.")
                                          : help().empty() && hd_progress::readyToRestart() && !anyPending()
-                                             ? std::string("The HD textures made in the background are ready. Restart to use them: you come back where you are.")
-                                         : help().empty() ? std::string("Point at a setting for what it does. Changes are saved at once.")
+                                             ? menu_text::t("The HD textures made in the background are ready. Restart to use them: you come back where you are.")
+                                         : help().empty() ? menu_text::t("Point at a setting for what it does. Changes are saved at once.")
                                                           : help();
             {
                 // (TODO 353) The help text: up to the buttons, and all of it inside the footer - three lines start a little
@@ -4083,7 +4141,7 @@ namespace mod_menu
                 ImGui::SetCursorScreenPos(ImVec2(w - pad - rightWidth - restartWidth, bottom + size * 0.8f));
                 ImGui::PushFont(f.text, size);
                 if (ps2_settings::restarting() || g_modRestarting)
-                    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colour("amber")), "Restarting...");
+                    say::coloured(ImGui::ColorConvertU32ToFloat4(colour("amber")), "Restarting...");
                 else if (button(restartLabel, true))
                 {
                     if (modRestart && ext::restartGame(true))
@@ -4149,7 +4207,7 @@ namespace mod_menu
                 ImGui::PopFont();
             }
             if (const std::string message = ps2_settings::restartMessage(); !message.empty())
-                dl->AddText(f.text, size * 0.75f, ImVec2(pad, bottom + size * 2.2f), colour("amber"), message.c_str());
+                dl->AddText(f.text, size * 0.75f, ImVec2(pad, bottom + size * 2.2f), colour("amber"), menu_text::t(message).c_str());
             if (!g_modRestartError.empty())
                 dl->AddText(f.text, size * 0.75f, ImVec2(pad, bottom + size * 2.2f), colour("amber"), g_modRestartError.c_str());
             ext::restartGame(false); // (an extension's restart dialog, while it is open: port_ext.h)
@@ -4599,7 +4657,7 @@ namespace mod_menu
             const speedrun_timer::View v = speedrun_timer::view();
             const int size = std::max(18, GetScreenHeight() / 28);
             const std::string level = speedrun_timer::format(v.level);
-            const std::string total = "total " + speedrun_timer::format(v.total);
+            const std::string total = menu_text::t("total") + std::string(" ") + speedrun_timer::format(v.total);
             const int x = GetScreenWidth() - std::max(MeasureText(level.c_str(), size), MeasureText(total.c_str(), size * 2 / 3)) - size;
             DrawText(level.c_str(), x + 2, size / 2 + 2, size, Color{0, 0, 0, 170});
             DrawText(level.c_str(), x, size / 2, size, v.inLevel ? Color{255, 255, 255, 235} : Color{170, 170, 170, 200});
@@ -4624,7 +4682,7 @@ namespace mod_menu
             }
             static std::string shownMessage;
             static double messageSince = -1.0;
-            if (const std::string message = updates::startMessage(); message != shownMessage)
+            if (const std::string message = menu_text::t(updates::startMessage()); message != shownMessage)
             {
                 shownMessage = message;
                 messageSince = GetTime();
@@ -4638,25 +4696,26 @@ namespace mod_menu
             // (TODO 291) A lost graphics device: the game restarted itself from the moment it was at, or went on with the emulated renderer.
             {
                 double age = 0.0;
-                if (const std::string gpu = gpu_recovery::message(age); !gpu.empty() && age < 15.0)
+                if (const std::string gpu = menu_text::t(gpu_recovery::message(age)); !gpu.empty() && age < 15.0)
                 {
                     DrawText(gpu.c_str(), size + 2, y + 2, size, Color{0, 0, 0, 170});
                     DrawText(gpu.c_str(), size, y, size, Color{255, 200, 90, 235});
                     y -= size + size / 2;
                 }
             }
-            if (const std::string notice = updates::noticeText(); !notice.empty() && g_inMenu.load(std::memory_order_relaxed) != 0)
+            if (const std::string notice = menu_text::t(updates::noticeText()); !notice.empty() && g_inMenu.load(std::memory_order_relaxed) != 0)
             {
                 DrawText(notice.c_str(), size + 2, y + 2, size, Color{0, 0, 0, 170});
                 DrawText(notice.c_str(), size, y, size, Color{120, 220, 255, 220});
             }
             // (TODO 267) The HD textures (or the sharp text) being made in the background: how far, small, in the bottom right
             // corner; once done, that a restart uses them (F1 has the button). Nothing shows otherwise.
-            if (const std::string hd = hd_progress::cornerLine(); !hd.empty())
+            if (const std::string inEnglish = hd_progress::cornerLine(); !inEnglish.empty())
             {
+                const std::string hd = menu_text::t(inEnglish);
                 const int width = MeasureText(hd.c_str(), size);
                 const int x = GetScreenWidth() - width - size, hy = GetScreenHeight() - size * 2;
-                const bool ready = hd_progress::readyToRestart() && hd.find("eady") != std::string::npos;
+                const bool ready = hd_progress::readyToRestart() && inEnglish.find("eady") != std::string::npos;
                 DrawText(hd.c_str(), x + 2, hy + 2, size, Color{0, 0, 0, 170});
                 DrawText(hd.c_str(), x, hy, size, ready ? Color{255, 200, 90, 235} : Color{120, 220, 255, 200});
             }

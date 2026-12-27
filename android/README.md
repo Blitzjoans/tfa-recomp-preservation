@@ -37,7 +37,7 @@ Or send the APK to the phone and open it there. The first time it asks for the g
 
 Uninstalling the app deletes the folder, the saved games in it too. A new APK over the old one keeps it.
 
-After a crash the app offers its log to share; a long press on its icon ("Registro") does too, at any time.
+After a crash the app offers its log to share; a long press on its icon ("Log") does too, at any time.
 
 In that folder:
 

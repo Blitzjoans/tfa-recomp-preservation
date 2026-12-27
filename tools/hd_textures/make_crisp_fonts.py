@@ -26,7 +26,7 @@ path in the converted tree (TFA2/FONTS/DECK) - the native renderer finds the ima
 and content checks as the upscaled set (transformers/native_render/nr_hires.cpp).
 
 Xbox sets: text_xbox / xbox (the Xbox One and Series pads) and text_xbox360 / xbox360 (the Xbox 360 pad);
-Nintendo Switch sets: text_switch / switch; keyboard sets: text_keys / keys. Xbox labels use original geometric line work,
+Nintendo Switch sets: text_switch / switch; Steam Deck sets: text_steam / steam; keyboard sets: text_keys / keys. Xbox labels use original geometric line work,
 without platform artwork or font files; the Switch's letters are the menu font's.
 
 Everything it writes is made from YOUR disc (the atlases and glyph tables, read from the extracted
@@ -549,13 +549,15 @@ def draw_xbox(kind, w, h, ink_box_px, top_alpha, style="one"):
             pts = [(cx-a, cy), (cx+a*.8, cy-a), (cx+a*.8, cy+a)] if kind == "select" else [(cx+a, cy), (cx-a*.8, cy-a), (cx-a*.8, cy+a)]
             d.polygon(pts, fill=INK)
         else:
-            d.rounded_rectangle((x0,y0,x1,y1), min(x1-x0,y1-y0)*.18, fill=DISC, outline=RIM, width=rim)
+            # (the small round buttons in the middle of an Xbox One / Series pad)
+            side = min(x1-x0, y1-y0)
             cx, cy = (x0+x1)/2, (y0+y1)/2
-            u = min(x1-x0, y1-y0)*.5
-            lw = max(1, round(u*.09))
+            d.ellipse((cx-side/2, cy-side/2, cx+side/2, cy+side/2), fill=DISC, outline=RIM, width=rim)
+            u = side*.56
+            lw = max(1, round(u*.11))
             if kind == "select":
                 # VIEW: two overlapping squares, the front one filled
-                b = u*.72
+                b = u*.66
                 d.rounded_rectangle((cx-b*.75, cy-b*.75, cx+b*.25, cy+b*.25), b*.12, outline=INK, width=lw)
                 d.rounded_rectangle((cx-b*.25, cy-b*.25, cx+b*.75, cy+b*.75), b*.12, fill=DISC, outline=INK, width=lw)
             else:
@@ -625,6 +627,150 @@ def draw_switch(kind, w, h, ink_box_px, top_alpha):
         inner = (x0 + key_rim, y0 + key_rim, x1 - key_rim, y1 - key_rim)
         key(inner, key_rim, DISC)
         _label(d, label, inner, FONT_BOLD, INK, 0.62 if kind in ("l1", "r1") else 0.5)
+    out = _down(img, w, h)
+    out[..., 3] *= top_alpha
+    return out
+
+
+# Steam's own button pictures (the ones SteamOS and Steam Input show), read from the player's own Steam: they are Valve's, so
+# none is kept here or shared. Without Steam on this PC the buttons drawn below are used instead.
+STEAM_GLYPHS = {
+    "steam": dict(cross="light/shared_button_a", circle="light/shared_button_b", square="light/shared_button_x", triangle="light/shared_button_y",
+                  select="light/sd_button_view", start="light/sd_button_menu", l1="light/sd_l1", r1="light/sd_r1", l2="light/sd_l2", r2="light/sd_r2",
+                  l3="light/shared_lstick_click", r3="light/shared_rstick_click"),
+    "xbox": dict(cross="dark/shared_color_outlined_button_a", circle="dark/shared_color_outlined_button_b",
+                 square="dark/shared_color_outlined_button_x", triangle="dark/shared_color_outlined_button_y",
+                 select="light/xbox_button_select", start="light/xbox_button_start", l1="light/xbox_lb", r1="light/xbox_rb", l2="light/xbox_lt",
+                 r2="light/xbox_rt", l3="light/shared_lstick_click", r3="light/shared_rstick_click")}
+
+
+def steam_folder():
+    """Steam's folder of button pictures (TF_STEAM_GLYPHS: another one), or None."""
+    places = [os.environ.get("TF_STEAM_GLYPHS")]
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            places.append(os.path.join(winreg.QueryValueEx(k, "SteamPath")[0], "controller_base", "images", "api"))
+    except (ImportError, OSError):
+        pass
+    places.append(os.path.expanduser("~/.steam/steam/controller_base/images/api"))
+    return next((p for p in places if p and os.path.isdir(p)), None)
+
+
+def steam_glyph(look, kind, w, h, ink_box_px, top_alpha):
+    """Steam's picture of a button, whole and in its own proportions, in the symbol's own cell; None without it."""
+    folder = steam_folder()
+    path = os.path.join(folder, STEAM_GLYPHS[look][kind] + "_lg.png") if folder else None
+    if not path or not os.path.exists(path):
+        return None
+    a = to_float(Image.open(path))
+    ys, xs = np.nonzero(a[..., 3] > 0.02)
+    a = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    x0, y0, x1, y1 = ink_box_px
+    s = min((x1 - x0) / a.shape[1], (y1 - y0) / a.shape[0])
+    gw, gh = max(1, round(a.shape[1] * s)), max(1, round(a.shape[0] * s))
+    # (premultiplied while it is made smaller: no fringe from the clear texels' colour)
+    al = np.clip(resize_plane(a[..., 3], (gw, gh), Image.LANCZOS), 0, 1)
+    rgb = np.stack([resize_plane(a[..., c] * a[..., 3], (gw, gh), Image.LANCZOS) for c in range(3)], -1)
+    out = np.zeros((h, w, 4), np.float32)
+    ox, oy = max(0, round((x0 + x1 - gw) / 2)), max(0, round((y0 + y1 - gh) / 2))
+    part = out[oy:oy + gh, ox:ox + gw]
+    ph, pw = part.shape[:2]
+    part[..., :3] = np.clip(rgb / np.maximum(al[..., None], 1e-3), 0, 1)[:ph, :pw]
+    part[..., 3] = al[:ph, :pw] * top_alpha
+    return out
+
+
+# The Steam Deck's buttons, by their place on it.
+STEAM_LABELS = dict(cross="A", circle="B", square="X", triangle="Y", l1="L1", r1="R1", l2="L2", r2="R2", l3="L", r3="R")
+
+
+def draw_steam(kind, w, h, ink_box_px, top_alpha):
+    """A Steam Deck's button in the symbol's own cell, in the plain flat manner of SteamOS: dark shapes with white letters -
+    round A B X Y, L1 / R1 rounded at the outer corner, L2 / R2 flaring to it, the stick from the side with its press, and
+    pills for View and Menu. Drawn here, no platform artwork."""
+    img, d, _ = _supersampled(w, h)
+    x0, y0, x1, y1 = [v * SS for v in ink_box_px]
+    if x1 <= x0 or y1 <= y0:
+        return np.zeros((h, w, 4), dtype=np.float32)
+    bw, bh = x1 - x0, y1 - y0
+    side = min(bw, bh)
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    face, ink, edge = (14, 20, 27, 255), (255, 255, 255, 255), (214, 220, 228, 255)
+    rim = max(1.0, side * 0.055)
+
+    def shape(points_of):
+        """A silhouette with a pale edge (the game's backgrounds are dark too: the shape alone would be lost)."""
+        for inset, fill in ((0.0, edge), (rim, face)):
+            points_of(inset, fill)
+
+    if kind in FACE_KINDS:
+        r = side / 2.0
+        shape(lambda i, f: d.ellipse((cx - r + i, cy - r + i, cx + r - i, cy + r - i), fill=f))
+        _label(d, STEAM_LABELS[kind], (cx - r, cy - r, cx + r, cy + r), FONT_BOLD, ink, 0.56)
+    elif kind in ("select", "start"):
+        # (a pill as wide as its cell lets it be, at most twice as wide as tall)
+        ph = min(bh * 0.86, bw * 0.56)
+        pw = min(bw, ph * 2.0)
+        shape(lambda i, f: d.rounded_rectangle((cx - pw / 2 + i, cy - ph / 2 + i, cx + pw / 2 - i, cy + ph / 2 - i), max(0.0, ph / 2 - i), fill=f))
+        t = max(1.0, ph * 0.085)
+        if kind == "start":
+            for k in (-1, 0, 1):
+                y = cy + k * ph * 0.19
+                d.rectangle((cx - ph * 0.27, y - t / 2, cx + ph * 0.27, y + t / 2), fill=ink)
+        else:
+            # (View: a window's outline behind, another one full in front of its lower right corner)
+            a, b = ph * 0.46, ph * 0.30
+            bx, by = cx - ph * 0.36, cy - ph * 0.25
+            d.rectangle((bx, by, bx + a, by + b), fill=ink)
+            d.rectangle((bx + t, by + t, bx + a - t, by + b - t), fill=face)
+            fx, fy = cx - ph * 0.06, cy - ph * 0.04
+            d.rectangle((fx - t, fy - t, fx + a + t, fy + b + t), fill=face)
+            d.rectangle((fx, fy, fx + a, fy + b), fill=ink)
+    elif kind in ("l3", "r3"):
+        # (the stick from the side: its cap, its neck, and the arrow that presses it)
+        u = side
+        top, cap = cy - u * 0.20, u * 0.30
+
+        def stick(i, f):
+            d.rounded_rectangle((cx - u * 0.5 + i, top + i, cx + u * 0.5 - i, top + cap - i), max(0.0, cap * 0.45 - i), fill=f)
+            d.rectangle((cx - u * 0.29 + i, top + cap * 0.5, cx + u * 0.29 - i, cy + u * 0.5 - i), fill=f)
+
+        shape(stick)
+        d.polygon([(cx - u * 0.17, cy - u * 0.5), (cx + u * 0.17, cy - u * 0.5), (cx, cy - u * 0.28)], fill=ink)
+        _label(d, STEAM_LABELS[kind], (cx - u * 0.29, top + rim, cx + u * 0.29, cy + u * 0.46), FONT_BOLD, ink, 0.62)
+    else:
+        left, trigger = kind[0] == "l", kind[1] == "2"
+        small, outer = side * 0.12, side * (0.42 if not trigger else 0.12)
+
+        def key(i, f):
+            box = (x0 + i, y0 + i, x1 - i, y1 - i)
+            if not trigger:
+                wide = (left, not left, False, False)
+                mask = None
+                for radius, corners in ((outer, wide), (small, tuple(not c for c in wide))):
+                    m = Image.new("L", img.size, 0)
+                    ImageDraw.Draw(m).rounded_rectangle(box, max(0.0, radius - i), fill=255, corners=corners)
+                    mask = m if mask is None else ImageChops.darker(mask, m)
+                img.paste(f, (0, 0), mask)
+                return
+            # (the trigger: straight on the inner side, curving in under its outer upper corner)
+            m = Image.new("L", img.size, 0)
+            md = ImageDraw.Draw(m)
+            md.rounded_rectangle(box, max(0.0, small - i), fill=255)
+            n, inw = 40, side * 0.09
+            pts = []
+            for k in range(n + 1):
+                v = k / n
+                pts.append((box[0] + inw * v * v if left else box[2] - inw * v * v, box[1] + small + (box[3] - box[1] - small) * v))
+            corner = (box[0] - 2, box[3] + 2) if left else (box[2] + 2, box[3] + 2)
+            start = (box[0] - 2, box[1] + small) if left else (box[2] + 2, box[1] + small)
+            md.polygon([start] + pts + [corner], fill=0)
+            img.paste(f, (0, 0), m)
+
+        shape(key)
+        lean = side * 0.03 * (1 if left else -1) if trigger else 0.0
+        _label(d, STEAM_LABELS[kind], (x0 + rim + lean, y0, x1 - rim + lean, y1), FONT_BOLD, ink, 0.54)
     out = _down(img, w, h)
     out[..., 3] *= top_alpha
     return out
@@ -865,7 +1011,7 @@ def main():
     manifest["controls"] = {b: shown_key(k) for b, k in sorted(layout.items())}
     if not args.only:
         # (made whole again: an atlas an older version made and this one does not is not left behind)
-        for name in (("text_keys", "keys") if args.keys_only else ("text_ps5", "text_ps2", "ps5", "text_xbox", "xbox", "text_xbox360", "xbox360", "text_switch", "switch", "text_keys", "keys")):
+        for name in (("text_keys", "keys") if args.keys_only else ("text_ps5", "text_ps2", "ps5", "text_xbox", "xbox", "text_xbox360", "xbox360", "text_switch", "switch", "text_steam", "steam", "text_keys", "keys")):
             shutil.rmtree(os.path.join(args.out, name), ignore_errors=True)
     for atlas, fonts in sorted(by_atlas.items()):
         if args.only and atlas != args.only.upper():
@@ -1024,8 +1170,13 @@ def main():
                 top = float(a.max()) if a.max() > 0 else 1.0
                 cov = resize_plane(a / top, ((x1 - x0) * SCALE, (y1 - y0) * SCALE))
                 ob = ink_box(cov, 0.3) or (0, 0, X1 - X0, Y1 - Y0)
-                if ps5 in ("xbox", "xbox360"):
+                sym = steam_glyph(ps5, kind, X1 - X0, Y1 - Y0, ob, top) if ps5 in ("steam", "xbox") else None
+                if sym is not None:
+                    pass
+                elif ps5 in ("xbox", "xbox360"):
                     sym = draw_xbox(kind, X1 - X0, Y1 - Y0, ob, top, "360" if ps5 == "xbox360" else "one")
+                elif ps5 == "steam":
+                    sym = draw_steam(kind, X1 - X0, Y1 - Y0, ob, top)
                 elif ps5 == "switch":
                     sym = draw_switch(kind, X1 - X0, Y1 - Y0, ob, top)
                 else:
@@ -1054,6 +1205,8 @@ def main():
             sets["text_xbox360"] = with_symbols(crisp, "xbox360")
             sets["switch"] = with_symbols(base, "switch")
             sets["text_switch"] = with_symbols(crisp, "switch")
+            sets["steam"] = with_symbols(base, "steam")
+            sets["text_steam"] = with_symbols(crisp, "steam")
             notes["symbols"] = len(ps5_cells)
         if ps5_cells:
             # (the keyboard's keys: with the crisp text, and with the text as it was)

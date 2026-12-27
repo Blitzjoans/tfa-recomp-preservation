@@ -3,9 +3,11 @@
 #include "deck.h"
 
 #include "play_mode.h"
+#include "../native_render/nr_frame.h"
 
 #include "runtime/ps2_host_display.h"
 #include "runtime/ps2_host_input.h"
+#include "runtime/ps2_settings.h"
 
 #include "raylib.h"
 
@@ -17,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <numeric>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -38,6 +41,7 @@ namespace deck
         std::mutex g_mutex;
         Screen g_screen;
         std::atomic<uint32_t> g_changes{0u};
+        int g_share = 100; // (SteamOS upscaling: the window's share of the screen, percent; the window's thread)
 
         bool same(const Screen &a, const Screen &b)
         {
@@ -164,12 +168,52 @@ namespace deck
             }
         }
 
+        // `share` percent of a screen, in its exact shape and even (1280x800: 992x620, 848x530, 752x470, 640x400).
+        void part(int share, int &width, int &height)
+        {
+            const int whole = std::gcd(width, height);
+            if (share >= 100 || whole <= 0)
+                return;
+            const int a = width / whole, b = height / whole;
+            int k = std::max(1, (whole * share + 50) / 100);
+            while (k < whole && ((k * a) % 2 != 0 || (k * b) % 2 != 0))
+                ++k;
+            width = k * a;
+            height = k * b;
+        }
+
+        // The screen's size: the Deck's own as the system names it, another one's as the game is told (once there is a window).
+        bool fullSize(const Screen &s, int &width, int &height)
+        {
+            width = s.internal ? s.width : 0;
+            height = s.internal ? s.height : 0;
+            if (width <= 0 && IsWindowReady())
+            {
+                const int monitor = GetCurrentMonitor();
+                width = GetMonitorWidth(monitor);
+                height = GetMonitorHeight(monitor);
+            }
+            return width > 0 && height > 0;
+        }
+
         void apply(const Screen &s)
         {
-            if (s.internal && s.width > 0)
-                ps2_host_display::setScreenSize(s.width, s.height);
+            int width = 0, height = 0;
+            const bool own = s.internal && s.width > 0;
+            nr::frame::setWholeWindow(g_share < 100);
+            if ((own || g_share < 100) && fullSize(s, width, height))
+            {
+                part(g_share, width, height);
+                ps2_host_display::setScreenSize(width, height);
+            }
             else
                 ps2_host_display::setScreenSize(0, 0);
+        }
+
+        int shareFrom(const std::string &value)
+        {
+            const int share = std::atoi(value.c_str());
+            return share >= 40 && share < 100 ? share : 100;
         }
     }
 
@@ -209,6 +253,64 @@ namespace deck
 
     bool handheld() { return g_deck && screen().internal; }
 
+    void addSettings()
+    {
+        ps2_settings::Setting s;
+        s.key = "TF_DECK_UPSCALE";
+        s.section = "Graphics";
+        s.label = "SteamOS upscaling";
+        s.order = 21;
+        s.help = "Off: the game fills the screen by itself, with its own FSR 1 when it is drawn smaller; the menus and the HUD stay "
+                 "sharp. The others: the game hands over a smaller picture and SteamOS enlarges it, which saves battery. For SteamOS "
+                 "to do it with FSR, press the ... button, Performance, and set Scaling filter to FSR: the FSR of Steam's "
+                 "performance overlay then reads ON.";
+        s.makeChoices = []()
+        {
+            std::vector<ps2_settings::Choice> list{{"0", "Off"}};
+            int fullWidth = 0, fullHeight = 0;
+            const bool known = fullSize(screen(), fullWidth, fullHeight);
+            for (const int share : {77, 67, 59, 50}) // (FSR 1's own steps: ultra quality, quality, balanced, performance)
+            {
+                int width = fullWidth, height = fullHeight;
+                part(share, width, height);
+                list.push_back({std::to_string(share), known ? std::to_string(width) + " \xC3\x97 " + std::to_string(height)
+                                                             : std::to_string(share) + "%"});
+            }
+            return list;
+        };
+        s.choices = {{"0", "Off"}, {"77", "77%"}, {"67", "67%"}, {"59", "59%"}, {"50", "50%"}};
+        s.defaultValue = "0";
+        s.available = []() { return play_mode::deck(); };
+        s.unavailableHelp = "Only in the Steam Deck mode.";
+        s.apply = [](const std::string &value)
+        {
+            if (!play_mode::deck())
+                return false;
+            g_share = shareFrom(value);
+            apply(screen());
+            return true;
+        };
+        ps2_settings::add(s);
+    }
+
+    bool steamUpscales(int &width, int &height, int &toWidth, int &toHeight)
+    {
+        if (!play_mode::deck() || !fullSize(screen(), toWidth, toHeight))
+            return false;
+        width = GetScreenWidth();
+        height = GetScreenHeight();
+        return g_share < 100 && width < toWidth && height < toHeight;
+    }
+
+    std::string suggestedSize()
+    {
+        int width = 0, height = 0;
+        if (!fullSize(screen(), width, height))
+            return "67%";
+        part(67, width, height);
+        return std::to_string(width) + " \xC3\x97 " + std::to_string(height);
+    }
+
     void prepare()
     {
         // (in the other modes too: a finger on a trackpad is not a hand on a mouse)
@@ -224,6 +326,7 @@ namespace deck
         setVariable("PS2X_FULLSCREEN", "1");
         setVariable("PS2X_MONITOR", "");
         const Screen s = screen();
+        g_share = shareFrom(variable("TF_DECK_UPSCALE"));
         apply(s);
         ps2_host_display::takePlaceFullScreen(); // (the window is not there yet: it opens as said)
         if (s.internal && s.width > 0)
@@ -257,7 +360,14 @@ namespace deck
             return;
         next = now + std::chrono::seconds(1);
         int ownWidth = 0, ownHeight = 0;
-        if (ps2_host_display::screenSize(ownWidth, ownHeight) || !IsWindowReady())
+        if (!IsWindowReady())
+            return;
+        if (g_share < 100)
+        {
+            apply(screen()); // (a part of the screen's size as it is now: nothing happens while that is the same)
+            return;
+        }
+        if (ps2_host_display::screenSize(ownWidth, ownHeight))
             return;
         const int monitor = GetCurrentMonitor(), w = GetMonitorWidth(monitor), h = GetMonitorHeight(monitor);
         if (w > 0 && h > 0 && width > 0 && (w != width || h != height))

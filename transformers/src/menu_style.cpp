@@ -1,6 +1,7 @@
 // The menu's look (menu_style.h).
 
 #include "menu_style.h"
+#include "menu_text.h"
 
 #include "deck.h"
 
@@ -128,7 +129,11 @@ namespace menu_style
                     if (fs::exists(file, e))
                         return file;
 #endif
-#if defined(__linux__)
+#if defined(__ANDROID__)
+            for (const char *file : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/RobotoStatic-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf"})
+                if (std::strcmp(name, "Bahnschrift.ttf") == 0 && fs::exists(file, e))
+                    return file;
+#elif defined(__linux__)
             // The system's own sans (SteamOS / Arch, Debian / Ubuntu, Fedora paths) in place of the Windows fonts: else
             // ImGui's built-in pixel font is scaled up, blocky.
             const bool bold = std::strcmp(name, "Bahnschrift.ttf") != 0;
@@ -171,8 +176,18 @@ namespace menu_style
 
         std::string upper(std::string s)
         {
-            for (char &c : s)
-                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            for (size_t i = 0; i < s.size(); ++i)
+            {
+                const unsigned char c = static_cast<unsigned char>(s[i]);
+                if (c < 0x80u)
+                    s[i] = static_cast<char>(std::toupper(c));
+                else if (c == 0xC3u && i + 1u < s.size()) // (Latin-1's accented letters in UTF-8; not the sharp s, the division sign or y with dots)
+                {
+                    const unsigned char d = static_cast<unsigned char>(s[++i]);
+                    if (d >= 0xA0u && d <= 0xBEu && d != 0xB7u)
+                        s[i] = static_cast<char>(d - 0x20u);
+                }
+            }
             return s;
         }
     }
@@ -315,7 +330,7 @@ namespace menu_style
         }
         ImFont *font = fonts().heading;
         const float fontSize = size * 0.78f;
-        const std::string text = upper(label);
+        const std::string text = upper(menu_text::t(label));
         const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, text.c_str());
         dl->AddText(font, fontSize, ImVec2(a.x + size * 0.9f, a.y + (height - extent.y) * 0.5f),
                     selected ? IM_COL32(255, 255, 255, 255) : (hovered ? kText : kDim), text.c_str());
@@ -328,7 +343,7 @@ namespace menu_style
         ImGui::Dummy(ImVec2(0.0f, size * 0.35f));
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImFont *font = fonts().heading;
-        const std::string t = upper(text);
+        const std::string t = upper(menu_text::t(text));
         const float fontSize = size * 0.72f;
         const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, t.c_str());
         ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -365,7 +380,8 @@ namespace menu_style
             v = std::strtod(t.c_str(), &end);
             return end != t.c_str();
         }
-        ControlKind controlKindOf(const std::vector<std::string> &c, float width, float size)
+        // (`c`: the choices in English, which tell what they are; `shown`: as they are drawn)
+        ControlKind controlKindOf(const std::vector<std::string> &c, const std::vector<std::string> &shown, float width, float size)
         {
             static const bool old = [] { const char *e = std::getenv("TF_MENU_CONTROLS"); return e && std::string(e) == "old"; }();
             if (old)
@@ -395,7 +411,7 @@ namespace menu_style
                 ImFont *f = fonts().text;
                 const float segW = (width - 3.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
                 bool fits = true;
-                for (const std::string &t : c)
+                for (const std::string &t : shown)
                     fits = fits && f->CalcTextSizeA(size * 0.86f, FLT_MAX, 0.0f, t.c_str()).x + size * 0.8f <= segW;
                 if (fits)
                     return ControlKind::Segments;
@@ -404,9 +420,20 @@ namespace menu_style
         }
     }
 
-    int choiceRow(const char *id, const std::string &label, const std::vector<std::string> &choices, int current,
-                  bool enabled, const char *badge, const std::string &help)
+    int choiceRow(const char *id, const std::string &labelText, const std::vector<std::string> &given, int current,
+                  bool enabled, const char *badgeText, const std::string &help)
     {
+        const std::string label = menu_text::t(labelText);
+        std::vector<std::string> choices;
+        choices.reserve(given.size());
+        for (const std::string &c : given)
+            choices.push_back(menu_text::t(c));
+        std::string badge;
+        if (badgeText)
+        {
+            const size_t digits = std::strspn(badgeText, "0123456789"); // ("3 CHANGED")
+            badge = digits ? menu_text::fill("{0} CHANGED", {std::string(badgeText, digits)}) : std::string(menu_text::t(badgeText));
+        }
         const float size = textSize();
         const float width = ImGui::GetContentRegionAvail().x;
         const float height = size * 2.0f;
@@ -491,15 +518,15 @@ namespace menu_style
         const ImVec2 labelExtent = textFont->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, label.c_str());
         const float labelY = a.y + (height - labelExtent.y) * 0.5f;
         dl->AddText(textFont, labelSize, ImVec2(a.x + size * 0.7f, labelY), enabled ? kText : kDim, label.c_str());
-        if (badge && *badge)
+        if (!badge.empty())
         {
             ImFont *h = fonts().heading;
             const float bs = size * 0.5f;
-            const ImVec2 be = h->CalcTextSizeA(bs, FLT_MAX, 0.0f, badge);
+            const ImVec2 be = h->CalcTextSizeA(bs, FLT_MAX, 0.0f, badge.c_str());
             const ImVec2 ba(a.x + size * 0.7f + labelExtent.x + size * 0.6f, a.y + (height - be.y) * 0.5f - 3.0f);
-            const ImU32 tag = std::strstr(badge, "CHANGED") ? kBlue : kAmber; // (not the preset's value: nothing to warn of)
+            const ImU32 tag = std::strstr(badgeText, "CHANGED") ? kBlue : kAmber; // (not the preset's value: nothing to warn of)
             dl->AddRect(ba, ImVec2(ba.x + be.x + 10.0f, ba.y + be.y + 6.0f), tag, 2.0f);
-            dl->AddText(h, bs, ImVec2(ba.x + 5.0f, ba.y + 3.0f), tag, badge);
+            dl->AddText(h, bs, ImVec2(ba.x + 5.0f, ba.y + 3.0f), tag, badge.c_str());
         }
 
         // (TODO 286 d, the approved redesign) One control per kind of setting, in one column of one width at the right:
@@ -511,14 +538,14 @@ namespace menu_style
         const float selH = height - size * 0.55f;
         const float selY = a.y + (height - selH) * 0.5f;
         const ImVec2 sa(selX, selY), sb(selX + selWidth, selY + selH);
-        const ControlKind kind = controlKindOf(choices, selWidth, size);
+        const ControlKind kind = controlKindOf(given, choices, selWidth, size);
         const ImU32 valueCol = enabled ? IM_COL32(255, 255, 255, 255) : kDim;
         // (TODO 344) A row that takes no choice: its chosen value is grey too, not the live blue
         const ImU32 kOff = IM_COL32(70, 80, 96, 255);
         ImGui::BeginDisabled(!enabled || count == 0);
         if (kind == ControlKind::Switch)
         {
-            const int onIndex = onIndexOf(choices);
+            const int onIndex = onIndexOf(given);
             const bool on = std::clamp(current, 0, count - 1) == onIndex;
             const float sw = selH * 1.9f, sh = selH * 0.78f;
             const ImVec2 ka(sb.x - sw, selY + (selH - sh) * 0.5f), kb(sb.x, ka.y + sh);
@@ -609,7 +636,14 @@ namespace menu_style
                 const float room = selWidth - selH * 1.3f;
                 std::string shown = value;
                 while (shown.size() > 3 && textFont->CalcTextSizeA(vs, FLT_MAX, 0.0f, shown.c_str()).x > room)
-                    shown = shown.substr(0, shown.size() - 4) + "...";
+                {
+                    shown.resize(shown.size() - 4);
+                    while (!shown.empty() && (static_cast<unsigned char>(shown.back()) & 0xC0u) == 0x80u)
+                        shown.pop_back(); // (not in the middle of an accented letter)
+                    if (!shown.empty() && static_cast<unsigned char>(shown.back()) >= 0xC0u)
+                        shown.pop_back();
+                    shown += "...";
+                }
                 const ImVec2 ve = textFont->CalcTextSizeA(vs, FLT_MAX, 0.0f, shown.c_str());
                 dl->AddText(textFont, vs, ImVec2(selX + size * 0.6f, selY + (selH - ve.y) * 0.5f), valueCol, shown.c_str());
             }
@@ -660,7 +694,7 @@ namespace menu_style
         const float size = textSize() * scale;
         ImFont *font = fonts().heading;
         const float fs = size * 0.62f;
-        const std::string text = upper(label);
+        const std::string text = upper(menu_text::t(std::string(label)));
         const ImVec2 extent = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, text.c_str());
         const ImVec2 padding(size * 0.9f, size * 0.5f);
         const ImVec2 dim(extent.x + padding.x * 2.0f, extent.y + padding.y * 2.0f);
@@ -689,6 +723,13 @@ namespace menu_style
         }
     }
 
+    float buttonWidth(const char *label)
+    {
+        const float size = textSize();
+        const std::string text = upper(menu_text::t(std::string(label)));
+        return fonts().heading->CalcTextSizeA(size * 0.62f, FLT_MAX, 0.0f, text.c_str()).x + size * 1.8f;
+    }
+
     bool button(const char *label, bool primary) { return drawButton(label, primary, 1.0f); }
 
     bool smallButton(const char *label) { return drawButton(label, false, 0.85f); }
@@ -698,7 +739,7 @@ namespace menu_style
         const float size = textSize();
         ImFont *font = fonts().heading;
         const float fs = size * 0.6f;
-        const std::string t = upper(text);
+        const std::string t = upper(menu_text::t(text));
         const ImVec2 e = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, t.c_str());
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const ImVec2 dim(e.x + size * 0.8f, e.y + size * 0.35f);
@@ -777,7 +818,7 @@ namespace menu_style
 
     void nextRowAsks() { g_nav.rowAsks = true; }
 
-    void setHelp(const std::string &help) { g_help = help; }
+    void setHelp(const std::string &help) { g_help = menu_text::t(help); }
     const std::string &help() { return g_help; }
     void clearHelp() { g_help.clear(); }
 }

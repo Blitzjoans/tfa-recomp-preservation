@@ -35,6 +35,8 @@
 
 #include "objective_guide.h"
 
+#include "menu_text.h"
+
 #include "photo_mode.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -654,8 +656,14 @@ namespace objective_guide
             tri(tip, leftBack, notch, off, col);
             tri(tip, notch, rightBack, off, col);
         }
-        char text[kName + 24];
-        std::snprintf(text, sizeof(text), "%s  %.0f m", v.label, v.distance);
+        // (in the game's language: the table has the places' names; a boss's is its class's)
+        std::string label = v.label;
+        if (label.rfind("Defeat ", 0) == 0)
+            label = menu_text::fill("Defeat {0}", {menu_text::t(label.c_str() + 7)});
+        else
+            label = menu_text::t(v.label);
+        char text[96];
+        std::snprintf(text, sizeof(text), "%s  %.0f m", label.c_str(), v.distance);
         const int fontSize = std::max(14, h / 40);
         const int tw = MeasureText(text, fontSize);
         const int tx = static_cast<int>(cx) - tw / 2, ty = static_cast<int>(cy + size * 1.2f);

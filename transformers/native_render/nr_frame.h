@@ -194,8 +194,14 @@ namespace nr::frame
     // the window's lines and shown enlarged to it - for graphics cards that cannot fill the screen's pixels at the game's
     // rate. TF_NATIVE_HEIGHT, when set, still fixes the lines. Read from the environment at first use, then set live.
     inline std::atomic<int> g_renderScale{-1};
+    // (the Steam Deck mode's SteamOS upscaling: the window itself is the smaller picture, drawn whole - reduced a second time it
+    // would be enlarged twice; the two settings below are kept and count again when it is off)
+    inline std::atomic<bool> g_wholeWindow{false};
+    inline void setWholeWindow(bool on) { g_wholeWindow.store(on, std::memory_order_relaxed); }
     inline int renderScale()
     {
+        if (g_wholeWindow.load(std::memory_order_relaxed))
+            return 100;
         int v = g_renderScale.load(std::memory_order_relaxed);
         if (v < 0)
         {
@@ -286,6 +292,8 @@ namespace nr::frame
     inline std::atomic<int> g_scaleX{-1};
     inline int horizontalScale()
     {
+        if (g_wholeWindow.load(std::memory_order_relaxed))
+            return 100;
         int v = g_scaleX.load(std::memory_order_relaxed);
         if (v < 0)
         {

@@ -34,7 +34,7 @@ import java.util.Locale;
 
 /**
  * What the icon opens. With the game's files there it goes straight to the game; without them it takes them out of a .zip the
- * player picks (GameZip). After a crash, or from the icon's own menu ("Registro"), it offers the log to send: the app's folder
+ * player picks (GameZip). After a crash, or from the icon's own menu (@string/log), it offers the log to send: the app's folder
  * cannot be opened on the phone itself.
  */
 public class StartActivity extends Activity {
@@ -55,7 +55,7 @@ public class StartActivity extends Activity {
     private CancellationSignal mOpening;
 
     /** What the phone's GPU has of what the renderer needs (gpu_check.cpp). */
-    static native String gpu();
+    static native String gpu(String language);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -70,15 +70,15 @@ public class StartActivity extends Activity {
         }
         build();
         if (mFiles == null) {
-            say("No se puede abrir la carpeta de la aplicación.");
+            say(Words.in("The app's folder cannot be opened."));
         } else if (!ready()) {
             askForZip(null);
         } else {
-            say(failure != null ? "La última vez el juego se cerró por un fallo:\n" + failure
-                    + "\n\nPuedes compartir el registro para saber por qué."
-                : "El juego está instalado. Desde aquí puedes compartir el registro de la última partida.");
-            button(mFirst, "Jugar", v -> play());
-            button(mSecond, "Compartir el registro", v -> share());
+            say(failure != null ? Words.in("Last time the game closed because of an error:") + "\n" + failure + "\n\n"
+                    + Words.in("You can share the log to find out why.")
+                : Words.in("The game is installed. From here you can share the log of the last game."));
+            button(mFirst, Words.in("Play"), v -> play());
+            button(mSecond, Words.in("Share the log"), v -> share());
         }
         readGpu();
     }
@@ -174,9 +174,9 @@ public class StartActivity extends Activity {
             String text;
             try {
                 System.loadLibrary("main");
-                text = gpu();
+                text = gpu(Locale.getDefault().getLanguage());
             } catch (Throwable x) {
-                text = "La librería del juego no carga: " + x.getMessage();
+                text = Words.in("The game's library does not load:") + " " + x.getMessage();
             }
             String result = text;
             runOnUiThread(() -> {
@@ -189,10 +189,10 @@ public class StartActivity extends Activity {
     // ---- the game's files, out of a zip ----
     private void askForZip(String problem) {
         say((problem != null ? problem + "\n\n" : "")
-            + "Faltan los archivos del juego. Elige un zip que los lleve: sirve el mismo que hiciste para la Steam Deck, "
-            + "o uno con la carpeta «game» del PC.\n\nGuárdalo antes en el móvil, por ejemplo en Descargas.");
+            + Words.in("The game's files are missing. Choose a zip that has them: the one made for the Steam Deck will do, "
+                + "or one with the PC's «game» folder.\n\nSave it on the phone first, in Downloads for example."));
         mBar.setVisibility(View.GONE);
-        button(mFirst, "Elegir el zip", v -> pick());
+        button(mFirst, Words.in("Choose the zip"), v -> pick());
         button(mSecond, null, null);
     }
 
@@ -202,7 +202,7 @@ public class StartActivity extends Activity {
         try {
             startActivityForResult(i, PICK);
         } catch (ActivityNotFoundException x) {
-            askForZip("Este móvil no tiene un selector de archivos.");
+            askForZip(Words.in("This phone has no file picker."));
         }
     }
 
@@ -219,16 +219,16 @@ public class StartActivity extends Activity {
         mStop = false;
         mOpening = new CancellationSignal();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        say("Abriendo el zip…\n\nSi está en la nube, el móvil lo descarga entero antes de empezar.");
+        say(Words.in("Opening the zip…\n\nIf it is in the cloud, the phone downloads all of it before starting."));
         mBar.setIndeterminate(true);
         mBar.setVisibility(View.VISIBLE);
-        button(mFirst, "Cancelar", v -> stop());
+        button(mFirst, Words.in("Cancel"), v -> stop());
         button(mSecond, null, null);
         new Thread(() -> {
             String problem = null;
             try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(zip, "r", mOpening)) {
                 if (fd == null || fd.getStatSize() <= 0) {
-                    throw new GameZip.Problem("Desde ahí no se puede leer el zip. Guárdalo antes en el móvil y elígelo en Descargas.");
+                    throw new GameZip.Problem(Words.in("The zip cannot be read from there. Save it on the phone first and choose it in Downloads."));
                 }
                 try (FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
                     long[] shown = { 0 };
@@ -242,12 +242,12 @@ public class StartActivity extends Activity {
                     });
                 }
             } catch (GameZip.Stopped | OperationCanceledException x) {
-                problem = "Importación cancelada. Lo ya copiado se conserva: al elegir el mismo zip sigue desde ahí.";
+                problem = Words.in("Import cancelled. What is already copied is kept: choosing the same zip goes on from there.");
             } catch (GameZip.Problem x) {
                 problem = x.getMessage();
             } catch (Exception x) {
                 Log.e(TAG, "the zip", x);
-                problem = "No se ha podido importar: " + (x.getMessage() != null ? x.getMessage() : x.toString());
+                problem = Words.in("It could not be imported:") + " " + (x.getMessage() != null ? x.getMessage() : x.toString());
             }
             String result = problem;
             runOnUiThread(() -> taken(result));
@@ -260,7 +260,7 @@ public class StartActivity extends Activity {
         }
         mBar.setIndeterminate(false);
         mBar.setProgress((int) (done * 1000 / Math.max(1, total)));
-        say(String.format(Locale.ROOT, "Copiando el juego: %.1f de %.1f GB\n\nNo cierres la aplicación.", done / 1e9, total / 1e9));
+        say(String.format(Locale.getDefault(), Words.in("Copying the game: %1$.1f of %2$.1f GB\n\nDo not close the app."), done / 1e9, total / 1e9));
     }
 
     private void taken(String problem) {
@@ -270,12 +270,12 @@ public class StartActivity extends Activity {
         }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (problem != null || !ready()) {
-            askForZip(problem != null ? problem : "No se ha podido importar el juego.");
+            askForZip(problem != null ? problem : Words.in("The game could not be imported."));
             return;
         }
         mBar.setVisibility(View.GONE);
-        say("El juego está listo.\n\nYa puedes borrar el zip del móvil.");
-        button(mFirst, "Jugar", v -> play());
+        say(Words.in("The game is ready.\n\nYou can delete the zip from the phone now."));
+        button(mFirst, Words.in("Play"), v -> play());
         button(mSecond, null, null);
     }
 
@@ -309,14 +309,14 @@ public class StartActivity extends Activity {
         switch (e.getReason()) {
             case ApplicationExitInfo.REASON_CRASH:
             case ApplicationExitInfo.REASON_CRASH_NATIVE:
-                return "Error del programa" + more;
+                return Words.in("Program error") + more;
             case ApplicationExitInfo.REASON_EXIT_SELF:
-                return e.getStatus() != 0 ? "Se cerró con el error " + e.getStatus() : null;
+                return e.getStatus() != 0 ? Words.in("It closed with error") + " " + e.getStatus() : null;
             case ApplicationExitInfo.REASON_ANR:
-                return "Dejó de responder" + more;
+                return Words.in("It stopped responding") + more;
             case ApplicationExitInfo.REASON_LOW_MEMORY:
                 // (in the background that is what Android does with any app)
-                return e.getImportance() <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE ? "Falta de memoria" + more : null;
+                return e.getImportance() <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE ? Words.in("Out of memory") + more : null;
             default:
                 return null;
         }
@@ -327,7 +327,7 @@ public class StartActivity extends Activity {
         s.append("Transformers Armada ").append(getString(R.string.version)).append(", ").append(Build.MANUFACTURER).append(' ')
             .append(Build.MODEL).append(", Android ").append(Build.VERSION.RELEASE).append('\n').append(mGpu).append('\n');
         for (ApplicationExitInfo e : getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 4)) {
-            s.append(String.format(Locale.ROOT, "%tF %<tT %s: motivo %d, estado %d, %s\n", e.getTimestamp(), e.getProcessName(),
+            s.append(String.format(Locale.ROOT, "%tF %<tT %s: reason %d, status %d, %s\n", e.getTimestamp(), e.getProcessName(),
                 e.getReason(), e.getStatus(), e.getDescription()));
         }
         File runs = new File(mFiles, "runs");
@@ -340,9 +340,9 @@ public class StartActivity extends Activity {
                 append(s, logs[i], 14_000, 30_000);
             }
         }
-        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Registro de Transformers Armada")
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Transformers Armada (log)")
             .putExtra(Intent.EXTRA_TEXT, s.toString());
-        startActivity(Intent.createChooser(send, "Compartir el registro"));
+        startActivity(Intent.createChooser(send, Words.in("Share the log")));
     }
 
     /** A text file's start and end: a log can be longer than what one app hands to another. */

@@ -2,6 +2,8 @@
 
 #include "support_report.h"
 
+#include "menu_text.h"
+
 #include "install_layout.h"
 #include "ps2_runtime.h"
 #include "updates.h"
@@ -375,10 +377,10 @@ namespace support_report
         if (!zip.write(made))
         {
             std::fprintf(stderr, "[report] %s could not be written\n", made.string().c_str());
-            return "The report could not be written to " + made.string();
+            return menu_text::fill("The report could not be written to {0}", {made.string()});
         }
         std::fprintf(stderr, "[report] made %s (%zu files)\n", made.string().c_str(), zip.names().size());
-        return "Made " + made.filename().string() + " in " + logs.string();
+        return menu_text::fill("Made {0} in {1}", {made.filename().string(), logs.string()});
     }
 
     bool openFolder(const fs::path &folder)

@@ -3,6 +3,7 @@
 #include "play_mode.h"
 
 #include "deck.h"
+#include "menu_text.h"
 #include "menu_style.h"
 #include "pc_settings_row.h"
 
@@ -74,7 +75,6 @@ namespace play_mode
                   {"TF_NATIVE_AA", "0"},
                   {"PS2X_GPU_MSAA", "0"},
                   {"TF_SOFT_PARTICLES", "0"},
-                  {"TF_LANDING_DUST", "ring"},
                   {"TF_MOTION_TRAILS", "original"},
                   {"TF_SUN_SAMPLES", "0"},
                   {"TF_POOL_GROW", "1"},
@@ -143,7 +143,7 @@ namespace play_mode
             "PS2X_MONITOR", "PS2X_FULLSCREEN", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_PAD_PROMPTS", "TF_KEY_PROMPTS",
             "TF_GFX_PRESET", "TF_RENDERER", "PS2X_GPU", "PS2X_GPU_SCALE", "PS2X_GPU_AA", "PS2X_GPU_MSAA", "PS2X_GPU_ANISOTROPY",
             "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN",
-            "TF_NATIVE_MIN_LINES", "TF_EXACT_SCALE", "TF_NATIVE_AA", "TF_NATIVE_SSAA", "TF_NATIVE_QUALITY", "TF_DRAW_DISTANCE",
+            "TF_NATIVE_MIN_LINES", "TF_EXACT_SCALE", "TF_DECK_UPSCALE", "TF_NATIVE_AA", "TF_NATIVE_SSAA", "TF_NATIVE_QUALITY", "TF_DRAW_DISTANCE",
             "TF_SCENERY_DISTANCE", "TF_FOREST_DISTANCE", "TF_FOREST_SPRITES", "TF_FOREST_FULL_DETAIL", "TF_FOREST_ADAPTIVE",
             "TF_FOREST_TRUNK_PICTURES", "TF_FOREST_TRUNK_LEAVES", "TF_TRUNK_SOFT", "TF_NEAR_TREES", "TF_TREE_DITHER",
             "TF_GRASS_DISTANCE", "TF_TERRAIN_DETAIL", "TF_ENEMY_DETAIL", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES",
@@ -315,33 +315,6 @@ namespace play_mode
             return lines;
         }
 
-        // The PS2 mode's first values that came after its file was made, put in it: once each (a line says so - the value the
-        // player gives it later may be the row's own first one, which the file does not keep).
-        void addLaterValues(const fs::path &file)
-        {
-            constexpr const char *kLater[] = {"TF_LANDING_DUST"};
-            const std::vector<std::string> before = readLines(file);
-            std::vector<std::string> lines = before;
-            for (const char *key : kLater)
-            {
-                const std::string mark = std::string("# Added later, once: ") + key;
-                bool there = false;
-                for (const std::string &line : before)
-                    there = there || trim(line) == mark || keyOf(line) == key;
-                if (there)
-                    continue;
-                for (const Part &part : ps2Values())
-                    for (const Value &v : part.values)
-                        if (std::string(v.key) == key)
-                        {
-                            lines.push_back(mark);
-                            lines.push_back(std::string(v.key) + "=" + v.value);
-                        }
-            }
-            if (!before.empty() && lines.size() != before.size())
-                writeLines(file, lines);
-        }
-
         // `mode`'s file set back to its first values, the one there kept as <file>.bak-restaurar.
         void resetFile(Mode mode)
         {
@@ -442,8 +415,6 @@ namespace play_mode
             }
             std::fprintf(stderr, "[play mode] %s made: the %s mode's first values\n", file.string().c_str(), nameOf(g_mode));
         }
-        if (g_mode == Mode::Ps2)
-            addLaterValues(file);
         if (g_mode != Mode::Pc)
             setVariable(kFileVariable, file.string());
         std::fprintf(stderr, "[play mode] %s\n", nameOf(g_mode));
@@ -463,7 +434,7 @@ namespace play_mode
 
     const char *headerText()
     {
-        return !g_available ? "" : g_mode == Mode::Ps2 ? "MODO PS2" : g_mode == Mode::Deck ? "MODO STEAM DECK" : "MODO PC";
+        return !g_available ? "" : g_mode == Mode::Ps2 ? "PS2 MODE" : g_mode == Mode::Deck ? "STEAM DECK MODE" : "PC MODE";
     }
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
@@ -517,7 +488,7 @@ namespace play_mode
         if (!g_available)
             return;
         const bool busy = ps2_settings::restarting();
-        menu_style::heading("Modo de juego");
+        menu_style::heading("Game mode");
         const int now = static_cast<int>(g_mode);
         const int shown = g_ask == Ask::Switch ? static_cast<int>(g_askMode) : now;
         std::vector<std::string> names;
@@ -527,13 +498,13 @@ namespace play_mode
             menu_style::navFocusNext();
         menu_style::nextRowAsks(); // (Left / Right go past a mode without asking about it)
         const int chosen = menu_style::choiceRow(
-            "play-mode", "Modo", names, shown, !busy, nullptr,
-            std::string("PC: el port con sus mejoras. PS2: lo m\xC3\xA1s parecido a la consola. ") +
-                (names.size() > 2u ? "Steam Deck: pantalla, resoluci\xC3\xB3n y botones se ajustan solos a la consola o a la pantalla "
-                                     "que conectes. "
+            "play-mode", "Mode", names, shown, !busy, nullptr,
+            std::string("PC: the port with its improvements. PS2: as close to the console as it gets. ") +
+                (names.size() > 2u ? "Steam Deck: the screen, the resolution and the buttons follow the console, or the screen you "
+                                     "connect. "
                                    : "") +
-                "Cada modo guarda sus propios ajustes; las partidas son las mismas. Al cambiar, el juego se reinicia y vuelve a donde "
-                "estabas.");
+                "Each mode keeps its own settings; the saves are the same. After a change the game starts again and comes back to where "
+                "you were.");
         if (chosen >= 0 && chosen != shown)
         {
             g_ask = chosen == now ? Ask::Nothing : Ask::Switch;
@@ -552,7 +523,7 @@ namespace play_mode
                 menu_style::navFocusNext();
             const bool accepted = menu_style::button(yes, true);
             ImGui::Dummy(ImVec2(0.0f, gap * 0.25f)); // (one under the other: the pad goes up and down here)
-            if (menu_style::button("Cancelar", false))
+            if (menu_style::button("Cancel", false))
             {
                 g_ask = Ask::Nothing;
                 g_focusRow = true;
@@ -563,7 +534,8 @@ namespace play_mode
         if (g_ask == Ask::Switch)
         {
             const std::string to = nameOf(g_askMode);
-            if (question(("El juego se reinicia en modo " + to + " y vuelve a donde est\xC3\xA1s.").c_str(), ("Cambiar a " + to).c_str()))
+            if (question(menu_text::fill("The game starts again in {0} mode and comes back to where you are.", {to}).c_str(),
+                         menu_text::fill("Change to {0}", {to}).c_str()))
             {
                 g_ask = Ask::Nothing;
                 leave(runtime, g_askMode, false);
@@ -572,10 +544,10 @@ namespace play_mode
         }
         if (g_ask == Ask::Reset)
         {
-            if (question((std::string("El modo ") + nameOf(g_mode) +
-                          " vuelve a sus valores iniciales y el juego se reinicia donde est\xC3\xA1s. Los otros modos no cambian. "
-                          "Se conservan pantalla, volumen, idioma y botones del mando.").c_str(),
-                         "Restaurar"))
+            if (question(menu_text::fill("The {0} mode goes back to its first values and the game starts again where you are. The other modes "
+                                         "do not change. The screen, the volume, the language and the controller's buttons are kept.",
+                                         {nameOf(g_mode)}).c_str(),
+                         "Restore"))
             {
                 g_ask = Ask::Nothing;
                 leave(runtime, g_mode, true);
@@ -583,7 +555,7 @@ namespace play_mode
             return;
         }
         ImGui::Dummy(ImVec2(0.0f, gap * 0.5f));
-        if (menu_style::button("Restaurar este modo", false))
+        if (menu_style::button("Restore this mode", false))
         {
             g_ask = Ask::Reset;
             g_focusYes = true;

@@ -4,8 +4,12 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Process;
+import android.util.Log;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.ViewGroup;
 
 import org.libsdl.app.SDLActivity;
@@ -14,6 +18,8 @@ import org.libsdl.app.TouchJoystick;
 /** The game's activity: SDL's, with the touch controls over the picture. */
 public class GameActivity extends SDLActivity {
     private TouchControls mControls;
+    /** The rate last asked for the window's surface (0: none, or the surface is another one since). */
+    private static volatile float sAsked;
 
     /** 1: the game's window is there; 2: the F1 menu is open (android_main.cpp). */
     static native int nativeState();
@@ -30,6 +36,56 @@ public class GameActivity extends SDLActivity {
             mControls = new TouchControls(this);
             mLayout.addView(mControls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        sAsked = 0.0f;
+        if (mSurface != null) {
+            mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
+                @Override
+                public void surfaceCreated(SurfaceHolder h) {
+                    sAsked = 0.0f;
+                }
+
+                @Override
+                public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {
+                    sAsked = 0.0f; // (the phone folded or opened: another screen, with rates of its own)
+                }
+
+                @Override
+                public void surfaceDestroyed(SurfaceHolder h) {
+                    sAsked = 0.0f;
+                }
+            });
+        }
+    }
+
+    /**
+     * The screen's refresh now, in Hz, after asking for what the game's frame rate limit needs (0: the most the screen can do).
+     * Android holds a game at 60 unless it asks. Called from the game's thread about once a second.
+     */
+    public static int screenRate(int limit) {
+        final GameActivity a = (GameActivity) getContext();
+        final Display d = a == null ? null : a.getDisplay();
+        if (d == null) {
+            return 0;
+        }
+        float most = 60.0f;
+        final Display.Mode now = d.getMode();
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()) {
+                most = Math.max(most, m.getRefreshRate());
+            }
+        }
+        final float ask = limit <= 0 ? most : Math.min(most, Math.max(60.0f, limit));
+        final Surface s = mSurface == null ? null : mSurface.getHolder().getSurface();
+        if (s != null && s.isValid() && ask != sAsked) {
+            try {
+                s.setFrameRate(ask, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS);
+                sAsked = ask;
+                Log.i("TransformersArmada", "screen: asked for " + ask + " Hz of up to " + most + ", it was at " + d.getRefreshRate());
+            } catch (IllegalStateException | IllegalArgumentException e) {
+                Log.i("TransformersArmada", "screen: " + e); // (the surface went away meanwhile: asked again on the next one)
+            }
+        }
+        return Math.round(d.getRefreshRate());
     }
 
     @Override

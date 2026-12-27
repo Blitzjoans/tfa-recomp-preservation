@@ -71,8 +71,8 @@ namespace nr_core
         bool (*keyboardPromptsShown)() = nullptr; // key_text::symbolsAsKeys(pad_look::keysShown())
         bool (*lastPadIsPlayStation)() = nullptr; // ps2_host_input::lastPadStyle() == PlayStation, or pad_look's
         bool (*lastPadIsNintendo)() = nullptr;    // pad_look::look() == Nintendo
+        bool (*lastPadIsSteam)() = nullptr;       // pad_look::look() == Steam
         bool (*keyboardPrompts)() = nullptr;      // ps2_host_input::keyboardPrompts()
-        bool (*xbox360Pads)() = nullptr;          // ps2_host_input::xbox360Pads()
         const char *(*applicationDirectory)() = nullptr; // the folder of the executable (raylib's GetApplicationDirectory)
         std::string devTree;                      // the developer's asset tree (empty: none)
     };

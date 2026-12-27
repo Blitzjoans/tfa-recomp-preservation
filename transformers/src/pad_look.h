@@ -1,6 +1,6 @@
 #pragma once
 // Whose buttons the on-screen prompts show for the gamepad in use (pad_look.cpp), beyond the host's own PlayStation / Xbox:
-// Nintendo's pads, and the pad really in the player's hands behind Steam Input.
+// Nintendo's pads, the Steam Deck's own buttons, and the pad really in the player's hands behind Steam Input.
 //
 // Steam Input stands a virtual Xbox pad in for the real one, so the game saw an Xbox pad whatever it was. Steam says what is
 // behind it in a small file, named in the environment of every game it starts with Steam Input (SteamVirtualGamepadInfo: a
@@ -19,7 +19,8 @@ namespace pad_look
         Unknown = 0, // the host's own answer stands (ps2_host_input::lastPadStyle)
         PlayStation,
         Xbox,
-        Nintendo
+        Nintendo,
+        Steam // (the Steam Deck's own buttons, and a Steam Controller's)
     };
 
     // From a pad's USB ids (0: not known), its name and SDL's word for its kind ("switchpro", "ps5", "xboxone"...; or empty).
@@ -40,6 +41,10 @@ namespace pad_look
             return Look::Nintendo;
         if (type == "ps3" || type == "ps4" || type == "ps5")
             return Look::PlayStation;
+        // (Valve's: the Deck's own buttons, a Steam Controller. Not Steam's virtual pad, 28DE:11FF, which stands for any.)
+        const bool virtualPad = (vid == 0x28DEu && pid == 0x11FFu) || has(name, "virtual");
+        if (!virtualPad && (has(type, "steam") || vid == 0x28DEu || has(name, "steam deck") || has(name, "steam controller")))
+            return Look::Steam;
         if (has(type, "xbox"))
             return Look::Xbox;
         if (vid == 0x057Eu)

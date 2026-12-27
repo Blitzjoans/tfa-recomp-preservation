@@ -2,6 +2,7 @@
 
 #include "state_manager.h"
 
+#include "menu_text.h"
 #include "menu_style.h"
 #include "playrec.h"
 
@@ -203,9 +204,9 @@ namespace state_manager
             if (l.status.empty() || now() - l.statusAt > 12.0)
                 return;
             if (l.statusBad)
-                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", l.status.c_str());
+                say::coloured(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", l.status.c_str());
             else
-                ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", l.status.c_str());
+                say::coloured(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", l.status.c_str());
         }
 
         // A request to the scheduler, waited for: its counters at the request, the answer when one moves.
@@ -257,7 +258,7 @@ namespace state_manager
             }
             if (g_pending.kind != Pending::None && now() - g_pending.since > 20.0)
             {
-                say(g_states, "No answer from the game for " + g_pending.name + " (paused in a movie?)", true);
+                say(g_states, menu_text::fill("No answer from the game for {0} (paused in a movie?)", {g_pending.name}), true);
                 g_pending.kind = Pending::None;
             }
         }
@@ -469,7 +470,7 @@ namespace state_manager
         // A new one, under a name.
         if (g_newName[0] == '\0')
             std::snprintf(g_newName, sizeof(g_newName), "state %s", timeText(std::time(nullptr), "%Y-%m-%d %H.%M.%S").c_str());
-        ImGui::TextUnformatted("New state:");
+        say::plain("New state:");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(440.0f);
         // (Tests, TF_MENU_TYPE_TEST - mod_menu.cpp: the box focused once, and each change of its text logged)
@@ -493,18 +494,18 @@ namespace state_manager
         showStatus(g_states);
 
         if (g_states.items.empty())
-            ImGui::TextDisabled("No save states yet.");
+            say::disabled("No save states yet.");
         for (int i = 0; i < static_cast<int>(g_states.items.size()); ++i)
         {
             const Item &it = g_states.items[static_cast<size_t>(i)];
             ImGui::PushID(i);
             ImGui::AlignTextToFramePadding();
             if (it.quick)
-                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "%s", it.name.c_str());
+                say::coloured(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "%s", it.name.c_str());
             else
-                ImGui::TextUnformatted(it.name.c_str());
+                say::plain(it.name.c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("%s, %s", timeText(it.when, "%d %b %H:%M").c_str(), sizeText(it.bytes).c_str());
+            say::disabled("%s, %s", timeText(it.when, "%d %b %H:%M").c_str(), sizeText(it.bytes).c_str());
             ImGui::SameLine();
             if (menu_style::smallButton("Load") && loadItem(ee, it) && g_close)
                 g_close();
@@ -531,7 +532,7 @@ namespace state_manager
     {
         rescanIfDue(g_recordings, scanRecordings);
         if (playrec::recording())
-            ImGui::TextUnformatted("Recording now - F2 stops it.");
+            say::plain("Recording now - F2 stops it.");
         else if (playrec::canStartRecording())
         {
             if (menu_style::button(playrec::startPending() ? "Starting when the menu closes..." : "Start recording  (F2)", true))
@@ -545,22 +546,22 @@ namespace state_manager
                                     "opening this menu, photo mode or loading a state ends it too.");
         }
         else if (playrec::replaying())
-            ImGui::TextDisabled("A recording is being played back.");
+            say::disabled("A recording is being played back.");
         else
-            ImGui::TextWrapped("Play recording is off: turn it on in Gameplay (\"Play recording (F2)\"); it takes effect from the next "
+            say::wrapped("Play recording is off: turn it on in Gameplay (\"Play recording (F2)\"); it takes effect from the next "
                                "start.");
         showStatus(g_recordings);
 
         if (g_recordings.items.empty())
-            ImGui::TextDisabled("No recordings yet (%s).", playrec::recordingsFolder().c_str());
+            say::disabled("No recordings yet (%s).", playrec::recordingsFolder().c_str());
         for (int i = 0; i < static_cast<int>(g_recordings.items.size()); ++i)
         {
             const Item &it = g_recordings.items[static_cast<size_t>(i)];
             ImGui::PushID(1000 + i);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(it.name.c_str());
+            say::plain(it.name.c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("%s, %s, %s", timeText(it.when, "%d %b %H:%M").c_str(), it.detail.c_str(), sizeText(it.bytes).c_str());
+            say::disabled("%s, %s, %s", timeText(it.when, "%d %b %H:%M").c_str(), it.detail.c_str(), sizeText(it.bytes).c_str());
             const bool changed = rowActions(g_recordings, i, true);
             ImGui::PopID();
             if (changed)

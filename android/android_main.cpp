@@ -34,6 +34,7 @@
 #include "runtime/ps2_platform.h"
 
 std::string gpuReport(); // (gpu_check.cpp)
+std::string androidText(const char *english, const char *french, const char *spanish, const char *german, const char *italian); // (the same)
 extern int gameMain(int argc, char *argv[]) __asm__("main"); // (main.cpp's: C++ has no other way to name it)
 
 #if !defined(TF_ELF_NAME)
@@ -231,6 +232,27 @@ void androidLeave()
     leave(g_again);
 }
 
+// The screen's refresh, asked for by the frame rate limit (screen_rate.cpp, once a second, the window's thread).
+int androidScreenRate(int limit)
+{
+    auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity)
+        return 0;
+    jint rate = 0;
+    jclass c = env->GetObjectClass(activity);
+    if (jmethodID m = env->GetStaticMethodID(c, "screenRate", "(I)I"))
+        rate = env->CallStaticIntMethod(c, m, static_cast<jint>(limit));
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionClear();
+        rate = 0;
+    }
+    env->DeleteLocalRef(c);
+    env->DeleteLocalRef(activity);
+    return rate;
+}
+
 // For the touch controls (android/java/.../GameActivity.java): 1 the window is there, 2 the F1 menu is open.
 extern "C" JNIEXPORT jint JNICALL Java_org_tfarmada_recomp_GameActivity_nativeState(JNIEnv *, jclass)
 {
@@ -241,11 +263,22 @@ extern "C" JNIEXPORT jint JNICALL Java_org_tfarmada_recomp_GameActivity_nativeSt
 
 extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
 {
+    // (the phone's language: Gameplay > Language on Auto follows it, language.cpp)
+    int languages = 0;
+    if (SDL_Locale **list = SDL_GetPreferredLocales(&languages))
+    {
+        if (languages > 0 && list[0]->language)
+            setDefault("TF_SYSTEM_LANGUAGE", list[0]->language);
+        SDL_free(list);
+    }
+
     if (const char *path = SDL_GetAndroidExternalStoragePath())
         g_folder = path;
     if (g_folder.empty() || chdir(g_folder.c_str()) != 0)
     {
-        message("Transformers Armada", "No se puede abrir la carpeta de la aplicacion: " + g_folder);
+        message("Transformers Armada", androidText("The app's folder cannot be opened: ", "Impossible d'ouvrir le dossier de l'application : ",
+                                                   "No se puede abrir la carpeta de la aplicación: ", "Der Ordner der App lässt sich nicht öffnen: ",
+                                                   "Impossibile aprire la cartella dell'app: ") + g_folder);
         leave(false);
     }
     std::error_code ec;
@@ -277,9 +310,13 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
 
     if (!fs::exists(fs::path("game") / TF_ELF_NAME, ec))
     {
-        message("Faltan los archivos del juego",
-                gpuReport() + "\n\nCopia la carpeta \"game\" del PC (el disco extraido, unos 4,2 GB) a:\n" + g_folder +
-                    "\nDebe quedar en ella game/" TF_ELF_NAME ". Despues vuelve a abrir la aplicacion.");
+        message(androidText("The game's files are missing", "Il manque les fichiers du jeu", "Faltan los archivos del juego", "Die Dateien des Spiels fehlen",
+                            "Mancano i file del gioco"),
+                gpuReport() + "\n\n" +
+                    androidText("Copy the PC's \"game\" folder (the extracted disc, about 4.2 GB) to:", "Copiez le dossier \"game\" du PC (le disque extrait, environ 4,2 Go) dans :",
+                                "Copia la carpeta \"game\" del PC (el disco extraído, unos 4,2 GB) a:", "Kopiere den Ordner \"game\" vom PC (die entpackte Disc, etwa 4,2 GB) nach:",
+                                "Copia la cartella \"game\" del PC (il disco estratto, circa 4,2 GB) in:") +
+                    "\n" + g_folder + "\n(game/" TF_ELF_NAME ")");
         leave(false);
     }
     setenv("TRANSFORMERS_GAME_DIR", (g_folder + "/game").c_str(), 1);

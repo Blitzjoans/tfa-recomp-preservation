@@ -43,6 +43,8 @@ namespace menu_style
     bool toggleRow(const char *id, const std::string &label, bool &on, const std::string &help);
     // A button in the menu's colours: primary is red, the others outlined.
     bool button(const char *label, bool primary = false);
+    // Its width, its text in the game's language.
+    float buttonWidth(const char *label);
     // A small one, for lists and tables.
     bool smallButton(const char *label);
     // A status chip: a word in a coloured frame ("blue", "red", "dim", "amber").

@@ -17,6 +17,7 @@
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
 #include "imgui.h"
+#include "menu_text.h"
 #include "menu_style.h"
 #endif
 
@@ -1422,23 +1423,29 @@ namespace updates
 #if defined(PS2X_ENABLE_DEBUG_UI)
         (void)runtime;
         menu_style::heading("This version");
-        ImGui::TextUnformatted(("Transformers PC version " + versionText()).c_str());
+        {
+            std::string version = versionText();
+            for (const char *words : {"development build", "changes of its own"})
+                if (const size_t at = version.find(words); at != std::string::npos)
+                    version.replace(at, std::strlen(words), menu_text::t(words));
+            say::plain((std::string(menu_text::t("Transformers PC version")) + " " + version).c_str());
+        }
         if (installed() && !repoRoot().empty())
-            ImGui::TextDisabled("Branch %s, commit %s, installed in %s", *TF_VERSION_BRANCH ? TF_VERSION_BRANCH : "?",
+            say::disabled("Branch %s, commit %s, installed in %s", *TF_VERSION_BRANCH ? TF_VERSION_BRANCH : "?",
                                 *TF_VERSION_COMMIT ? shortHash(TF_VERSION_COMMIT).c_str() : "?", repoRoot().string().c_str());
         else
-            ImGui::TextDisabled("A development build (%s%s): it is not updated from here, git is.", *TF_VERSION_BRANCH ? "branch " : "",
+            say::disabled("A development build (%s%s): it is not updated from here, git is.", *TF_VERSION_BRANCH ? "branch " : "",
                                 TF_VERSION_BRANCH);
         if (const std::string m = startMessage(); !m.empty())
-            ImGui::TextWrapped("%s", m.c_str());
+            say::wrapped("%s", m.c_str());
 
         menu_style::heading("Updates");
         if (!installed() || repoRoot().empty())
         {
 #if defined(_WIN32)
-            ImGui::TextDisabled("Updates come with an install made by tfa-setup.exe or setup.ps1.");
+            say::disabled("Updates come with an install made by tfa-setup.exe or setup.ps1.");
 #else
-            ImGui::TextDisabled("Updates need a git checkout with update.sh.");
+            say::disabled("Updates need a git checkout with update.sh.");
 #endif
             return;
         }
@@ -1459,26 +1466,26 @@ namespace updates
         switch (c.status)
         {
         case Status::NotChecked:
-            ImGui::TextDisabled("Not checked yet.");
+            say::disabled("Not checked yet.");
             break;
         case Status::Checking:
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "Checking...");
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "Checking...");
             break;
         case Status::UpToDate:
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("blue")), "Up to date (checked at %s).", when);
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("blue")), "Up to date (checked at %s).", when);
             break;
         case Status::Available:
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "A new version is available: %s%s (checked at %s).",
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "A new version is available: %s%s (checked at %s).",
                                displayName(c.latestName, c.latest).c_str(),
                                c.count > 0 ? (", " + std::to_string(c.count) + (c.count == 1 ? " change" : " changes")).c_str() : "", when);
             if (!c.latestName.empty())
-                ImGui::TextDisabled("(commit %s)", shortHash(c.latest).c_str());
+                say::disabled("(commit %s)", shortHash(c.latest).c_str());
             if (!c.forecast.empty()) // (TODO 425: an update that rebuilds most of the game says so before it starts)
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour(c.forecast.find(" most of the game") != std::string::npos ? "amber" : "blue")),
+                say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour(c.forecast.find(" most of the game") != std::string::npos ? "amber" : "blue")),
                                    "%s", c.forecast.c_str());
             break;
         case Status::Failed:
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "Could not check (at %s): %s", when, c.error.c_str());
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "Could not check (at %s): %s", when, c.error.c_str());
             break;
         case Status::NotInstalled:
             break;
@@ -1516,43 +1523,43 @@ namespace updates
         ImGui::EndDisabled();
         // (TODO 426) Whether the game starts again when the update is done (an update left overnight: unticked, it ends on
         // "Update done"). Saved at once; the setup's update window shows the same choice.
-        if (ImGui::Checkbox("Start the game when the update is done", &g_startGame))
+        if (ImGui::Checkbox(menu_text::t("Start the game when the update is done"), &g_startGame))
             g_startGameNote = writeStartGameAfterUpdate(g_startGame);
         if (ImGui::IsItemHovered())
             menu_style::setHelp("Untick it to leave an update running (overnight, say) without the game starting again at its end. "
                                 "Remembered for the next updates; the setup's update window shows the same choice.");
         if (!g_startGameNote.empty())
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "%s", g_startGameNote.c_str());
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "%s", g_startGameNote.c_str());
         if (c.web && (c.status == Status::UpToDate || c.status == Status::Available))
-            ImGui::TextDisabled("Checked with GitHub over the web: Git cannot be started here.");
+            say::disabled("Checked with GitHub over the web: Git cannot be started here.");
         if (c.status == Status::Available && !canUpdateHere())
-            ImGui::TextWrapped("The game runs under Proton here (a Steam Deck or another Linux PC), where it cannot rebuild itself. "
+            say::wrapped("The game runs under Proton here (a Steam Deck or another Linux PC), where it cannot rebuild itself. "
                                "Update it on a Windows PC (tfa-setup.exe, or update.ps1 in its folder) and copy the folder over, "
                                "or use a Linux build of the game.");
         if (g_phase == Phase::Saving)
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "Saving this moment...");
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "Saving this moment...");
         else if (g_phase == Phase::Quitting && g_updaterHidden)
         {
             // (TODO 451) no updater window: said here, with the log to look at
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "%s",
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "%s",
                                g_startGame ? "Updating in the background; the game starts again when it is done."
                                            : "Updating in the background; the game stays closed afterwards (the choice below).");
-            ImGui::TextDisabled("The update's log: %s", g_updateLog.c_str());
+            say::disabled("The update's log: %s", g_updateLog.c_str());
         }
         else if (g_phase == Phase::Quitting)
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "The game closes for the update and comes back by itself.");
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), "The game closes for the update and comes back by itself.");
         else if (g_phase == Phase::Failed)
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "%s", g_phaseMessage.c_str());
+            say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "%s", g_phaseMessage.c_str());
         if (c.status == Status::Available && !c.changes.empty())
         {
             menu_style::heading("What is new");
             for (const std::string &line : c.changes)
-                ImGui::TextWrapped("%s", line.c_str());
+                say::wrapped("%s", line.c_str());
             if (c.count > static_cast<int>(c.changes.size()))
-                ImGui::TextDisabled("(and more: %d commits in all)", c.count);
+                say::disabled("(and more: %d commits in all)", c.count);
         }
         ImGui::Dummy(ImVec2(0.0f, 4.0f));
-        ImGui::TextDisabled("Updating builds the new version on this PC (a few minutes to a quarter of an hour, more when the "
+        say::disabled("Updating builds the new version on this PC (a few minutes to a quarter of an hour, more when the "
                             "recompiler changed). Mods\\, the mods' on / off choices and settings.ini are kept.");
 #else
         (void)runtime;

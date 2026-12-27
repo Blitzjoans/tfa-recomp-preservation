@@ -10,7 +10,7 @@
 
 namespace crisp_text
 {
-    // TF_PAD_PROMPTS=auto (default), ps, xbox chooses the controller style live.
+    // TF_PAD_PROMPTS=auto (default), ps, xbox, steam, switch, xbox360, keys chooses the controller style live.
     // Before the window loop starts (overrides.cpp's addSettings).
     void addSettings();
 }

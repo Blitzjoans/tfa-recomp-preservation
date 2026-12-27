@@ -36,6 +36,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -65,6 +66,17 @@ namespace language
             case LANG_ITALIAN: return 5u;
             default: break;
             }
+#else
+            // (Android's, as android_main.cpp has it from the phone; elsewhere the session's: "es_ES.UTF-8")
+            for (const char *name : {"TF_SYSTEM_LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"})
+                if (const char *v = std::getenv(name); v && *v)
+                {
+                    static constexpr const char *kCodes[] = {"fr", "es", "de", "it"};
+                    for (uint32_t i = 0u; i < 4u; ++i)
+                        if (v[0] == kCodes[i][0] && v[1] == kCodes[i][1])
+                            return i + 2u;
+                    break;
+                }
 #endif
             return 1u;
         }
@@ -313,7 +325,7 @@ namespace language
         s.section = "Gameplay";
         s.label = "Language";
         s.order = 1;
-        s.help = "The game's text and voices. Auto follows Windows' display language (English if it is none of the "
+        s.help = "The game's text and voices. Auto follows the system's language (English if it is none of the "
                  "five). Changes at once: the voices from the next line, the button bars now, most text on the next "
                  "screen. The HQ's titles under its icons change only when the HQ is loaded again: for everything in "
                  "one language, start the game again after a change.";

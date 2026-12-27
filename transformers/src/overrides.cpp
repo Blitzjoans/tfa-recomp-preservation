@@ -15,6 +15,7 @@
 #include "hd_movies.h"
 #include "nr_movie.h"
 #include "nr_backend.h" // (the native renderer's backend in use: its slot waits for the slow-frame report)
+#include "screen_rate.h"
 #include "speedrun_timer.h"
 #include "start_screens.h"
 #include "pc_settings_row.h"
@@ -34,7 +35,6 @@
 #include "objective_guide.h"
 #include "surround_mode.h"
 #include "pool_growth.h"
-#include "surface_impacts.h"
 #include "movement.h"
 #include "pickup_step.h"
 #include "ragdoll_step.h"
@@ -42,6 +42,7 @@
 #include "ai_probe.h"
 #include "small_crosshair.h"
 #include "static_aim.h"
+#include "deck.h"
 #include "crisp_text.h"
 #include "crosshair_row.h"
 #include "play_mode.h" // (the PS2 mode keeps the console's tree change)
@@ -134,9 +135,6 @@ void tfTestWindow(uint64_t vblank); // (profiler.cpp: TF_TEST_WINDOW, the window
 bool tfWindowAway(); // (profiler.cpp, TODO 117: the player has left the window - minimised, or another one has the focus)
 double tfThreadCpuMs();
 bool tfRaiseThreadPriority();
-#if defined(__linux__)
-extern std::atomic<int> g_tfMonitorHz; // (main.cpp: the monitor's refresh when the window was made)
-#endif
 
 namespace
 {
@@ -176,6 +174,12 @@ namespace
     // locked (F4, TF_FPS_LOCK), and unlocking goes back to this.
     int g_rateSetting = 60;
     constexpr int kUnlimitedRate = 480; // (Unlimited: the most the port runs a level at)
+    // The frame rate limit (TF_FPS_CAP) unless the player picks another: 60 on a PC; on a phone whatever its screen shows.
+#if defined(__ANDROID__)
+    constexpr const char *kFirstCap = "screen";
+#else
+    constexpr const char *kFirstCap = "60";
+#endif
     // (TODO 161 a, 165) The game's logic follows the frame rate cap (the user, 2026-11-05: every picture a game frame): a level
     // runs at the cap - the screen's refresh at most - a short hitch leaves pictures out and is caught up (nr_thread.cpp,
     // TF_CATCH_UP_MS), and only a PC that cannot hold the rate for long has it lowered (adaptFrameRate: its frames late, or
@@ -4876,6 +4880,16 @@ namespace
     // ladder's steps did). The FPS counter shows the pictures really drawn. TF_RATE_LADDER=1: the ladder as before
     // (even steps / fine steps, frame pacing Auto), for an A/B.
     std::atomic<int> g_wantCap{-1};     // (the panel's cap, taken on the game thread: takeSettings)
+    std::atomic<bool> g_capFollowsScreen{false}; // (TF_FPS_CAP=screen: the cap is the screen's refresh, screen_rate.h)
+
+    // The cap a TF_FPS_CAP value means now (0: unlimited). The screen's: 60 until its refresh is known, and never under 60 -
+    // a phone that slows its screen down for a still picture would otherwise hold the game there.
+    int capFrom(const std::string &value)
+    {
+        const bool screen = value == "screen";
+        g_capFollowsScreen.store(screen, std::memory_order_relaxed);
+        return screen ? std::clamp(screen_rate::now(), 60, kUnlimitedRate) : std::atoi(value.c_str());
+    }
     // (TODO 395) A live change of the forest's setting asks for the frame-rate ladder to start again from the player's
     // rate, as a new cap does (takeSettings): the bars a heavier setting left (a rung barred for up to two minutes, the
     // drawing's wall for up to five) belong to the old setting. TF_FOREST_LIVE_RESET=0: as before (kept until they run out).
@@ -5076,10 +5090,9 @@ namespace
                               : 0.0;
 #if defined(__linux__)
         // (no vertical blank timing on Linux: the monitor's refresh, so the rates stop at what the screen shows - a
-        // Steam Deck's 90 Hz panel ran menus at 175 frames a second.) shortcut: the refresh as the window was made, a
-        // refresh changed later (the Deck's own setting) not followed; upgrade with a Linux vertical blank source.
+        // Steam Deck's 90 Hz panel ran menus at 175 frames a second.)
         if (screenHz <= 0.0)
-            screenHz = g_tfMonitorHz.load(std::memory_order_relaxed);
+            screenHz = screen_rate::now();
 #endif
         // (TODO 161 a: the logic at its fixed rate, one rate - no steps; the renderer leaves out pictures it cannot draw)
         const bool fixed = g_logicRate.load() > 0 && g_fastGameFallback && nativeOnePicture();
@@ -10204,12 +10217,12 @@ namespace
         surround_mode::addSettings(); // Sound: plain stereo or Pro Logic II for the 3D sounds (surround_mode.h)
         fast_load::addSettings();   // Gameplay: fast loading (fast_load.h)
         menu_fade_speed::addSettings(); // Gameplay: Menu speed Original / Double / Four times (menu_fade_speed.h, TODO 386)
-        surface_impacts::addSettings(); // Graphics: a landing on grass (surface_impacts.h)
         view_turn::addSettings();   // Gameplay: Scope sensitivity (view_turn.h, TODO 396)
         language::addSettings();    // Gameplay: the PAL release's language (language.h)
         mod_menu::addSettings();    // Controls: driving with W / S (mod_menu.h)
         small_crosshair::addSettings(); // Display: the small crosshair (small_crosshair.h)
         crosshair_row::addSettings(); // Gameplay: the crosshair Original / Fixed (crosshair_row.h, TODO 355)
+        deck::addSettings();        // Graphics: the Steam Deck mode's SteamOS upscaling (deck.h)
         crisp_text::addSettings();  // Display: sharp text and PS5 button symbols (crisp_text.h, TODO 119)
         playrec::addSettings();     // Gameplay: play recording, F2 (playrec.h, N12 b)
         using ps2_settings::Choice;
@@ -10286,23 +10299,24 @@ namespace
             c.section = "Graphics";
             c.label = "Frame rate cap";
             c.order = 5;
-            c.help = "The most pictures a second the game draws. It draws as many as your PC can, up to this. With VSync on, also "
-                     "no more than the screen's refresh; with VSync off, Unlimited means as many as your PC can draw. The game "
+            c.help = "The most pictures a second the game draws. It draws as many as it can, up to this. Match the screen: as many as your "
+                     "screen shows, whichever it is (60, 90, 120...), also when you change it. With VSync on, also "
+                     "no more than the screen's refresh; with VSync off, Unlimited means as many as can be drawn. The game "
                      "itself always moves at its true speed, whatever is drawn.";
 #if defined(__linux__)
             // (45: half a 90 Hz handheld's refresh - the Steam Deck OLED's battery choice, each picture two refreshes)
-            c.choices = {{"30", "30"}, {"45", "45"}, {"60", "60"}, {"90", "90"}, {"120", "120"}, {"144", "144"}, {"165", "165"}, {"240", "240"}, {"0", "Unlimited"}};
+            c.choices = {{"30", "30"}, {"45", "45"}, {"60", "60"}, {"90", "90"}, {"120", "120"}, {"144", "144"}, {"165", "165"}, {"240", "240"}, {"screen", "Match the screen"}, {"0", "Unlimited"}};
 #else
-            c.choices = {{"30", "30"}, {"60", "60"}, {"90", "90"}, {"120", "120"}, {"144", "144"}, {"165", "165"}, {"240", "240"}, {"0", "Unlimited"}};
+            c.choices = {{"30", "30"}, {"60", "60"}, {"90", "90"}, {"120", "120"}, {"144", "144"}, {"165", "165"}, {"240", "240"}, {"screen", "Match the screen"}, {"0", "Unlimited"}};
 #endif
-            c.defaultValue = "60"; // (the user's choice, 2026-11-12: 60 unless the player picks another)
+            c.defaultValue = kFirstCap;
             c.available = []() { return followRates(); };
             c.unavailableHelp = "TF_RATE_LADDER=1 is set: the frame-rate ladder decides the rates (Game frame rate, Frame pacing).";
             c.apply = [](const std::string &value)
             {
                 if (!g_levelHooks)
                     return false; // (started at the console's 30)
-                g_wantCap.store(std::atoi(value.c_str()));
+                g_wantCap.store(capFrom(value));
                 return true;
             };
             ps2_settings::add(c);
@@ -10361,8 +10375,8 @@ namespace
                 const double hz = ps2_host_display::screenTiming(vblank, period) && period.count() > 0
                                       ? 1.0 / std::chrono::duration<double>(period).count()
                                       : 0.0;
-                if (hz < 1.0)
-                    return "Not measured yet";
+                if (hz < 1.0) // (Linux and Android have no vertical blank to measure: the system's word)
+                    return screen_rate::now() > 0 ? std::to_string(screen_rate::now()) + " Hz" : std::string("Not measured yet");
                 const tf::vrr::Range r = tf::vrr::screenRange(hz);
                 const bool follows = ps2_host_display::screenVariable();
                 char text[240];
@@ -12034,8 +12048,7 @@ namespace
         revisit_music::install(runtime);  // a finished Antarctica's cliff music (revisit_music.h, TODO 83: an original PS2 bug)
         objective_guide::install(runtime); // (TODO 315) the objective guide: the triggers' wait, after revisit_music's (objective_guide.h)
         surround_mode::install(runtime);  // the 3D sounds' Pro Logic II phase inversion, off by default (surround_mode.h, TODO 305 (10))
-        surface_impacts::install(runtime); // a landing on grass: dust or the files' ring (surface_impacts.h)
-        pool_growth::install(runtime);    // the game's look-and-sound pools x4 with the 256 MB RAM (pool_growth.h, N7 step 3)
+            pool_growth::install(runtime);    // the game's look-and-sound pools x4 with the 256 MB RAM (pool_growth.h, N7 step 3)
         movement::install(runtime);       // the run on a modern stick (movement.h, TODO 41)
         ragdoll_step::install(runtime);   // the ragdolls stepped at the console's 1/30 s (ragdoll_step.cpp, TODO 182/172)
         pickup_step::install(runtime);    // a dropped pickup's fall by the frame's time (pickup_step.cpp, TODO 369)
@@ -12203,11 +12216,16 @@ namespace
                 g_frameRate = std::clamp(std::atoi(rate), 30, 480);
             // (TODO 160: the cap - over TF_FRAME_RATE; 60 by default when neither is set - the user's choice 2026-11-12, "capped at 60 by
             // default, with the ability to change to higher or unlimited"; a saved choice stays; 0 unlimited)
+            const auto rateOf = [](const std::string &value)
+            {
+                const int cap = capFrom(value);
+                return cap <= 0 ? kUnlimitedRate : std::clamp(cap, 30, kUnlimitedRate);
+            };
             if (const char *cap = std::getenv("TF_FPS_CAP"); cap && *cap)
-                g_frameRate = std::atoi(cap) <= 0 ? kUnlimitedRate : std::clamp(std::atoi(cap), 30, kUnlimitedRate);
+                g_frameRate = rateOf(cap);
             else if (!(std::getenv("TF_FRAME_RATE") && *std::getenv("TF_FRAME_RATE")) && !(fps60 && std::strcmp(fps60, "0") == 0) &&
                      followRates())
-                g_frameRate = 60;
+                g_frameRate = rateOf(kFirstCap);
             g_rateSetting = g_frameRate;
             publishPictureCap();
             // (TODO 161 a: the fixed logic rate - over the cap, which then caps the pictures; not with the console's 30 asked
@@ -12637,3 +12655,17 @@ namespace tf::port
 
 PS2_REGISTER_GAME_OVERRIDE("Transformers (USA)", "SLUS_206.68", kEntry, kElfCrc32, applyTransformers);
 PS2_REGISTER_GAME_OVERRIDE("Transformers (Europe)", "SLES_523.88", kEntry, kPalElfCrc32, applyTransformers);
+
+// The frame rate limit as the screen is asked for it (screen_rate.cpp): 0 for as much as it can.
+int tfFrameCapWanted() { return g_capFollowsScreen.load(std::memory_order_relaxed) || g_rateSetting >= kUnlimitedRate ? 0 : g_rateSetting; }
+
+// The screen has another refresh (screen_rate.cpp): the limit that follows it with it, and the top VSync gives the others.
+void tfScreenRateChanged()
+{
+    if (!g_levelHooks || g_wantCap.load() >= 0)
+        return; // (started at the console's 30, or not started yet; or a choice of the player's about to be taken)
+    if (g_capFollowsScreen.load(std::memory_order_relaxed))
+        g_wantCap.store(capFrom("screen"));
+    else if (ps2_host_present::sync() != 0)
+        g_wantCap.store(g_rateSetting >= kUnlimitedRate ? 0 : g_rateSetting);
+}

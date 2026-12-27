@@ -32,7 +32,7 @@
 #include <utility>
 #include <vector>
 #include "game_version.h" // (TF_GA: the code addresses that differ in the PAL release)
-#include "language.h"
+#include "menu_text.h"
 
 namespace pc_settings_row
 {
@@ -383,28 +383,9 @@ namespace pc_settings_row
             return p && std::memcmp(p, text, length + 1u) == 0;
         }
 
-        // The Start menu's QUIT GAME and its question in the game's language: all around them is the game's own text, which has
-        // five. (A key stays the English text's: a save state made in one language is read in any. The bytes are the game's
-        // font's, Windows-1252.)
-        const std::string *inTheGamesLanguage(const std::string *text)
-        {
-            struct Word
-            {
-                std::string in[5]; // (by the console's number less one: English, French, Spanish, German, Italian)
-            };
-            static const Word words[] = {
-                {{"QUIT GAME", "QUITTER LE JEU", "SALIR DEL JUEGO", "SPIEL BEENDEN", "ESCI DAL GIOCO"}},
-                {{"QUIT GAME?", "QUITTER LE JEU ?", "\xBFSALIR DEL JUEGO?", "SPIEL BEENDEN?", "USCIRE DAL GIOCO?"}},
-                {{"Yes", "Oui", "S\xED", "Ja", "S\xEC"}},
-                {{"No", "Non", "No", "Nein", "No"}},
-            };
-            const uint32_t l = language::current();
-            if (text && l >= 2u && l <= 5u)
-                for (const Word &w : words)
-                    if (w.in[0] == *text)
-                        return &w.in[l - 1u];
-            return text;
-        }
+        // Our rows in the game's language, as the game's own text around them is (menu_text.h). A key stays the English text's: a save
+        // state made in one language is read in any.
+        const std::string *inTheGamesLanguage(const std::string *text) { return text ? &menu_text::inGameFont(*text) : nullptr; }
 
         // The text of one of our keys ("PC" and eight hex digits), or null.
         const std::string *ourText(const uint8_t *rdram, uint32_t key)
@@ -2428,8 +2409,8 @@ namespace pc_settings_row
             writeF(rdram, frame + 4u, 1.0f);
             writeF(rdram, frame + 8u, 1.0f);
             writeF(rdram, frame + 12u, 1.0f);
-            static const char kText[] = "REQUIRES RESTART";
-            std::memcpy(p + 32, kText, sizeof(kText));
+            const std::string &notice = menu_text::inGameFont(kNoticeText);
+            std::memcpy(p + 32, notice.c_str(), std::min<size_t>(notice.size(), 90u) + 1u);
             bool ok = call(kTextSetColour, format, frame + 0u, 0u, 0.0f) && call(kTextSetSize, format, 0u, 0u, size) &&
                       call(kTextBind, text2d, format, 0u, 0.0f) && call(kTextWidth, text2d, frame + 32u, 0u, 0.0f);
             if (ok)

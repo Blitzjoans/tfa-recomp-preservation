@@ -6,15 +6,17 @@
 
 namespace nr
 {
-    // TF_PAD_PROMPTS: auto (the default) follows the gamepad used last; ps, xbox and switch force a style; keys shows the
-    // keyboard's keys whatever the device.
+    // TF_PAD_PROMPTS: auto (the default) follows the gamepad used last; ps, xbox, steam, switch and xbox360 (the old pad's
+    // coloured buttons, Back and Start) force a style; keys shows the keyboard's keys whatever the device.
     enum PadPrompts : int
     {
         kPadPromptsAuto = 0,
         kPadPromptsPlayStation = 1,
         kPadPromptsXbox = 2,
         kPadPromptsSwitch = 3,
-        kPadPromptsKeys = 4
+        kPadPromptsKeys = 4,
+        kPadPromptsSteam = 5,
+        kPadPromptsXbox360 = 6
     };
     inline int padPromptsFrom(const std::string &setting)
     {
@@ -22,6 +24,8 @@ namespace nr
                : setting == "ps"     ? kPadPromptsPlayStation
                : setting == "switch" ? kPadPromptsSwitch
                : setting == "keys"   ? kPadPromptsKeys
+               : setting == "steam"  ? kPadPromptsSteam
+               : setting == "xbox360" ? kPadPromptsXbox360
                                      : kPadPromptsAuto;
     }
     // The setting as chosen: written by its apply (crisp_text.cpp, the window thread), read per draw (any thread).
@@ -33,7 +37,7 @@ namespace nr
     // as an older settings.ini without TF_PAD_PROMPTS had them.
     inline bool useXboxPrompts(int mode, bool sony, bool followDevice, bool ps2Symbols)
     {
-        if (mode == kPadPromptsXbox)
+        if (mode == kPadPromptsXbox || mode == kPadPromptsXbox360)
             return true;
         if (mode != kPadPromptsAuto)
             return false;
@@ -44,6 +48,11 @@ namespace nr
     inline bool useSwitchPrompts(int mode, bool nintendo, bool followDevice, bool ps2Symbols)
     {
         return mode == kPadPromptsSwitch || (mode == kPadPromptsAuto && nintendo && followDevice && !ps2Symbols);
+    }
+    // The Steam Deck's (A, B, X, Y as on an Xbox pad; L1, R1, L2, R2; View and Menu), by the same rules as Nintendo's.
+    inline bool useSteamPrompts(int mode, bool steam, bool followDevice, bool ps2Symbols)
+    {
+        return mode == kPadPromptsSteam || (mode == kPadPromptsAuto && steam && followDevice && !ps2Symbols);
     }
     inline bool useXboxPrompts(const std::string &setting, bool sony, bool followDevice = true, bool ps2Symbols = false)
     {

@@ -2,6 +2,7 @@
 
 #include "pad_look.h"
 
+#include "deck.h"
 #include "nr_prompt_style.h"
 #include "runtime/ps2_host_input.h"
 #include "runtime/ps2_platform.h"
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace pad_look
 {
@@ -26,18 +28,29 @@ namespace pad_look
 
         Look behindSteam()
         {
-            const char *file = std::getenv("SteamVirtualGamepadInfo");
-            if (!file || !*file)
-                return Look::Unknown;
-            std::ifstream in(file, std::ios::binary);
-            return in ? lookFromSteam(std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>())) : Look::Unknown;
+            // (through Proton the file's path may be Linux's own: read as Wine shows it, drive Z: or its way there without drives)
+            for (const char *variable : {"SteamVirtualGamepadInfo", "SteamVirtualGamepadInfo_Proton"})
+            {
+                const char *file = std::getenv(variable);
+                if (!file || !*file)
+                    continue;
+                std::vector<std::string> places{file};
+#if defined(_WIN32)
+                if (*file == '/')
+                    places = {std::string("Z:") + file, std::string("\\\\?\\unix") + file, file};
+#endif
+                for (const std::string &place : places)
+                    if (std::ifstream in(place, std::ios::binary); in)
+                        return lookFromSteam(std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+            }
+            return Look::Unknown;
         }
 
         Look lookNow()
         {
-            // TF_PAD_LOOK_TEST=switch|ps|xbox (tests): as if that pad were there.
+            // TF_PAD_LOOK_TEST=switch|ps|xbox|steam (tests): as if that pad were there.
             if (static const char *test = std::getenv("TF_PAD_LOOK_TEST"); test && *test)
-                return lookFrom(0u, 0u, "", std::string(test) == "switch" ? "switchpro" : std::string(test) == "ps" ? "ps5" : "xboxone");
+                return lookFrom(0u, 0u, "", std::string(test) == "switch" ? "switchpro" : std::string(test) == "ps" ? "ps5" : std::string(test) == "steam" ? "steam" : "xboxone");
             int pad = -1; // (the first one there: the one the game reads, ps2_pad.cpp's firstGamepad)
             for (int i = 0; i < 4 && pad < 0; ++i)
                 if (IsGamepadAvailable(i))
@@ -47,12 +60,20 @@ namespace pad_look
             const char *given = GetGamepadName(pad);
             std::string name = given ? given : "";
             if (ps2_platform::sdl3()) // (SDL has read Steam's file itself)
-                return lookFrom(0u, 0u, name, ps2_platform::gamepadType(pad));
+            {
+                const std::string type = ps2_platform::gamepadType(pad);
+                const Look found = lookFrom(0u, 0u, name, type);
+                return (found == Look::Unknown || type == "xbox360") && deck::handheld() ? Look::Steam : found;
+            }
             const char *guidText = glfwGetJoystickGUID(pad);
             const std::string guid = guidText ? guidText : "";
             if (xinputGuid(guid))
+            {
                 if (const Look real = behindSteam(); real != Look::Unknown)
-                    return real;
+                    return real; // (Steam's word: a pad connected to the Deck shows its own buttons)
+                if (deck::handheld())
+                    return Look::Steam; // (nothing said of what is behind the virtual pad: the Deck in the player's hands)
+            }
             unsigned vid = 0u, pid = 0u;
             idsOfGuid(guid, vid, pid);
             if (vid == 0u) // (the name in GLFW's own list of pads says more than the driver's)
@@ -72,7 +93,7 @@ namespace pad_look
         const int found = static_cast<int>(lookNow());
         if (g_look.exchange(found, std::memory_order_relaxed) != found)
         {
-            static const char *const names[] = {"as the controller's name says", "PlayStation", "Xbox", "Nintendo"};
+            static const char *const names[] = {"as the controller's name says", "PlayStation", "Xbox", "Nintendo", "Steam"};
             std::fprintf(stderr, "[pad] the prompts' controller: %s\n", names[found]);
         }
     }

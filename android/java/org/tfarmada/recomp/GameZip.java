@@ -53,7 +53,7 @@ final class GameZip {
     }
 
     private static final int BLOCK = 256 * 1024;
-    private static final String DAMAGED = "El zip está dañado o incompleto. Vuelve a descargarlo o a copiarlo.";
+    private static final String DAMAGED = Words.in("The zip is damaged or incomplete. Download it or copy it again.");
 
     private final FileChannel mIn;
     private final String mElf;
@@ -75,7 +75,7 @@ final class GameZip {
             }
         }
         if (root == null) {
-            throw new Problem("En ese zip no está el juego: no lleva el archivo " + mElf + ".");
+            throw new Problem(Words.in("The game is not in that zip. Missing file:") + " " + mElf);
         }
 
         List<Entry> todo = new ArrayList<>();
@@ -89,7 +89,7 @@ final class GameZip {
             String name = e.name.substring(root.length());
             for (String part : name.split("/")) {
                 if (part.isEmpty() || part.equals(".") || part.equals("..") || part.indexOf(':') >= 0) {
-                    throw new Problem("El zip lleva un nombre de archivo que no se admite: " + name);
+                    throw new Problem(Words.in("The zip has a file name that is not accepted:") + " " + name);
                 }
             }
             e.to = new File(game, name);
@@ -112,23 +112,23 @@ final class GameZip {
             total += e.size;
         }
         if (!data) {
-            throw new Problem("Al juego de ese zip le falta el archivo TFA.ZIP.");
+            throw new Problem(Words.in("The game is not in that zip. Missing file:") + " TFA.ZIP");
         }
         todo.add(elf);
         total += elf.size;
         for (Entry e : todo) {
             if (e.locked) {
-                throw new Problem("Ese zip tiene contraseña. Hace falta uno sin ella.");
+                throw new Problem(Words.in("That zip has a password. One without it is needed."));
             }
             if (e.method != 0 && e.method != 8) {
-                throw new Problem("Ese zip usa una compresión que no se admite (" + e.method + "). Hazlo como zip normal.");
+                throw new Problem(Words.in("That zip uses a compression that is not accepted. Make it as an ordinary zip. Method:") + " " + e.method);
             }
         }
 
         make(game);
         long free = game.getUsableSpace();
         if (free < total + (64L << 20)) {
-            throw new Problem(String.format(Locale.ROOT, "No hay sitio en el móvil: hacen falta %.1f GB y quedan %.1f GB libres.",
+            throw new Problem(String.format(Locale.getDefault(), Words.in("There is no room on the phone: %1$.1f GB are needed and %2$.1f GB are free."),
                 (total + (64L << 20)) / 1e9, free / 1e9));
         }
         long done = 0;
@@ -210,7 +210,7 @@ final class GameZip {
         }
         if (e.to.exists() && !e.to.delete() || !part.renameTo(e.to)) {
             part.delete();
-            throw new IOException("No se puede escribir " + e.to.getName());
+            throw new IOException(Words.in("Cannot be written:") + " " + e.to.getName());
         }
     }
 
@@ -225,7 +225,7 @@ final class GameZip {
         }
         if (end < 0) {
             boolean zip = length >= 4 && read(0, 4).getInt(0) == 0x04034b50;
-            throw new Problem(zip ? DAMAGED : "Ese archivo no es un zip.");
+            throw new Problem(zip ? DAMAGED : Words.in("That file is not a zip."));
         }
         long count = b.getShort(end + 10) & 0xFFFF;
         long size = b.getInt(end + 12) & 0xFFFFFFFFL;
@@ -319,7 +319,7 @@ final class GameZip {
 
     private static void make(File folder) throws IOException {
         if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory()) {
-            throw new IOException("No se puede crear la carpeta " + folder.getName());
+            throw new IOException(Words.in("Cannot make the folder:") + " " + folder.getName());
         }
     }
 }

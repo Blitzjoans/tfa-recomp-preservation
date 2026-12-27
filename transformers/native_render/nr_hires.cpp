@@ -87,7 +87,7 @@ namespace nr
             fs::path crisp;
             std::string crispSet;
             // (the keyboard's key prompts: text_keys / keys, drawn while the keyboard is the device last used)
-            std::string keysSet, xboxSet, xbox360Set, switchSet;
+            std::string keysSet, xboxSet, xbox360Set, switchSet, steamSet;
             bool fontsOnly = false;
             bool ps2Symbols = false; // (TF_BUTTON_SYMBOLS=ps2: Auto keeps them, xboxPromptsShown)
             // (TODO 290 (17)) A PCSX2 texture pack (TF_HD_PACK): our texture name (relpath) -> the pack's image, through
@@ -176,8 +176,8 @@ namespace nr
             g.xboxSet = text ? "text_xbox" : "xbox";
             if (!fs::is_directory(g.crisp / g.xboxSet, ec))
                 g.xboxSet.clear();
-            // (The Xbox 360 pad's look beside the Xbox One / Series one: drawn while the pads plugged in are 360 ones.
-            // Fonts made before it have none: the One / Series look for every Xbox pad, as before.)
+            // (The Xbox 360 pad's look beside the Xbox One / Series one: only when chosen - Steam Input's virtual pad calls
+            // itself a 360 one whatever is in the player's hands, so a pad's name does not bring those buttons up any more.)
             g.xbox360Set = text ? "text_xbox360" : "xbox360";
             if (g.xboxSet.empty() || !fs::is_directory(g.crisp / g.xbox360Set, ec))
                 g.xbox360Set.clear();
@@ -185,6 +185,10 @@ namespace nr
             g.switchSet = text ? "text_switch" : "switch";
             if (!fs::is_directory(g.crisp / g.switchSet, ec))
                 g.switchSet.clear();
+            // (The Steam Deck's. Fonts made before it have none: the Xbox labels, which have the same letters.)
+            g.steamSet = text ? "text_steam" : "steam";
+            if (!fs::is_directory(g.crisp / g.steamSet, ec))
+                g.steamSet.clear();
             // (The game's own letters and symbols chosen, and the PlayStation's buttons for every pad - the PS2 mode: no set at all.
             // With one there the atlas itself was drawn as a replaced image, filtered a little differently from the game's own.)
             if (const char *p = std::getenv("TF_PAD_PROMPTS"); !text && !ps5 && p && std::string(p) == "ps")
@@ -192,6 +196,7 @@ namespace nr
                 g.xboxSet.clear();
                 g.xbox360Set.clear();
                 g.switchSet.clear();
+                g.steamSet.clear();
             }
             // The key prompts (TF_KEY_PROMPTS, on by default): each atlas with button symbols has a twin with the
             // player's keys in their place (make_crisp_fonts.py, from controls.txt), with the crisp text or
@@ -1164,6 +1169,15 @@ namespace nr
                     out.nintendo = std::move(nintendo);
                 }
             }
+            if (!forceSet && !g.steamSet.empty())
+            {
+                auto steam = std::make_shared<Texture>();
+                if (loadLarge(name, game, *steam, &g.steamSet))
+                {
+                    steam->id = game.id | (1ull << 58);
+                    out.steam = std::move(steam);
+                }
+            }
             g_loadMs += static_cast<uint64_t>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
             return true;
         }
@@ -1216,6 +1230,8 @@ namespace nr
                             std::const_pointer_cast<Texture>(large->xbox360)->fallback = game;
                         if (large->nintendo)
                             std::const_pointer_cast<Texture>(large->nintendo)->fallback = game;
+                        if (large->steam)
+                            std::const_pointer_cast<Texture>(large->steam)->fallback = game;
                         done.large = std::move(large);
                     }
                     else
@@ -1342,11 +1358,13 @@ namespace nr
         return useSwitchPrompts(g_padPrompts.load(std::memory_order_relaxed), host.lastPadIsNintendo && host.lastPadIsNintendo(),
                                 host.keyboardPrompts && host.keyboardPrompts(), g.ps2Symbols);
     }
-    bool xbox360PromptsShown()
+    bool steamPromptsShown()
     {
-        const auto fn = nr_core::hiresHost().xbox360Pads;
-        return fn && fn();
+        const nr_core::HiresHost &host = nr_core::hiresHost();
+        return useSteamPrompts(g_padPrompts.load(std::memory_order_relaxed), host.lastPadIsSteam && host.lastPadIsSteam(),
+                               host.keyboardPrompts && host.keyboardPrompts(), g.ps2Symbols);
     }
+    bool xbox360PromptsShown() { return g_padPrompts.load(std::memory_order_relaxed) == kPadPromptsXbox360; }
 
     void prepareHires()
     {

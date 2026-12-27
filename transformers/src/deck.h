@@ -33,6 +33,17 @@ namespace deck
     // The picture is on the Deck's own 7-inch screen (whatever the mode): the menu's text is larger there.
     bool handheld();
 
+    // SteamOS upscaling (TF_DECK_UPSCALE, F1 > Graphics, the Steam Deck mode): the window made smaller than the screen, so that
+    // SteamOS enlarges it - with its own FSR when the player picks that filter in the Deck's performance menu. The FSR ON / OFF
+    // of Steam's performance overlay tells exactly this (gamescope, SteamOS's compositor, sets it when it enlarges the game's
+    // window with its FSR filter): it knows nothing of an FSR inside the game, the port's own FSR 1 included, which enlarges
+    // the picture before the window has it and leaves the menus and the HUD at the screen's full size.
+    void addSettings();
+    // What the window is enlarged from and to: false while SteamOS has nothing to enlarge (`toWidth` x `toHeight`: the screen).
+    bool steamUpscales(int &width, int &height, int &toWidth, int &toHeight);
+    // The choice to try first, as its row names it ("848 x 530").
+    std::string suggestedSize();
+
     // main(), after the mode's settings are read and before the window: the window and the controller as the mode wants them.
     void prepare();
     // The window's thread, every picture: a change of screen.

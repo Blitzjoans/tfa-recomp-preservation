@@ -49,8 +49,9 @@ namespace
         { return ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::PlayStation || pad_look::look() == pad_look::Look::PlayStation; };
         host.lastPadIsNintendo = []()
         { return ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation && pad_look::look() == pad_look::Look::Nintendo; };
+        host.lastPadIsSteam = []()
+        { return ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation && pad_look::look() == pad_look::Look::Steam; };
         host.keyboardPrompts = []() { return ps2_host_input::keyboardPrompts(); };
-        host.xbox360Pads = []() { return ps2_host_input::xbox360Pads(); };
         host.applicationDirectory = []() -> const char * { return GetApplicationDirectory(); };
         host.devTree = devTree().string();
         nr_core::setHiresHost(host);

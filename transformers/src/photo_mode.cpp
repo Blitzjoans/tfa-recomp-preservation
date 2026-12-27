@@ -28,6 +28,8 @@
 
 #include "photo_mode.h"
 
+#include "menu_text.h"
+
 #include "camera_mode.h"
 #include "static_aim.h" // (TODO 322: the crosshair pinned to one screen point)
 #include "crosshair_row.h" // (TODO 358: the crosshair's size)
@@ -711,8 +713,9 @@ namespace photo_mode
                                           "H  HUD     R  back to the game's view     F8 / Esc  leave"};
             const int size = std::max(16, GetScreenHeight() / 40);
             int y = GetScreenHeight() - size * 6;
-            for (const char *line : lines)
+            for (const char *english : lines)
             {
+                const char *line = menu_text::t(english);
                 const int x = GetScreenWidth() / 2 - MeasureText(line, size) / 2;
                 DrawText(line, x + 2, y + 2, size, Color{0, 0, 0, 170});
                 DrawText(line, x, y, size, Color{230, 240, 255, 230});
@@ -743,7 +746,7 @@ namespace photo_mode
             refusedUntil = GetTime() + 2.5;
         if (!on && GetTime() < refusedUntil) // (TODO 369: F8 during a cutscene or a movie)
         {
-            const char *text = "Photo mode: not during a cutscene";
+            const char *text = menu_text::t("Photo mode: not during a cutscene");
             const int size = std::max(16, GetScreenHeight() / 40);
             const int x = GetScreenWidth() / 2 - MeasureText(text, size) / 2, y = GetScreenHeight() - size * 3;
             DrawText(text, x + 2, y + 2, size, Color{0, 0, 0, 170});

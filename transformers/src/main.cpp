@@ -25,6 +25,7 @@
 #include "nr_install.h"
 #include "menu_mouse.h"
 #include "deck.h"
+#include "screen_rate.h"
 #include "play_mode.h"
 #include "playrec.h"
 #include "start_screens.h"
@@ -72,9 +73,6 @@ void tfSetWindowIcon(void *window); // profiler.cpp (the exe's icon on the windo
 #endif
 void tfNoteWindow(void *window); // profiler.cpp (TF_TEST_WINDOW)
 void tfKeepFullSpeedInBackground(); // profiler.cpp (TODO 197: no Windows throttling with the window left)
-#if defined(__linux__)
-std::atomic<int> g_tfMonitorHz{0}; // overrides.cpp's frame rate cap (Linux has no vertical blank timing to give it)
-#endif
 
 namespace
 {
@@ -624,6 +622,7 @@ int main(int argc, char *argv[])
             {
                 auto *panel = static_cast<PS2DebugPanel *>(userData);
                 deck::frame(); // (a dock plugged in or out)
+                screen_rate::frame(); // (the screen's refresh, for the frame rate limit)
                 ultrawide::noteWindow(GetScreenWidth(), GetScreenHeight()); // (TF_ASPECT=screen)
                 hd_movies::draw(rt); // (an upscaled movie over the picture: hd_movies.h)
                 mod_menu::draw(rt);
@@ -680,9 +679,7 @@ int main(int argc, char *argv[])
 #if defined(_WIN32)
         tfSetWindowIcon(GetWindowHandle()); // (the title bar / taskbar icon = the exe's, from the disc)
 #endif
-#if defined(__linux__)
-        g_tfMonitorHz.store(GetMonitorRefreshRate(GetCurrentMonitor())); // (GLFW: on the main thread)
-#endif
+        screen_rate::frame(); // (its first look: the frame rate limit at the start may follow the screen)
         startStep("the window is open; the game's program is loaded");
         if (!runtime.loadELF(elfPath.string()))
         {
