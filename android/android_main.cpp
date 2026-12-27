@@ -218,10 +218,10 @@ namespace
         return true;
     }
 
-    void message(const char *title, const std::string &text)
+    void message(const std::string &title, const std::string &text)
     {
         say(text.c_str());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, text.c_str(), nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title.c_str(), text.c_str(), nullptr);
     }
 }
 

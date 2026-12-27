@@ -359,7 +359,7 @@
 {{"Trigger strength", "Force des gâchettes", "Fuerza de los gatillos", "Trigger-Stärke", "Forza dei grilletti"}},
 {{"Triggers fire", "Tirer avec les gâchettes", "Disparar con los gatillos", "Feuern mit den Triggern", "Spara con i grilletti"}},
 {{"Trunk-only trees far away", "Arbres sans feuillage au loin", "Árboles de solo tronco a lo lejos", "Kahle Bäume in der Ferne", "Alberi spogli in lontananza"}},
-{{"Trunk-only trees: picture to 3D", "Arbres sans feuillage : de l'image à la 3D", "Árboles de solo tronco: de imagen a 3D", "Kahle Bäume: vom Bild zu 3D", "Alberi spogli: da immagine a 3D"}},
+{{"Trunk-only trees: picture to 3D", "Arbres sans feuillage : de l'image à la 3D", "Solo tronco: de imagen a 3D", "Kahle Bäume: vom Bild zu 3D", "Alberi spogli: da immagine a 3D"}},
 {{"Tuned", "Ajustée", "Ajustada", "Angepasst", "Ottimizzato"}},
 {{"Turbo loading (experimental)", "Chargement turbo (expérimental)", "Carga turbo (experimental)", "Turbo-Laden (experimentell)", "Caricamento turbo (sperimentale)"}},
 {{"Turbo mode", "Mode turbo", "Modo turbo", "Turbomodus", "Modalità turbo"}},
