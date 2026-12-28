@@ -2,6 +2,7 @@
 
 #include "screen_rate.h"
 
+#include "phone.h"
 #include "raylib.h"
 
 #include <atomic>
@@ -21,8 +22,19 @@ namespace screen_rate
     {
         std::atomic<int> g_now{0};
 
+        // (Tests) TF_PHONE_HEAT_TEST=<status>,<seconds>: that heat from that second on.
+        void heatTest()
+        {
+            static const char *test = std::getenv("TF_PHONE_HEAT_TEST");
+            static const auto start = std::chrono::steady_clock::now();
+            int status = 0, after = 0;
+            if (test && std::sscanf(test, "%d,%d", &status, &after) == 2 && std::chrono::steady_clock::now() - start > std::chrono::seconds(after))
+                phone::setHeat(status);
+        }
+
         int look()
         {
+            heatTest();
             // TF_SCREEN_RATE_TEST=<Hz>, or <Hz>,<Hz> (tests): that refresh, the second one after 10 seconds.
             if (static const char *test = std::getenv("TF_SCREEN_RATE_TEST"); test && *test)
             {
@@ -32,7 +44,10 @@ namespace screen_rate
                 return given == 2 && std::chrono::steady_clock::now() - start > std::chrono::seconds(10) ? b : a;
             }
 #if defined(__ANDROID__)
-            return androidScreenRate(tfFrameCapWanted());
+            // (the refresh, and above it Android's word for how hot the phone is)
+            const int both = androidScreenRate(tfFrameCapWanted());
+            phone::setHeat(both >> 16);
+            return both & 0xFFFF;
 #else
             const int hz = GetMonitorRefreshRate(GetCurrentMonitor());
             // (59.94, 119.88 and 143.86 Hz are said as 59, 119 and 143)

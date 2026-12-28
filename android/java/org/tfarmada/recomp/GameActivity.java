@@ -1,8 +1,10 @@
 package org.tfarmada.recomp;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.Process;
 import android.util.Log;
 import android.view.Display;
@@ -59,7 +61,8 @@ public class GameActivity extends SDLActivity {
 
     /**
      * The screen's refresh now, in Hz, after asking for what the game's frame rate limit needs (0: the most the screen can do).
-     * Android holds a game at 60 unless it asks. Called from the game's thread about once a second.
+     * Android holds a game at 60 unless it asks. Called from the game's thread about once a second. Above the 16th bit: how
+     * hot the phone is (PowerManager's thermal status; 2 and up: the phone slows itself down).
      */
     public static int screenRate(int limit) {
         final GameActivity a = (GameActivity) getContext();
@@ -85,7 +88,9 @@ public class GameActivity extends SDLActivity {
                 Log.i("TransformersArmada", "screen: " + e); // (the surface went away meanwhile: asked again on the next one)
             }
         }
-        return Math.round(d.getRefreshRate());
+        final PowerManager power = (PowerManager) a.getSystemService(Context.POWER_SERVICE);
+        final int heat = power == null ? 0 : power.getCurrentThermalStatus();
+        return Math.round(d.getRefreshRate()) | heat << 16;
     }
 
     @Override

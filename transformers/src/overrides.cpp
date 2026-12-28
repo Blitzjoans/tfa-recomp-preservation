@@ -15,6 +15,7 @@
 #include "hd_movies.h"
 #include "nr_movie.h"
 #include "nr_backend.h" // (the native renderer's backend in use: its slot waits for the slow-frame report)
+#include "phone.h"
 #include "screen_rate.h"
 #include "speedrun_timer.h"
 #include "start_screens.h"
@@ -4888,7 +4889,8 @@ namespace
     {
         const bool screen = value == "screen";
         g_capFollowsScreen.store(screen, std::memory_order_relaxed);
-        return screen ? std::clamp(screen_rate::now(), 60, kUnlimitedRate) : std::atoi(value.c_str());
+        // (a phone that cannot keep its screen's rate, or is hot: 60 - phone.h)
+        return screen ? std::clamp(phone::rateFor(screen_rate::now()), 60, kUnlimitedRate) : std::atoi(value.c_str());
     }
     // (TODO 395) A live change of the forest's setting asks for the frame-rate ladder to start again from the player's
     // rate, as a new cap does (takeSettings): the bars a heavier setting left (a rung barred for up to two minutes, the
@@ -10316,6 +10318,7 @@ namespace
             {
                 if (!g_levelHooks)
                     return false; // (started at the console's 30)
+                phone::release();
                 g_wantCap.store(capFrom(value));
                 return true;
             };
@@ -12657,7 +12660,13 @@ PS2_REGISTER_GAME_OVERRIDE("Transformers (USA)", "SLUS_206.68", kEntry, kElfCrc3
 PS2_REGISTER_GAME_OVERRIDE("Transformers (Europe)", "SLES_523.88", kEntry, kPalElfCrc32, applyTransformers);
 
 // The frame rate limit as the screen is asked for it (screen_rate.cpp): 0 for as much as it can.
-int tfFrameCapWanted() { return g_capFollowsScreen.load(std::memory_order_relaxed) || g_rateSetting >= kUnlimitedRate ? 0 : g_rateSetting; }
+int tfFrameCapWanted()
+{
+    if (g_capFollowsScreen.load(std::memory_order_relaxed))
+        return phone::held() == phone::Held::No ? 0 : 60;
+    return g_rateSetting >= kUnlimitedRate ? 0 : g_rateSetting;
+}
+int tfFrameCapFollowsScreen() { return g_capFollowsScreen.load(std::memory_order_relaxed) ? 1 : 0; }
 
 // The screen has another refresh (screen_rate.cpp): the limit that follows it with it, and the top VSync gives the others.
 void tfScreenRateChanged()

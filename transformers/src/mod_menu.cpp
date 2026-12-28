@@ -5,6 +5,8 @@
 #include "pc_settings_row.h"
 #include "deck.h"
 #include "play_mode.h"
+#include "phone.h"
+#include "screen_rate.h"
 #include "pad_look.h"
 
 #include "apex_keys.h"
@@ -94,6 +96,7 @@ void tfOverlayTakeInput(std::vector<uint32_t> &chars, std::vector<int> &keys, fl
 int tfWheelScrollLines();
 void tfPostTestKey(int vk, bool down);
 void tfPostTestClick(int x, int y, bool down);
+void tfPostTestMove(int x, int y);
 
 namespace mod_menu
 {
@@ -385,7 +388,26 @@ namespace mod_menu
         // 12 pictures (down, up 4 pictures later) - the Debug page's "New state" box takes it (state_manager.cpp).
         // (Tests, TODO 286) TF_CLICK_TEST=<vblank>:<what>[/<vblank>:<what>...]: at that VBlank a left click (up 4 pictures
         // later), <what> = <x>,<y> (the window's client pixels), quit (the footer's Quit game / Yes, quit button) or
-        // key<vk> (a key pressed, e.g. key112 = F1, key27 = Esc).
+        // key<vk> (a key pressed, e.g. key112 = F1, key27 = Esc), or drag<x>,<y>,<x2>,<y2> (a finger from one to the other in 20
+        // pictures; the page's scroll is logged before, at its end and a second later).
+        float g_pageScroll = 0.0f;   // (the page's scroll now, kept each picture)
+        // (the window's messages; to ImGui itself, as a finger, where the window gives it its events - SDL3: a hidden window's
+        // messages leave the pointer nowhere)
+        void testPointer(int x, int y, int down) // (1 down, 0 up, -1 moved)
+        {
+            if (ps2_overlay::hostFeedsInput() && ImGui::GetCurrentContext())
+            {
+                ImGuiIO &io = ImGui::GetIO();
+                io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+                io.AddMousePosEvent(static_cast<float>(x), static_cast<float>(y));
+                if (down >= 0)
+                    io.AddMouseButtonEvent(0, down == 1);
+            }
+            else if (down < 0)
+                tfPostTestMove(x, y);
+            else
+                tfPostTestClick(x, y, down == 1);
+        }
         float g_quitButtonX = -1.0f, g_quitButtonY = -1.0f; // (the footer's first quit button's middle, this picture)
         void clickTestFrame(uint64_t vblank, bool open)
         {
@@ -398,6 +420,7 @@ namespace mod_menu
                 std::string what;
                 bool afterClose = false; // ("c<N>:...": N pictures after the menu closed, not a VBlank)
                 int upIn = -1; // (pictures until the up; -1 not pressed yet)
+                int moving = -1;
             };
             static std::vector<Step> steps = []
             {
@@ -421,6 +444,26 @@ namespace mod_menu
             for (Step &s : steps)
             {
                 int x = -1, y = -1, vk = 0;
+                if (int x2 = 0, y2 = 0; std::sscanf(s.what.c_str(), "drag%d,%d,%d,%d", &x, &y, &x2, &y2) == 4)
+                {
+                    if (s.moving < 0 && vblank >= s.at)
+                    {
+                        s.moving = 0;
+                        std::fprintf(stderr, "[click test] vblank %llu: %s, the page at %.0f\n", static_cast<unsigned long long>(vblank), s.what.c_str(), g_pageScroll);
+                        testPointer(x, y, 1);
+                    }
+                    else if (s.moving >= 0 && s.moving < 90)
+                    {
+                        ++s.moving;
+                        if (s.moving <= 20)
+                            testPointer(x + (x2 - x) * s.moving / 20, y + (y2 - y) * s.moving / 20, -1);
+                        else if (s.moving == 21)
+                            testPointer(x2, y2, 0);
+                        if (s.moving == 21 || s.moving == 90)
+                            std::fprintf(stderr, "[click test] %s: the page at %.0f %s\n", s.what.c_str(), g_pageScroll, s.moving == 90 ? "a while later" : "as it is let go");
+                    }
+                    continue;
+                }
                 if (s.what == "quit")
                     x = static_cast<int>(g_quitButtonX), y = static_cast<int>(g_quitButtonY);
                 else if (s.what.rfind("key", 0) == 0)
@@ -433,7 +476,7 @@ namespace mod_menu
                     if (vk != 0)
                         tfPostTestKey(vk, true);
                     else
-                        tfPostTestClick(x, y, true);
+                        testPointer(x, y, 1);
                     std::fprintf(stderr, "[click test] vblank %llu: %s down (%d, %d)\n", static_cast<unsigned long long>(vblank), s.what.c_str(), x, y);
                 }
                 else if (s.upIn > 0 && --s.upIn == 0)
@@ -441,7 +484,7 @@ namespace mod_menu
                     if (vk != 0)
                         tfPostTestKey(vk, false);
                     else
-                        tfPostTestClick(x, y, false);
+                        testPointer(x, y, 0);
                 }
             }
         }
@@ -1774,7 +1817,6 @@ namespace mod_menu
         // page was scrolled are written just before the restart (f1_reopen.txt beside settings.ini, not the memory card),
         // read and deleted on the first picture after the start. A note older than two minutes (a restart that did not
         // happen) is deleted unread, so an ordinary start never opens the menu.
-        float g_pageScroll = 0.0f;   // (the page's scroll now, kept each picture)
         float g_restoreScroll = -1.0f; // (the scroll to put back once the page has its height; -1 none)
         int g_restoreTries = 0;
 
@@ -2282,7 +2324,7 @@ namespace mod_menu
                 // The economies, each with a row of its own: on in Low, off in the others - and any one can be put back while the
                 // preset stays (presetRow).
                 const bool low = std::strcmp(name, "Low") == 0;
-                o.pairs.push_back({"TF_NATIVE_SCALE_X", low ? "75" : "100", {}});
+                o.pairs.push_back({"TF_NATIVE_SCALE_X", low && !phone::on() ? "75" : "100", {}}); // (a phone's Auto scale counts them itself)
                 if (low) // (what brings the width back: FSR 1, unless FSR 3 / 4 is the player's)
                     o.pairs.push_back({"TF_NATIVE_UPSCALER", "auto", {"fsr1", "fsr"}});
                 o.pairs.push_back({"TF_EXACT_SCALE", low ? "1" : "0", {}});
@@ -2619,7 +2661,7 @@ namespace mod_menu
         }
 
         // The keys the layouts place (the merged rows' too): left out of the leftover rows.
-        const char *const kPlaced[] = {"PS2X_MOUSE_INVERT_Y", "PS2X_PRESENT_SYNC", "TF_SCREEN_SYNC_STATUS", "TF_NATIVE_BLOOM", "TF_FOG_STRENGTH",
+        const char *const kPlaced[] = {"PS2X_MOUSE_INVERT_Y", "PS2X_PRESENT_SYNC", "TF_SCREEN_SYNC_STATUS", "TF_MENU_TEXT", "TF_NATIVE_BLOOM", "TF_FOG_STRENGTH",
             "PS2X_FULLSCREEN", "PS2X_MONITOR", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_SCREEN_SHAPE", "TF_FOV", "TF_HQ_FOV", "TF_FPS_CAP", "PS2X_SHOW_FPS",
             "TF_FRAME_RATE", "TF_FPS_LOCK", "TF_FRAME_PACING", "TF_CRISP_TEXT", "TF_BUTTON_SYMBOLS", "TF_KEY_PROMPTS", "TF_PAD_PROMPTS",
             "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_STEADY", "TF_CROSSHAIR_SIZE", "TF_CROSSHAIR_GAP", "TF_CROSSHAIR_DOT", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
@@ -2668,6 +2710,37 @@ namespace mod_menu
                 keyRow(key.c_str());
         }
 
+        // (phone.h) What the phone does now: the screen's rate, the graphics chip's work, how hot it is, and why the rate is
+        // held to 60 while it is.
+        void phoneNow()
+        {
+            if (g_list || !phone::on())
+                return;
+            using menu_text::fill;
+            static double at = -1.0;
+            static double gpu = 0.0;
+            if (const double now = GetTime(); at < 0.0 || now - at > 1.0)
+                at = now, gpu = nr::gpuFrameMs(0.90, 60u);
+            char ms[16];
+            std::snprintf(ms, sizeof(ms), "%.1f", gpu);
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::PushTextWrapPos(0.0f);
+            if (screen_rate::now() > 0 && gpu > 0.0)
+                ImGui::TextColored(kNoteColour, "%s", fill("Now: the screen at {0} Hz, and the graphics chip takes {1} ms a frame.",
+                                                           {std::to_string(screen_rate::now()), ms}).c_str());
+            const int heat = phone::heat();
+            ImGui::TextColored(heat >= 2 ? ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")) : kNoteColour, "%s",
+                               fill(heat <= 0   ? "Phone temperature: normal."
+                                    : heat == 1 ? "Phone temperature: a little warm."
+                                                : "Phone temperature: hot. Android slows the phone down until it cools.", {}).c_str());
+            if (phone::held() != phone::Held::No)
+                say::wrapped(phone::held() == phone::Held::Heat
+                                 ? "Match the screen is held to an even 60 for now: the phone got hot. Choose another limit and this one again to try once more."
+                                 : "Match the screen is held to an even 60 for now: the graphics chip cannot keep the screen's rate with room to spare. "
+                                   "Choose another limit and this one again to try once more.");
+            ImGui::PopTextWrapPos();
+        }
+
         void pageDisplay()
         {
             pageHeading("Screen");
@@ -2689,6 +2762,7 @@ namespace mod_menu
             keyRow("PS2X_PRESENT_SYNC"); // (TODO 286 d: beside the limit it works with)
             keyRow("TF_SCREEN_SYNC_STATUS"); // (TODO 323: the screen's refresh and its FreeSync, told)
             keyRow("PS2X_SHOW_FPS");
+            phoneNow();
             if (advanced("display-rate"))
             {
                 keyRow("TF_FRAME_RATE");
@@ -2696,6 +2770,8 @@ namespace mod_menu
                 keyRow("TF_FRAME_PACING");
             }
             advancedEnd();
+            pageHeading("This menu");
+            keyRow("TF_MENU_TEXT");
             if (advanced("display-more"))
                 settingRows(Page::Display);
             advancedEnd();
@@ -2829,6 +2905,14 @@ namespace mod_menu
             const bool steam = deck::steamUpscales(width, height, toWidth, toHeight);
             const std::string running = nr::taa::running();
             ImGui::PushTextWrapPos(0.0f);
+            const bool smaller = s.width > 0 && s.toWidth > 0 &&
+                                 nr::frame::enlarges(static_cast<float>(s.width), static_cast<float>(s.height), static_cast<float>(s.toWidth), static_cast<float>(s.toHeight));
+            // (the answer first: whether FSR is at work in this very picture)
+            if (!steam && s.width > 0 && s.toWidth > 0)
+            {
+                const bool active = temporal || (smaller && s.fsr1);
+                menu_style::chip(active ? "FSR active" : "FSR not active", active ? "blue" : "dim");
+            }
             if (steam)
                 ImGui::TextColored(kNoteColour, "%s", fill("Now: drawn at {0}, and SteamOS enlarges the whole picture to {1}.",
                                                            {sizeText(width, height), sizeText(toWidth, toHeight)}).c_str());
@@ -2846,12 +2930,28 @@ namespace mod_menu
                     line = fill("Now: the game's own FSR {0} is on. Drawn at {1} and shown at {2}.",
                                 {running, sizeText(static_cast<int>(std::lround(s.width * ratio)), static_cast<int>(std::lround(s.height * ratio))), to});
                 }
-                else if (!nr::frame::enlarges(static_cast<float>(s.width), static_cast<float>(s.height), static_cast<float>(s.toWidth), static_cast<float>(s.toHeight)))
+                else if (!smaller)
                     line = fill("Now: drawn at {0}, the whole screen. FSR is not needed.", {from});
                 else
                     line = fill(s.fsr1 ? "Now: drawn at {0}, and the game's own FSR 1 enlarges it to {1}."
                                        : "Now: drawn at {0} and stretched to {1} without FSR.", {from, to});
                 ImGui::TextColored(kNoteColour, "%s", line.c_str());
+                if (!temporal && !smaller)
+                    say::wrapped("FSR has no switch of its own: lower Render scale and it starts by itself. The game then draws fewer pixels, and FSR "
+                                 "enlarges the picture to your screen. It is for playing more smoothly, not for a better picture.");
+                else if (!temporal && !s.fsr1)
+                    say::wrapped("To use FSR, set Upscaler to FSR 1.");
+            }
+            if (phone::on())
+            {
+                if (nr::frame::scaleAuto())
+                    say::wrapped("Render scale on Auto: the phone draws only the pixels it needs, fewer when it gets hot, and FSR 1 enlarges them.");
+                else
+                {
+                    say::wrapped("Render scale is set by hand. On Auto the phone picks the size by itself, works less and stays cooler.");
+                    if (menu_style::button("Use Auto"))
+                        apply(Option{"", {{"TF_NATIVE_RENDER_SCALE", "auto", {}}, {"TF_NATIVE_SCALE_X", "100", {}}, {"TF_NATIVE_UPSCALER", "fsr1", {}}}});
+                }
             }
             const char *asked = std::getenv("TF_NATIVE_UPSCALER"); // (as this run started: a new choice waits for a restart)
             if (!temporal && !steam && asked && std::strcmp(asked, "fsr") == 0)
@@ -3930,6 +4030,8 @@ namespace mod_menu
                 return "PS  CLOSE     CROSS  SELECT     CIRCLE  BACK";
             if (IsGamepadAvailable(0))
                 return "VIEW + MENU  CLOSE     A  SELECT     B  BACK";
+            if (menu_style::touch())
+                return "TAP  CHANGE     DRAG  SCROLL";
             return "F1  CLOSE     ESC  BACK";
         }
 
@@ -3978,7 +4080,8 @@ namespace mod_menu
 
             // The header: the title, and the keys.
             const Fonts &f = fonts();
-            const float titleSize = size * 2.5f;
+            const bool low = touch() && h < size * 30.0f; // (a phone on its side: the lines are for the settings)
+            const float titleSize = size * (low ? 1.45f : 2.5f);
             // (the game's own logo, from the player's disc: menu_logo.h; the word where this build has none)
             ImVec2 titleExtent(menu_logo::widthAt(titleSize * 1.25f), titleSize * 1.25f);
             if (!menu_logo::draw(dl, pad, pad * 0.6f, titleExtent.y))
@@ -4062,7 +4165,7 @@ namespace mod_menu
                     }
                 }
             }
-            const float headerBottom = pad * 0.6f + titleExtent.y + size * 1.3f;
+            const float headerBottom = pad * 0.6f + titleExtent.y + size * (low ? 1.0f : 1.3f);
             // the red rule under it, cut off at the right like the HQ's panels
             const ImVec2 rule[4] = {{pad, headerBottom}, {w - pad - size, headerBottom}, {w - pad - size * 1.4f, headerBottom + 3.0f},
                                     {pad, headerBottom + 3.0f}};
@@ -4070,12 +4173,15 @@ namespace mod_menu
             dl->AddRectFilled(ImVec2(w - pad - size * 0.9f, headerBottom), ImVec2(w - pad, headerBottom + 3.0f), colour("blue"));
 
             const float footerHeight = size * 3.4f;
-            const float top = headerBottom + size * 1.2f, bottom = h - footerHeight;
+            const float top = headerBottom + size * (low ? 0.6f : 1.2f), bottom = h - footerHeight;
             const float sideWidth = std::clamp(w * 0.18f, size * 10.0f, size * 14.0f);
 
             // The side bar.
+            const float allHeight = size * (touch() ? 2.5f : 2.0f); // ("Show all settings" under it)
             ImGui::SetCursorScreenPos(ImVec2(pad, top));
-            ImGui::BeginChild("##side", ImVec2(sideWidth, bottom - top - size * 2.6f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar); // (room for "Show all settings")
+            ImGui::BeginChild("##side", ImVec2(sideWidth, bottom - top - allHeight - size * 0.6f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar); // (room for "Show all settings")
+            if (low)
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f)); // (one more tab in view)
             for (int i = 0; i < static_cast<int>(std::size(kPages)); ++i)
             {
                 if (!pageShown(kPages[i].page))
@@ -4096,11 +4202,14 @@ namespace mod_menu
                     ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), colour("blue"), 3.0f, 0, 2.0f);
                 ImGui::Dummy(ImVec2(0.0f, size * 0.15f));
             }
+            if (low)
+                ImGui::PopStyleVar();
+            touchScroll();
             ImGui::EndChild();
             {
                 // (TODO 286 d) "Show all settings" under the tabs: the one way to the advanced settings.
                 const bool all = showAll();
-                const float rowH = size * 2.0f;
+                const float rowH = allHeight;
                 const ImVec2 ra(pad, bottom - rowH), rb(pad + sideWidth, bottom);
                 ImGui::SetCursorScreenPos(ra);
                 const bool clicked = ImGui::InvisibleButton("##showall", ImVec2(sideWidth, rowH));
@@ -4153,6 +4262,7 @@ namespace mod_menu
                 g_pageScroll = ImGui::GetScrollY();
             ImGui::PopTextWrapPos();
             ImGui::PopFont();
+            touchScroll();
             ImGui::EndChild();
 
             // The footer: what the pointer is on, and a restart when a choice waits for one.
@@ -4183,6 +4293,7 @@ namespace mod_menu
                                          : modRestart ? menu_text::t("Mod changes need a restart. Save your game first; restart returns to the title screen.")
                                          : help().empty() && hd_progress::readyToRestart() && !anyPending()
                                              ? menu_text::t("The HD textures made in the background are ready. Restart to use them: you come back where you are.")
+                                         : help().empty() && touch() ? menu_text::t("Tap a setting for what it does. Drag anywhere to see more. Changes are saved at once.")
                                          : help().empty() ? menu_text::t("Point at a setting for what it does. Changes are saved at once.")
                                                           : help();
             {
@@ -4318,6 +4429,24 @@ namespace mod_menu
             s.defaultValue = "0";
             s.apply = [](const std::string &) { return true; };
             ps2_settings::add(s);
+        }
+        {
+            // The size of this menu's own text (menu_style.h), at once.
+            ps2_settings::Setting s;
+            s.key = "TF_MENU_TEXT";
+            s.section = "Overlay";
+            s.label = "Menu text size";
+            s.help = "How large this menu's text and rows are. The game's own menus keep theirs.";
+            s.choices = {{"85", "Small"}, {"100", "Normal"}, {"120", "Large"}, {"140", "Very large"}};
+            s.defaultValue = "100";
+            s.apply = [](const std::string &value)
+            {
+                menu_style::setTextScale(static_cast<float>(std::atof(value.c_str())) / 100.0f);
+                return true;
+            };
+            ps2_settings::add(s);
+            if (const char *e = std::getenv("TF_MENU_TEXT"); e && *e)
+                menu_style::setTextScale(static_cast<float>(std::atof(e)) / 100.0f);
         }
         {
             // The graphics preset in use (F1: Graphics, Preset): remembered in settings.ini, never a row of its own.

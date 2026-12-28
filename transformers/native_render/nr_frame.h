@@ -76,7 +76,8 @@ namespace nr::frame
     inline std::atomic<int> g_bloom{-1};          // (TODO 108) the modern bloom (TF_NATIVE_BLOOM): -1 not read yet, 0 the game's glow, 1 on
     inline std::atomic<int> g_speedupsForced{-1}; // (TF_NATIVE_SHOTAB: the speed-ups that keep the picture forced on or off)
     inline std::atomic<int> g_windowLines{0};     // the window's height (Linux: setWindowSize; Windows: setWindowLines); 0 = not known yet
-    inline std::atomic<int> g_windowWidth{0};     // the window's width (Linux: setWindowSize); 0 = not known yet
+    inline std::atomic<int> g_windowWidth{0};     // the window's width (Linux: setWindowSize; a phone's test elsewhere: dynamic_scale.cpp); 0 = not known
+    inline std::atomic<float> g_pictureShape{0.0f}; // the picture's width over its height, the last frame's; 0 = none yet
     inline uint32_t g_profWindow = 0;             // TF_NATIVE_PROFILE's windows so far (the "=alt" switches turn on it)
     // (TODO 94: the speed-ups that keep the picture, each TF_NATIVE_<name>=0 off, =alt by turns (a profile window
     // each), unset on; TF_NATIVE_SHOTAB's forcing over them.)
@@ -441,17 +442,22 @@ namespace nr::frame
         return {static_cast<int>(v >> 48), static_cast<int>(v >> 32 & 0xFFFFu), static_cast<int>(v >> 16 & 0xFFFFu), static_cast<int>(v & 0xFFFFu),
                 g_shownFsr.load(std::memory_order_relaxed)};
     }
+    // (phone.h: on a phone the held size below is always half as many lines again as the picture has)
+    inline std::atomic<bool> g_upscaleRoom{false};
     // The size FSR 1 draws at for a destination of dstW x dstH: the destination itself, or held to upscaleLines() (same
-    // shape). False when the held size would not enlarge the source by more than 1 % in either direction - then FSR is not worth
+    // shape) - to half as many again as the picture's own where those are not more than it has: 67% of a phone's 2232 lines
+    // is 1496, FSR held to 1080 would have shrunk them, and it was left out. False when the held size would not enlarge the source by more than 1 % in either direction - then FSR is not worth
     // its passes - or would shrink it in one.
     inline bool upscaleOutput(float srcW, float srcH, float dstW, float dstH, int &ow, int &oh)
     {
         float w = dstW, h = dstH;
-        const int lines = upscaleLines();
-        if (lines >= 240 && h > static_cast<float>(lines) * 1.01f)
+        float lines = static_cast<float>(upscaleLines());
+        if (lines >= 240.0f && (g_upscaleRoom.load(std::memory_order_relaxed) || srcH > lines * 0.99f || srcW > dstW * lines / dstH * 0.99f))
+            lines = std::max(lines, srcH * 1.5f);
+        if (lines >= 240.0f && h > lines * 1.01f)
         {
-            w = dstW * static_cast<float>(lines) / dstH;
-            h = static_cast<float>(lines);
+            w = dstW * lines / dstH;
+            h = lines;
         }
         ow = static_cast<int>(w + 0.5f);
         oh = static_cast<int>(h + 0.5f);

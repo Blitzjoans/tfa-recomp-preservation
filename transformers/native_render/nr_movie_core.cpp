@@ -76,6 +76,7 @@ namespace nr::movie_core
         {
             uint32_t mpegAddr = 0;
             uint32_t texture = 0; // the vlTexturePS2 first seen drawing it (another texture at the same address is not it)
+            bool fresh = false;   // (served since a texture last drew it: what holds the buffer now shows it, whichever texture that is)
             uint32_t width = 0, height = 0;
             uint64_t serial = 0;  // this port's number of the picture (one for each picture served, never 0)
             uint32_t index = 0;   // its number in its stream (the decoder's)
@@ -194,6 +195,7 @@ namespace nr::movie_core
         pic.width = p.width;
         pic.height = p.height;
         pic.serial = g_nextSerial++;
+        pic.fresh = true;
         pic.index = p.index;
         const bool drawn = g_mode == Mode::Native || g_mode == Mode::Check;
         if (drawn)
@@ -258,10 +260,11 @@ namespace nr::movie_core
         if (it == g_pictures.end() || it->second.rgba.empty())
             return false;
         Picture &pic = it->second;
-        if (pic.texture == 0u)
+        if (pic.texture == 0u || pic.fresh)
             pic.texture = texture;
         else if (pic.texture != texture)
             return false;
+        pic.fresh = false;
         generation = 1ull << 63 | pic.serial;
         return true;
     }

@@ -23,6 +23,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 #include "nr_frame.h"
+#include "hd_movies.h"
 
 #include <algorithm>
 #include <atomic>
@@ -218,7 +219,7 @@ namespace nr
         int paceWait(std::chrono::steady_clock::time_point until)
         {
             if (!g_pacedLive.load(std::memory_order_relaxed))
-                return -1;
+                return hd_movies::pictureWaiting() ? 1 : -1;
             int64_t lastNs = 0;
             if (backend().waitPicture(g_takenSerial.load(std::memory_order_relaxed),
                                  std::chrono::duration_cast<std::chrono::nanoseconds>(until.time_since_epoch()).count(), lastNs))
@@ -232,6 +233,8 @@ namespace nr
                 }
                 return 1;
             }
+            if (hd_movies::pictureWaiting())
+                return 1; // (a film's picture the window draws itself: hd_movies.h)
             // (How long without a picture counts as none coming: 100 ms, or three of the recent intervals between them where
             // the renderer is slower than that - on a low-end PC in full screen it hands over one every 140-200 ms, and at
             // 100 ms the window dropped back to its own redraws every other picture. A second at most. Unchanged at 30

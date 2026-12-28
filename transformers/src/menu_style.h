@@ -26,6 +26,15 @@ namespace menu_style
     const Fonts &fonts();
     // The text size for the window's height now, in pixels.
     float textSize();
+    // F1 > Display, "Menu text size" (TF_MENU_TEXT): that share of it.
+    void setTextScale(float share);
+    // ---- A finger (Android, or TF_TOUCH=1 in a test) ----
+    // The text by the screen's density (TF_TOUCH_DENSITY in a test) and not by its lines, taller rows and buttons, and the
+    // page that follows the finger wherever it is put down.
+    bool touch();
+    // Inside a window that scrolls, after its widgets: a drag up or down scrolls it (what was under the finger is let go, not
+    // pressed), let go of in mid-move it glides on; arrows where there is more. A drag across stays the widget's (a slider).
+    void touchScroll();
     void applyStyle();
 
     // Colours (ImU32, as the draw list takes them).

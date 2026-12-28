@@ -232,6 +232,13 @@ void androidLeave()
     leave(g_again);
 }
 
+// The screen's density: pixels in one of Android's density-independent ones (menu_style.cpp's text).
+float androidDensity()
+{
+    SDL_Window *w = static_cast<SDL_Window *>(ps2_platform::sdlWindow());
+    return w ? SDL_GetWindowDisplayScale(w) : 0.0f;
+}
+
 // The screen's refresh, asked for by the frame rate limit (screen_rate.cpp, once a second, the window's thread).
 int androidScreenRate(int limit)
 {

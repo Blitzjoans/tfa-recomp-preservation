@@ -49,7 +49,24 @@ namespace nr
     void setTreeDither(bool on) { g_treeDither.store(on, std::memory_order_relaxed); }
     void setForestDrawing(bool on) { g_forestDrawing.store(on, std::memory_order_relaxed); }
     bool forestDrawing() { return g_forestDrawing.load(std::memory_order_relaxed); }
-    static void ditherTree(Pass &p)
+    // A tree that may be fading because it is close to the camera, between it and the player (the game's own fade: from 9 units
+    // on, 0x6CDF64), not because it changes: what its see-through pixels leave to be seen - the crosshair among it - stays so.
+    static bool treeByCamera(const Draw &d)
+    {
+        const Qword *block = d.shader.blockOf(Routine::Instances);
+        if (!block)
+            return false;
+        const int32_t count = static_cast<int32_t>(d.shader.data.size()) - static_cast<int32_t>(block - d.shader.data.data());
+        for (int32_t i = 0; i < std::max(0, (count - 13) / 5); ++i)
+        {
+            float origin[4];
+            std::memcpy(origin, block[17 + 5 * i].v, sizeof(origin));
+            if (origin[3] < 10.0f) // (w: how far in front of the camera)
+                return true;
+        }
+        return false;
+    }
+    static void ditherTree(Pass &p, bool byCamera)
     {
         if ((p.prim & 0x40u) == 0u)
             return;
@@ -62,6 +79,13 @@ namespace nr
         }
         else if (mix == 0x44u) // ((Cs - Cd) * As + Cd)
             p.dither[0] = 2.0f;
+        else
+            return;
+        // (A blended tree leaves no depth, so that what is behind it still shows through; these pixels are whole. Without their
+        // depth the water drawn after the trees - Amazon's waterfall, far behind - came over the leaves.)
+        static const bool depth = !(std::getenv("TF_TREE_DITHER_DEPTH") && *std::getenv("TF_TREE_DITHER_DEPTH") == '0');
+        if (depth && !byCamera)
+            p.zbuf &= ~(1ull << 32); // (ZMSK)
     }
 }
 
@@ -2392,9 +2416,7 @@ namespace nr::frame
         // (TODO 295: never under the low-end default's floor of lines, nor above the window's own)
         const int window = taa::upscalerOn() || scale >= 100 || minLines() <= 0 ? fullLines * (taa::upscalerOn() ? 100 : scale) / 100
                                                                                 : std::max(fullLines * scale / 100, std::min(fullLines, minLines()));
-#if defined(__linux__)
-        const int windowWidth = g_windowWidth.load(std::memory_order_relaxed) * (taa::upscalerOn() ? 100 : scale) / 100;
-#endif
+        const int windowWidth = g_windowWidth.load(std::memory_order_relaxed) * (taa::upscalerOn() ? 100 : scale) / 100; // (0 on Windows)
         // (TODO 255) A movie shown as a band of the picture's rows (ps2_host_display::setPictureBand): the picture as
         // many lines taller as the band is short of it, so the band itself still has the window's lines.
         float bandTop = 0.0f, bandBottom = 1.0f;
@@ -2402,14 +2424,11 @@ namespace nr::frame
         const float bandLines = linesFixed > 0 ? 1.0f : 1.0f / std::max(0.25f, bandBottom - bandTop);
         const float shape = input.displayAspect > 0.5f ? input.displayAspect : 4.0f / 3.0f;
         const float tall = (window > 0 ? window : 1080) * bandLines;
-#if defined(__linux__)
+        g_pictureShape.store(shape, std::memory_order_relaxed);
         // (Linux: the window's lines, or its width over the picture's shape in a narrower, letterboxed window - a 16:9
         // picture on the Steam Deck's 16:10 screen - the extra lines would be drawn and then scaled away.)
         const float lines = linesFixed > 0 ? static_cast<float>(linesFixed) :
             windowWidth > 0 ? std::min(tall, windowWidth / shape) : tall;
-#else
-        const float lines = linesFixed > 0 ? static_cast<float>(linesFixed) : tall;
-#endif
         const uint32_t linesWanted = static_cast<uint32_t>(
             std::clamp(static_cast<int>(std::lround(lines)), 240, 4320));
         // (TF_NATIVE_SCALE_X: at most that share of the window's width - never on top of the render scale's own, already under it)
@@ -3905,6 +3924,7 @@ namespace nr::frame
         if (treeMerge)
         {
             static const bool instOff = !speedupOn(std::getenv("TF_NATIVE_INSTANCING"));
+            const bool ditherOn = g_treeDither.load(std::memory_order_relaxed); // (the trees by the camera apart: ditherTree)
             auto keyOf = [&](const Draw &d) -> uint64_t {
                 const Qword *block = d.shader.blockOf(Routine::Instances);
                 if (instOff || !block || !d.mesh || d.cloud || d.meshB || layersoft::isLayer(d) || d.mesh->immediate || d.mesh->sprites ||
@@ -3918,20 +3938,21 @@ namespace nr::frame
                 const uint64_t words[9] = {d.tex0, d.alpha, d.test, d.zbuf, d.tex1, d.clamp,
                                            (static_cast<uint64_t>(d.target) << 32) | d.fbmsk, d.scanmsk,
                                            (d.hasB ? 1u : 0u) | (d.turned ? 2u : 0u) | (d.sceneMotion ? 4u : 0u) | (d.forest ? 8u : 0u) |
-                                               (static_cast<uint64_t>(d.camera) << 8)};
+                                               (d.forest && ditherOn && treeByCamera(d) ? 16u : 0u) | (static_cast<uint64_t>(d.camera) << 8)};
                 k = treelog::hashOf(words, sizeof(words), k);
                 const float places[8] = {d.originX, d.originY, d.width, d.height, d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]};
                 k = treelog::hashOf(places, sizeof(places), k);
                 k = treelog::hashOf(d.shader.address, sizeof(d.shader.address), treelog::hashOf(&d.shader.count, sizeof(d.shader.count), k));
                 return k ? k : 1u;
             };
-            auto same = [](const Draw &a, const Draw &b) {
+            auto same = [ditherOn](const Draw &a, const Draw &b) {
                 // (the key's inputs compared for real: a hash collision never merges)
                 const Qword *ba = a.shader.blockOf(Routine::Instances), *bb = b.shader.blockOf(Routine::Instances);
                 return a.mesh == b.mesh && a.texture == b.texture && a.fogPalette == b.fogPalette && a.topPalette == b.topPalette &&
                        a.tex0 == b.tex0 && a.alpha == b.alpha && a.test == b.test && a.zbuf == b.zbuf && a.tex1 == b.tex1 && a.clamp == b.clamp &&
                        a.target == b.target && a.fbmsk == b.fbmsk && a.scanmsk == b.scanmsk && a.hasB == b.hasB && a.turned == b.turned &&
-                       a.sceneMotion == b.sceneMotion && a.forest == b.forest && a.camera == b.camera && a.originX == b.originX && a.originY == b.originY &&
+                       a.sceneMotion == b.sceneMotion && a.forest == b.forest && a.camera == b.camera &&
+                       (!a.forest || !ditherOn || treeByCamera(a) == treeByCamera(b)) && a.originX == b.originX && a.originY == b.originY &&
                        a.width == b.width && a.height == b.height && std::memcmp(a.scissor, b.scissor, sizeof(a.scissor)) == 0 &&
                        a.shader.count == b.shader.count && std::memcmp(a.shader.address, b.shader.address, sizeof(a.shader.address)) == 0 &&
                        std::memcmp(ba, bb, 12u * sizeof(Qword)) == 0;
@@ -4140,8 +4161,11 @@ namespace nr::frame
                 }
             }
             if (draw.forest && g_treeDither.load(std::memory_order_relaxed))
+            {
+                const bool byCamera = treeByCamera(draw);
                 for (Pass &p : g.passes)
-                    ditherTree(p);
+                    ditherTree(p, byCamera);
+            }
             if (treeLog && treeCat >= 0)
             {
                 treelog::win.passes[treeCat] += static_cast<double>(g.passes.size());

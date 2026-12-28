@@ -12,12 +12,21 @@
 #include "mod_menu.h"
 #include "nr_frame.h"
 #include "nr_install.h"
+#include "phone.h"
 #include "play_mode.h"
+#include "screen_rate.h"
+
+#include "raylib.h"
+#include "runtime/ps2_host_display.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
+
+int tfFrameCapFollowsScreen(); // (overrides.cpp: 1 while the frame rate limit is "Match the screen")
 
 namespace dynamic_scale
 {
@@ -59,14 +68,173 @@ namespace dynamic_scale
             g_overSeconds = g_upSeconds = 0;
             nr::frame::setRenderScaleAuto(kLevels[g_level], g_level > 0); // (below the start: the 480-line floor waived)
         }
+
+        // ---- a phone (phone.h) ----
+        // Its screens have 2.7 to 5.5 million pixels, and what a frame costs goes with those drawn (measured on a chip like
+        // the Deck's at the Razr Fold's inner screen: 29 ms at 67% of it, 22 at 50%, 11 at 33%): the levels are chosen by
+        // the picture's pixels, not by the screen's - about a million at the start (the Deck's screen has as many; the PS2
+        // drew 0.23), half of it at the least. Judged against the limit in effect: over it, the size goes down at a limit
+        // of 60, and a limit that follows a faster screen goes back to 60 first (phone::hold) - the same picture at half the
+        // work, and not a softer one at all of it.
+        constexpr int kPhoneLevels[] = {100, 90, 80, 72, 67, 60, 54, 48, 43, 38, 34, 30, 27, 25};
+        constexpr double kPhoneMost = 1.05e6, kPhoneLeast = 0.52e6;
+        std::vector<int> g_phoneLevels;
+        int g_phoneAt = -1, g_phoneWidth = 0, g_phoneHeight = 0;
+        float g_phoneShape = 0.0f;
+
+        double phonePixels(int percent)
+        {
+            const double down = percent / 100.0, across = std::min(percent, nr::frame::horizontalScale()) / 100.0;
+            // (the picture's part of the screen: a 16:9 one leaves bars above and below on a foldable's square inner screen)
+            const double lines = std::min(static_cast<double>(g_phoneHeight), g_phoneWidth / std::max(0.5, static_cast<double>(g_phoneShape)));
+            return down * across * lines * lines * g_phoneShape;
+        }
+
+        void phoneStep(int to, double gpu, double budget, const char *why)
+        {
+            std::fprintf(stderr, "[dynscale] phone: render scale %d%% -> %d%%, %.2f million pixels (%s: the GPU %.2f ms a frame at the 90th percentile, budget %.2f ms)\n",
+                         g_phoneLevels[g_phoneAt], g_phoneLevels[to], phonePixels(g_phoneLevels[to]) / 1.0e6, why, gpu, budget);
+            g_phoneAt = to;
+            g_overSeconds = g_upSeconds = 0;
+            nr::frame::setRenderScaleAuto(g_phoneLevels[g_phoneAt], true);
+        }
+
+        void phoneTick(int cap)
+        {
+            nr::frame::g_upscaleRoom.store(true, std::memory_order_relaxed);
+            const bool automatic = nr::frame::scaleAuto();
+            int width = nr::frame::g_windowWidth.load(std::memory_order_relaxed);
+            const int height = nr::frame::g_windowLines.load(std::memory_order_relaxed);
+            const float shape = nr::frame::g_pictureShape.load(std::memory_order_relaxed);
+#if !defined(__linux__)
+            if (const int w = GetScreenWidth(); w != width && w > 0) // (TF_PHONE=1 in a test on Windows: the picture held to it as there)
+                nr::frame::g_windowWidth.store(width = w, std::memory_order_relaxed);
+#endif
+            const auto now = Clock::now();
+            ++g_frames;
+            if (width <= 0 || height <= 0 || shape < 0.5f)
+                return;
+            // (the start, the phone folded or opened, or Auto chosen again: the sizes for this screen)
+            if (width != g_phoneWidth || height != g_phoneHeight || std::fabs(shape - g_phoneShape) > 0.02f ||
+                (automatic && (g_phoneAt < 0 || g_phoneLevels[g_phoneAt] != nr::frame::renderScale())))
+            {
+                g_phoneWidth = width, g_phoneHeight = height, g_phoneShape = shape;
+                g_phoneLevels.clear();
+                for (const int level : kPhoneLevels)
+                    if (phonePixels(level) <= kPhoneMost && (g_phoneLevels.empty() || phonePixels(level) >= kPhoneLeast))
+                        g_phoneLevels.push_back(level);
+                if (g_phoneLevels.empty())
+                    g_phoneLevels.push_back(kPhoneLevels[sizeof(kPhoneLevels) / sizeof(kPhoneLevels[0]) - 1u]);
+                g_phoneAt = automatic ? 0 : -1;
+                g_overSeconds = g_upSeconds = 0;
+                g_lastJudge = now;
+                g_frames = 0;
+                if (automatic)
+                {
+                    nr::frame::setRenderScaleAuto(g_phoneLevels[0], true);
+                    std::fprintf(stderr, "[dynscale] phone: the window %dx%d drawn at %d%% (%.2f million pixels), down to %d%% when needed\n", width,
+                                 height, g_phoneLevels[0], phonePixels(g_phoneLevels[0]) / 1.0e6, g_phoneLevels.back());
+                }
+                return;
+            }
+            if (mod_menu::isOpen())
+            {
+                g_overSeconds = g_upSeconds = 0;
+                g_frames = 0;
+                g_lastJudge = now;
+                return;
+            }
+            if (now - g_lastJudge < std::chrono::seconds(1))
+                return;
+            // (a phone's graphics chip runs slower while it has time to spare, so a frame's milliseconds alone come near any budget:
+            // over it counts only with pictures missing too)
+            static uint64_t pictures = 0u;
+            std::chrono::steady_clock::time_point lastPicture{};
+            const uint64_t shownNow = ps2_host_display::pictureCount(lastPicture);
+            const double seconds = std::chrono::duration<double>(now - g_lastJudge).count();
+            const double rate = static_cast<double>(shownNow - std::min(pictures, shownNow)) / seconds;
+            pictures = shownNow;
+            const bool playing = g_frames / seconds > 25.0 && seconds < 3.0; // (not a load, a film or a pause)
+            const unsigned frames = std::clamp(g_frames, 8u, 1024u);
+            g_frames = 0;
+            g_lastJudge = now;
+            const double gpu = nr::gpuFrameMs(0.90, frames);
+            const bool missing = playing && rate < 0.94 * (cap <= 0 ? std::max(60, screen_rate::now()) : cap);
+            const bool hot = phone::heat() >= 2, fast = (cap <= 0 || cap > 60) && tfFrameCapFollowsScreen() != 0;
+            if (hot && fast)
+            {
+                phone::hold(phone::Held::Heat, gpu);
+                return;
+            }
+            if (gpu <= 0.0)
+                return;
+            const double budget = 1000.0 / (cap <= 0 ? 60 : cap);
+            if (fast && phone::heat() == 1 && gpu > 0.6 * budget) // (getting warm at a fast screen's rate: before Android slows it)
+            {
+                phone::hold(phone::Held::Heat, gpu);
+                return;
+            }
+            if (missing && gpu > (fast ? 0.80 : kDeckOverShare) * budget)
+            {
+                g_upSeconds = 0;
+                if (++g_overSeconds < (fast ? 4 : kDownSeconds))
+                    return;
+                if (fast)
+                {
+                    g_overSeconds = 0;
+                    phone::hold(phone::Held::Work, gpu);
+                    return;
+                }
+            }
+            else
+                g_overSeconds = 0;
+            if (!automatic || g_phoneAt < 0)
+                return;
+            const int last = static_cast<int>(g_phoneLevels.size()) - 1;
+            const auto wouldTake = [&](int level) { return gpu * phonePixels(g_phoneLevels[level]) / std::max(1.0, phonePixels(g_phoneLevels[g_phoneAt])); };
+            static Clock::time_point changed{};
+            if (g_overSeconds >= kDownSeconds && g_phoneAt < last)
+            {
+                int next = g_phoneAt + 1;
+                while (next < last && wouldTake(next) >= kDeckFitShare * budget)
+                    ++next;
+                changed = now;
+                phoneStep(next, gpu, budget, "over budget");
+                return;
+            }
+            // (hot although it fits: a size less every half minute, until the phone cools down)
+            if (hot && g_phoneAt < last && now - changed > std::chrono::seconds(30))
+            {
+                changed = now;
+                phoneStep(g_phoneAt + 1, gpu, budget, "the phone is hot");
+                return;
+            }
+            const bool room = phone::heat() == 0 && g_phoneAt > 0 && wouldTake(g_phoneAt - 1) < 0.65 * budget && now - changed > std::chrono::seconds(60);
+            g_upSeconds = room ? g_upSeconds + 1 : 0;
+            if (g_upSeconds >= kUpSeconds)
+            {
+                changed = now;
+                phoneStep(g_phoneAt - 1, gpu, budget, "room");
+            }
+        }
     }
 
     bool active() { return nr::frame::scaleAuto(); }
 
-    bool canGiveWay() { return nr::frame::scaleAuto() && g_level >= 0 && g_level + 1 < kLevelCount; }
+    bool canGiveWay()
+    {
+        if (phone::on())
+            return nr::frame::scaleAuto() && g_phoneAt >= 0 && g_phoneAt + 1 < static_cast<int>(g_phoneLevels.size());
+        return nr::frame::scaleAuto() && g_level >= 0 && g_level + 1 < kLevelCount;
+    }
 
     void tick(int cap)
     {
+        if (phone::on())
+        {
+            phoneTick(cap);
+            return;
+        }
         if (!nr::frame::scaleAuto())
             return;
         if (play_mode::deck() && !g_byPixels)

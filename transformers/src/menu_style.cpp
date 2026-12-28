@@ -6,10 +6,12 @@
 #include "deck.h"
 
 #include "imgui.h"
+#include "imgui_internal.h" // (the finger: the window under it, and a widget let go of)
 #include "raylib.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cctype>
@@ -22,6 +24,10 @@
 #include <system_error>
 
 namespace fs = std::filesystem;
+
+#if defined(__ANDROID__)
+float androidDensity(); // (android_main.cpp)
+#endif
 
 namespace menu_style
 {
@@ -211,6 +217,48 @@ namespace menu_style
 
     const Fonts &fonts() { return g_fonts; }
 
+    bool touch()
+    {
+        static const bool is = [] {
+            if (const char *e = std::getenv("TF_TOUCH"); e && *e)
+                return *e == '1';
+#if defined(__ANDROID__)
+            return true;
+#else
+            return false;
+#endif
+        }();
+        return is;
+    }
+
+    namespace
+    {
+        std::atomic<float> g_textScale{1.0f};
+
+        // A phone's text: 17 to 21 of Android's density-independent pixels (its own menus' text is 16), more on a larger screen -
+        // not a share of the screen's lines: 1080 lines of a phone are 7 cm tall.
+        float touchTextSize()
+        {
+            static float density = 0.0f;
+            static double next = 0.0;
+            if (const double now = GetTime(); density <= 0.0f || now >= next)
+            {
+                next = now + 1.0; // (a foldable phone's screens may differ)
+                const char *test = std::getenv("TF_TOUCH_DENSITY");
+                density = test && *test ? static_cast<float>(std::atof(test)) : 0.0f;
+#if defined(__ANDROID__)
+                if (density <= 0.0f)
+                    density = androidDensity();
+#endif
+                density = density <= 0.0f ? 2.6f : std::clamp(density, 1.0f, 6.0f);
+            }
+            const float h = static_cast<float>(GetScreenHeight()), least = std::min(h, static_cast<float>(GetScreenWidth()));
+            return std::clamp(density * std::clamp(least / density / 44.0f, 17.0f, 21.0f) * g_textScale.load(std::memory_order_relaxed), 15.0f,
+                              std::max(15.0f, h / 17.0f));
+        }
+    }
+    void setTextScale(float share) { g_textScale.store(std::clamp(share, 0.5f, 2.0f), std::memory_order_relaxed); }
+
 #if defined(__linux__)
     namespace
     {
@@ -228,11 +276,112 @@ namespace menu_style
             return scale;
         }
     }
-    float textSize() { return std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f * handheldScale(), 15.0f, 40.0f); }
+    float textSize()
+    {
+        return touch() ? touchTextSize()
+                       : std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f * handheldScale(), 15.0f, 40.0f) * g_textScale.load(std::memory_order_relaxed);
+    }
 #else
     // (the Steam Deck's own screen, the Windows build through Proton: the same larger text as Linux's above)
-    float textSize() { return std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f * (deck::handheld() ? 1.35f : 1.0f), 15.0f, 40.0f); }
+    float textSize()
+    {
+        return touch() ? touchTextSize()
+                       : std::clamp(static_cast<float>(GetScreenHeight()) / 42.0f * (deck::handheld() ? 1.35f : 1.0f), 15.0f, 40.0f) * g_textScale.load(std::memory_order_relaxed);
+    }
 #endif
+
+    // ---- a finger (menu_style.h) ----
+    namespace
+    {
+        struct Touch
+        {
+            ImGuiID owner = 0u, gliding = 0u; // (the window the finger went down in; the one still moving after it)
+            bool scrolling = false, across = false;
+            ImVec2 from{0.0f, 0.0f};
+            float scroll = 0.0f, speed = 0.0f;
+        };
+        Touch g_touch;
+    }
+
+    void touchScroll()
+    {
+        if (!touch())
+            return;
+        ImGuiWindow *window = ImGui::GetCurrentWindow();
+        const ImGuiIO &io = ImGui::GetIO();
+        const float size = textSize(), slack = size * 0.45f, most = ImGui::GetScrollMaxY(), dt = std::clamp(io.DeltaTime, 0.001f, 0.1f);
+        if (io.MouseClicked[0])
+        {
+            const bool caught = g_touch.gliding == window->ID && std::fabs(g_touch.speed) > size * 3.0f;
+            if (g_touch.gliding == window->ID)
+                g_touch.gliding = 0u;
+            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                ImGui::GetActiveID() != ImGui::GetWindowScrollbarID(window, ImGuiAxis_Y))
+            {
+                g_touch.owner = window->ID;
+                g_touch.scrolling = caught; // (the touch that stops a page gliding presses nothing)
+                g_touch.across = false;
+                g_touch.from = io.MousePos;
+                g_touch.scroll = ImGui::GetScrollY();
+                g_touch.speed = 0.0f;
+                if (caught)
+                    ImGui::ClearActiveID();
+            }
+        }
+        if (g_touch.owner == window->ID)
+        {
+            if (io.MouseDown[0])
+            {
+                const float dx = io.MousePos.x - g_touch.from.x, dy = io.MousePos.y - g_touch.from.y;
+                if (!g_touch.scrolling && !g_touch.across)
+                {
+                    if (std::fabs(dy) > slack && std::fabs(dy) >= std::fabs(dx) && most > 0.0f)
+                    {
+                        g_touch.scrolling = true;
+                        g_touch.from.y = io.MousePos.y; // (no jump by what told a drag from a tap)
+                    }
+                    else if (std::fabs(dx) > slack)
+                        g_touch.across = true;
+                }
+                if (g_touch.scrolling)
+                {
+                    ImGui::ClearActiveID();
+                    const float to = std::clamp(g_touch.scroll - (io.MousePos.y - g_touch.from.y), 0.0f, most);
+                    g_touch.speed += (-io.MouseDelta.y / dt - g_touch.speed) * std::min(1.0f, dt * 18.0f);
+                    ImGui::SetScrollY(to);
+                }
+            }
+            else
+            {
+                g_touch.gliding = g_touch.scrolling && std::fabs(g_touch.speed) > size * 3.0f ? window->ID : 0u;
+                g_touch.owner = 0u;
+                g_touch.scrolling = g_touch.across = false;
+            }
+        }
+        if (g_touch.gliding == window->ID)
+        {
+            const float to = ImGui::GetScrollY() + g_touch.speed * dt;
+            ImGui::SetScrollY(std::clamp(to, 0.0f, most));
+            g_touch.speed *= std::exp(-3.2f * dt);
+            if (std::fabs(g_touch.speed) < size || to <= 0.0f || to >= most)
+                g_touch.gliding = 0u;
+        }
+        // (more above or below: an arrow at that edge)
+        const ImVec2 at = ImGui::GetWindowPos();
+        const float w = ImGui::GetWindowWidth(), h = ImGui::GetWindowHeight();
+        const auto more = [&](float y, bool down)
+        {
+            const ImVec2 c(at.x + w * 0.5f, y);
+            ImDrawList *dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(c.x - size * 1.1f, c.y - size * 0.42f), ImVec2(c.x + size * 1.1f, c.y + size * 0.42f), IM_COL32(10, 14, 20, 225), size * 0.42f);
+            const float a = size * 0.34f, b = down ? size * 0.2f : -size * 0.2f;
+            dl->AddTriangleFilled(ImVec2(c.x - a, c.y - b), ImVec2(c.x + a, c.y - b), ImVec2(c.x, c.y + b), kBlue);
+        };
+        if (most > size && ImGui::GetScrollY() < most - size * 0.5f)
+            more(at.y + h - size * 0.5f, true);
+        if (most > size && ImGui::GetScrollY() > size * 0.5f)
+            more(at.y + size * 0.5f, false);
+    }
 
     unsigned int colour(const char *name)
     {
@@ -271,10 +420,10 @@ namespace menu_style
         s.FrameBorderSize = 1.0f;
         s.PopupBorderSize = 1.0f;
         s.WindowPadding = ImVec2(0.0f, 0.0f);
-        s.FramePadding = ImVec2(10.0f * k, 6.0f * k);
+        s.FramePadding = ImVec2(10.0f * k, (touch() ? 11.0f : 6.0f) * k);
         s.ItemSpacing = ImVec2(10.0f * k, 8.0f * k);
         s.ItemInnerSpacing = ImVec2(8.0f * k, 6.0f * k);
-        s.ScrollbarSize = 10.0f * k;
+        s.ScrollbarSize = (touch() ? 14.0f : 10.0f) * k;
         s.SeparatorTextBorderSize = 2.0f;
         ImVec4 *c = s.Colors;
         c[ImGuiCol_Text] = v(kText);
@@ -311,7 +460,7 @@ namespace menu_style
     bool sideTab(const char *label, bool selected, float width)
     {
         const float size = textSize();
-        const float height = size * 2.3f;
+        const float height = size * (touch() ? 2.6f : 2.3f);
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const ImVec2 b(a.x + width, a.y + height);
         const bool clicked = ImGui::InvisibleButton(label, ImVec2(width, height));
@@ -436,7 +585,7 @@ namespace menu_style
         }
         const float size = textSize();
         const float width = ImGui::GetContentRegionAvail().x;
-        const float height = size * 2.0f;
+        const float height = size * (touch() ? 2.5f : 2.0f);
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const ImVec2 b(a.x + width, a.y + height);
         ImGui::PushID(id);
@@ -600,9 +749,10 @@ namespace menu_style
             const float tx0 = selX + selH * 0.4f, tx1 = sb.x - valueW;
             const float ty = selY + selH * 0.5f;
             ImGui::SetCursorScreenPos(ImVec2(selX, selY));
-            ImGui::InvisibleButton("slider", ImVec2(selWidth - valueW + selH * 0.4f, selH));
+            const bool tapped = ImGui::InvisibleButton("slider", ImVec2(selWidth - valueW + selH * 0.4f, selH));
             const bool hot = ImGui::IsItemHovered();
-            if (ImGui::IsItemActive() && count > 1)
+            // (a finger: once it moves across, or lifted where it went down - put on it to scroll the page, it changes nothing)
+            if ((touch() ? tapped || (ImGui::IsItemActive() && g_touch.across) : ImGui::IsItemActive()) && count > 1)
             {
                 const float t = std::clamp((ImGui::GetIO().MousePos.x - tx0) / std::max(tx1 - tx0, 1.0f), 0.0f, 1.0f);
                 const int at = static_cast<int>(std::lround(t * static_cast<float>(count - 1)));
@@ -651,27 +801,43 @@ namespace menu_style
         ImGui::EndDisabled();
         // The list, under its own row and as wide as the control (every kind opens it from the value with Enter on a held
         // row's double click; the list kind on a click).
-        ImGui::SetNextWindowPos(ImVec2(selX, sb.y + 2.0f));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(selWidth, 0.0f), ImVec2(selWidth, size * 22.0f));
-        if (ImGui::BeginPopup("list"))
+        // (over the row where there is more room there than under it, and never out of the window: it scrolls)
+        const float listGap = touch() ? size * 1.0f : ImGui::GetStyle().ItemSpacing.y;
+        const float listTall = static_cast<float>(count) * (size * 1.15f + listGap) + ImGui::GetStyle().WindowPadding.y * 2.0f;
+        const float under = static_cast<float>(GetScreenHeight()) - sb.y - size * 0.6f, over = sa.y - size * 0.6f;
+        const bool listOver = listTall > under && over > under;
+        ImGui::SetNextWindowPos(ImVec2(selX, listOver ? sa.y - 2.0f : sb.y + 2.0f), ImGuiCond_Always, ImVec2(0.0f, listOver ? 1.0f : 0.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(selWidth, 0.0f), ImVec2(selWidth, std::max(size * 4.0f, std::min(size * 22.0f, listOver ? over : under))));
+        if (touch())
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(size * 0.6f, size * 0.7f));
+        if (ImGui::BeginPopup("list", touch() ? ImGuiWindowFlags_NoMove : ImGuiWindowFlags_None))
         {
             ImGui::PushFont(textFont, size);
+            if (touch())
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, listGap)); // (a finger's width each)
             for (int i = 0; i < count; ++i)
             {
                 const bool sel = i == current;
                 if (ImGui::Selectable(choices[static_cast<size_t>(i)].c_str(), sel, 0, ImVec2(selWidth - size * 1.6f, 0.0f)))
                     chosen = i;
+                if (sel && ImGui::IsWindowAppearing())
+                    ImGui::SetScrollHereY(0.5f);
                 if (sel)
                 {
                     const ImVec2 ra = ImGui::GetItemRectMin(), rb = ImGui::GetItemRectMax();
-                    const float cx = rb.x + size * 0.5f, cy = (ra.y + rb.y) * 0.5f;
+                    const float cx = rb.x + size * (touch() ? 0.1f : 0.5f), cy = (ra.y + rb.y) * 0.5f;
                     ImGui::GetWindowDrawList()->AddPolyline(std::array<ImVec2, 3>{ImVec2(cx - 6.0f, cy), ImVec2(cx - 2.0f, cy + 4.0f), ImVec2(cx + 6.0f, cy - 5.0f)}.data(),
                                                           3, kBlue, 0, 2.5f);
                 }
             }
+            if (touch())
+                ImGui::PopStyleVar();
             ImGui::PopFont();
+            touchScroll();
             ImGui::EndPopup();
         }
+        if (touch())
+            ImGui::PopStyleVar();
         ImGui::PopID();
         ImGui::SetCursorScreenPos(ImVec2(a.x, b.y));
         ImGui::Dummy(ImVec2(width, 0.0f));
@@ -696,7 +862,7 @@ namespace menu_style
         const float fs = size * 0.62f;
         const std::string text = upper(menu_text::t(std::string(label)));
         const ImVec2 extent = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, text.c_str());
-        const ImVec2 padding(size * 0.9f, size * 0.5f);
+        const ImVec2 padding(size * 0.9f, size * (touch() ? 0.75f : 0.5f));
         const ImVec2 dim(extent.x + padding.x * 2.0f, extent.y + padding.y * 2.0f);
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const ImVec2 b(a.x + dim.x, a.y + dim.y);

@@ -45,7 +45,13 @@
 #include <utility>
 #include <vector>
 
+#include "hd_movies.h"
 #include "hd_movies_decoder.h"
+
+namespace tf::port
+{
+    bool moviePlaying(); // (overrides.cpp)
+}
 
 namespace nr::movie
 {
@@ -114,6 +120,8 @@ namespace nr::movie
             d.pts90k = p.pts90k;
             d.tick = p.vsyncTick;
             d.rgba = p.rgba;
+            if (p.rgba && tf::port::moviePlaying())
+                hd_movies::gamePicture(p.rgba, p.width, p.height);
             return movie_core::submit(d);
         }
 
@@ -180,7 +188,10 @@ namespace nr::movie
 
     std::shared_ptr<const Texture> texture(const uint8_t *rdram, const TextureKey &key, uint32_t data, uint64_t id)
     {
-        return movie_core::texture(rdram, key, data & kRamMask, id);
+        auto out = movie_core::texture(rdram, key, data & kRamMask, id);
+        if (out && tf::port::moviePlaying())
+            hd_movies::gamePictureDrawn();
+        return out;
     }
 
     void previewStarted(const std::string &key, const std::string &hdFile) { movie_core::previewStarted(key, hdFile); }

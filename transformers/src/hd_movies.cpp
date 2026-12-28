@@ -24,9 +24,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
 #include "raylib.h"
@@ -59,6 +61,59 @@ namespace hd_movies
         // bottom each, when the copy holds the whole 384-row frame (0: the copy is the picture alone). The window thread's.
         float g_barShare = 0.0f;
         int g_width = 0, g_height = 0;
+
+        // ---- the film's own pictures drawn by the window (hd_movies.h gamePicture) ----
+        struct Direct
+        {
+            std::string key; // (the film's; empty: none plays)
+            std::vector<uint32_t> pixels;
+            uint32_t width = 0, height = 0;
+            uint64_t serial = 0;                         // (one for each picture, never back to 0)
+            uint32_t served = 0, drawn = 0, shown = 0;   // (this film's: served by the decoder, in the game's frames, by the window)
+            uint32_t brightest = 0;                      // (the most green of the picture samples: 0 says the decoder's are black)
+            std::chrono::steady_clock::time_point servedAt{}, drawnAt{};
+        };
+        std::mutex g_directMutex;
+        Direct g_direct;
+        std::atomic<int64_t> g_directWaitsSinceNs{0}; // (when the picture the window has not drawn yet came; 0: none)
+
+        int64_t clockNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+        bool directOn()
+        {
+            static const bool on = [] {
+                const char *v = std::getenv("TF_MOVIE_DIRECT");
+#if defined(__ANDROID__)
+                return !(v && *v == '0');
+#else
+                return v && *v == '1';
+#endif
+            }();
+            return on;
+        }
+
+        void directStarted(const std::string &key)
+        {
+            std::lock_guard<std::mutex> lock(g_directMutex);
+            const uint64_t serial = g_direct.serial;
+            g_direct = Direct{};
+            g_direct.serial = serial;
+            g_direct.key = key;
+            g_directWaitsSinceNs = 0;
+        }
+
+        void directEnded()
+        {
+            std::lock_guard<std::mutex> lock(g_directMutex);
+            if (!g_direct.key.empty())
+                std::fprintf(stderr, "[movie] film %s: %u pictures decoded (%ux%u, green up to %u), %u in the game's frames, %u drawn by the window itself%s\n",
+                             g_direct.key.c_str(), g_direct.served, g_direct.width, g_direct.height, g_direct.brightest, g_direct.drawn, g_direct.shown,
+                             directOn() ? "" : " (TF_MOVIE_DIRECT=1: on)");
+            const uint64_t serial = g_direct.serial;
+            g_direct = Direct{};
+            g_direct.serial = serial;
+            g_directWaitsSinceNs = 0;
+        }
 
         std::string folder()
         {
@@ -115,6 +170,47 @@ namespace hd_movies
         g_pendingName = name;
         g_pendingStart = true;
         g_startTick = runtime.eeScheduler().currentVSyncTick();
+        directStarted(movieKey(name));
+    }
+
+    void gamePicture(const uint8_t *rgba, uint32_t width, uint32_t height)
+    {
+        if (!rgba || width == 0u || height == 0u)
+            return;
+        std::lock_guard<std::mutex> lock(g_directMutex);
+        if (g_direct.key.empty())
+            return;
+        const size_t n = static_cast<size_t>(width) * height;
+        if (++g_direct.served % 15u == 1u)
+            for (size_t i = 0; i < n; i += 997u)
+                g_direct.brightest = std::max<uint32_t>(g_direct.brightest, rgba[i * 4u + 1u]);
+        g_direct.width = width;
+        g_direct.height = height;
+        g_direct.servedAt = std::chrono::steady_clock::now();
+        ++g_direct.serial;
+        if (!directOn())
+            return;
+        g_direct.pixels.resize(n);
+        std::memcpy(g_direct.pixels.data(), rgba, n * 4u);
+        for (uint32_t &p : g_direct.pixels)
+            p |= 0xFF000000u; // (its alpha is the GS's 1.0, 0x80)
+        int64_t none = 0;
+        g_directWaitsSinceNs.compare_exchange_strong(none, clockNs());
+    }
+
+    void gamePictureDrawn()
+    {
+        std::lock_guard<std::mutex> lock(g_directMutex);
+        ++g_direct.drawn;
+        g_direct.drawnAt = std::chrono::steady_clock::now();
+    }
+
+    // (The game's frame with the same picture comes to the window a few ms after it and is drawn then: only a picture none
+    // came for asks for a drawing of its own.)
+    bool pictureWaiting()
+    {
+        const int64_t since = g_directWaitsSinceNs.load(std::memory_order_relaxed);
+        return since != 0 && clockNs() - since > 20000000ll;
     }
 
     // (TODO 201, 2026-11-08) The game starts and ends a movie on its own thread; the window's thread opens and closes the
@@ -127,6 +223,7 @@ namespace hd_movies
     // movie is never begun; an end with nothing waiting closes the one playing, as before.
     void movieEnded()
     {
+        directEnded();
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_pendingStart)
         {
@@ -156,6 +253,71 @@ namespace hd_movies
         // (the PS2's: its 640 x 448 frame filled a 4:3 TV, so a pixel was 0.933 wide)
         return movieShapeAsPs2() ? (4.0f / 3.0f) * (448.0f / rows) : 640.0f / rows;
     }
+
+#if defined(PS2X_ENABLE_DEBUG_UI)
+    // The film's newest picture over the window (gamePicture), where the game's own is: while pictures come, once the game draws
+    // them - or, should its frames never show one, from the tenth on.
+    static void drawDirect()
+    {
+        static Texture2D texture{};
+        static std::vector<uint32_t> pixels;
+        static uint64_t have = 0;
+        uint32_t width = 0, height = 0;
+        bool bars = true;
+        {
+            std::lock_guard<std::mutex> lock(g_directMutex);
+            if (g_direct.key.empty() || g_direct.served == 0u)
+                return;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - g_direct.servedAt > std::chrono::milliseconds(400) ||
+                (g_direct.served < 10u && now - g_direct.drawnAt > std::chrono::milliseconds(200)))
+            {
+                g_directWaitsSinceNs = 0;
+                return;
+            }
+            width = g_direct.width;
+            height = g_direct.height;
+            bars = g_direct.key != "NATARI"; // (12 black rows of its own above and below: every movie but the Atari logo)
+            if (have != g_direct.serial && !g_direct.pixels.empty())
+            {
+                pixels.swap(g_direct.pixels);
+                g_direct.pixels.clear();
+                have = g_direct.serial;
+                ++g_direct.shown;
+                g_directWaitsSinceNs = 0;
+            }
+            else if (have != g_direct.serial)
+                return;
+        }
+        if (pixels.size() != static_cast<size_t>(width) * height)
+            return;
+        static uint64_t uploaded = 0;
+        if (texture.id == 0 || texture.width != static_cast<int>(width) || texture.height != static_cast<int>(height))
+        {
+            if (texture.id != 0)
+                UnloadTexture(texture);
+            Image image{pixels.data(), static_cast<int>(width), static_cast<int>(height), 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            texture = LoadTextureFromImage(image);
+            SetTextureFilter(texture, TEXTURE_FILTER_BILINEAR);
+            uploaded = have;
+        }
+        else if (uploaded != have)
+        {
+            UpdateTexture(texture, pixels.data());
+            uploaded = have;
+        }
+        if (texture.id == 0)
+            return;
+        const float top = bars ? 12.0f * static_cast<float>(height) / 384.0f : 0.0f, rows = static_cast<float>(height) - 2.0f * top;
+        const float sw = static_cast<float>(GetScreenWidth()), sh = static_cast<float>(GetScreenHeight());
+        const float told = g_shownShape.load(std::memory_order_relaxed);
+        const float shape = told > 0.5f ? told : static_cast<float>(width) / rows;
+        const float w = std::min(sw, sh * shape), h = w / shape;
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
+        DrawTexturePro(texture, Rectangle{0, top, static_cast<float>(width), rows}, Rectangle{(sw - w) * 0.5f, (sh - h) * 0.5f, w, h}, Vector2{0, 0},
+                       0.0f, WHITE);
+    }
+#endif
 
     void draw(PS2Runtime &runtime)
     {
@@ -232,7 +394,11 @@ namespace hd_movies
                 std::fprintf(stderr, "[hd movies] %s: none in %s\n", key.c_str(), folder().c_str());
         }
         if (!g_playing)
+        {
+            if (directOn())
+                drawDirect();
             return;
+        }
         if (texture.id == 0 || texture.width != g_width || texture.height != g_height)
         {
             if (texture.id != 0)

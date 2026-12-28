@@ -1594,6 +1594,13 @@ void tfPostTestClick(int x, int y, bool down)
         PostMessageW(window, WM_LBUTTONUP, 0, lp);
 }
 
+// (Tests: TF_CLICK_TEST's drag) The cursor moved with the button held down.
+void tfPostTestMove(int x, int y)
+{
+    if (const HWND window = g_tfTestWindow.load())
+        PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y));
+}
+
 // (TODO 295) The calling thread a step above normal priority (THREAD_PRIORITY_ABOVE_NORMAL), so the game thread keeps
 // its core against the worker threads on a 4-core laptop. True when set.
 bool tfRaiseThreadPriority()
@@ -1835,6 +1842,7 @@ void tfLogCallStack(const char *label)
 }
 
 void tfPostTestClick(int, int, bool) {}
+void tfPostTestMove(int, int) {}
 void tfWatchdogFrame() {}
 void tfNoteFrameWork(bool, double) {}
 void tfKeepFullSpeedInBackground() {}

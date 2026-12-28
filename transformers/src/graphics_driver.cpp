@@ -1,6 +1,7 @@
 // The graphics card's driver: which one, and whether it is known to be too old (graphics_driver.h, TODO 290).
 
 #include "graphics_driver.h"
+#include "phone.h"
 #include "play_mode.h"
 #include "nr_uma.h" // (TODO 471)
 
@@ -213,12 +214,18 @@ namespace graphics_driver
                                                    {"TF_OCCLUSION_CULL", "1"}, {"TF_SMALL_OBJECTS", "2"}};
     }
 
+    // (a phone's Auto render scale counts the pixels itself, both ways: no width of its own - phone.h)
+    static const char *lowEndValue(const LowEndDefault &d)
+    {
+        return phone::on() && std::strcmp(d.key, "TF_NATIVE_SCALE_X") == 0 ? "100" : d.value;
+    }
+
     const char *defaultFor(const char *key, const char *normal)
     {
         if (lowEnd())
             for (const LowEndDefault &d : kLowEndDefaults)
                 if (std::strcmp(d.key, key) == 0)
-                    return d.value;
+                    return lowEndValue(d);
         return normal;
     }
 
@@ -275,7 +282,7 @@ namespace graphics_driver
             if (otherPreset && (std::strcmp(d.key, "TF_FOREST_DISTANCE") == 0 || std::strcmp(d.key, "TF_FOREST_SPRITES") == 0))
                 continue;
             const bool scaleRow = std::strcmp(d.key, "TF_NATIVE_RENDER_SCALE") == 0;
-            const char *value = scaleRow && play_mode::deck() ? kDeckScale : d.value;
+            const char *value = scaleRow && play_mode::deck() ? kDeckScale : lowEndValue(d);
             // (the PS2 mode draws all the console drew: it does not take these from the Low preset, its own defaults hold)
             if (play_mode::ps2() && (std::strcmp(d.key, "TF_NATIVE_SCALE_X") == 0 || std::strcmp(d.key, "TF_OCCLUSION_CULL") == 0 ||
                                      std::strcmp(d.key, "TF_SMALL_OBJECTS") == 0))
