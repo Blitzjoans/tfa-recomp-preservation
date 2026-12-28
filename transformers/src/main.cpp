@@ -13,6 +13,7 @@
 #include "runtime/ps2_platform.h"
 #include "runtime/ps2_settings.h"
 #include "runtime/ps2_sony_pad.h"
+#include "../../PS2Recomp/ps2xRuntime/src/lib/ps2_settings_internal.h"
 
 #include "port_ext.h"
 #include "game_manual.h"
@@ -27,6 +28,7 @@
 #include "menu_mouse.h"
 #include "deck.h"
 #include "screen_rate.h"
+#include "setup_screen.h"
 #include "play_mode.h"
 #include "playrec.h"
 #include "start_screens.h"
@@ -591,6 +593,34 @@ int main(int argc, char *argv[])
     try
     {
         const fs::path elfPath = findGameElf(argc, argv);
+        // (setup_screen.h) The first start: the player gives the program the disc, then the game starts as a new process.
+        if ((argc < 2 || !argv[1] || !*argv[1]) && setup_screen::wanted(!elfPath.empty()))
+        {
+            const char *asked = std::getenv("TRANSFORMERS_GAME_DIR");
+            const fs::path folder = !elfPath.empty() ? elfPath.parent_path()
+                                    : asked && *asked ? fs::path(asked)
+                                    : install_layout::isNew() ? install_layout::root() / "data" / "game"
+                                                              : fs::current_path() / "game";
+            const bool play = setup_screen::run({folder, {kElfName, kGameSerial, kElfCrc32}});
+#if defined(_WIN32)
+            _putenv_s("TF_SETUP", "");
+#else
+            unsetenv("TF_SETUP");
+#endif
+            std::string error;
+            const bool again = play && ps2_settings::detail::startAgain({}, error);
+            if (play && !again)
+                std::cerr << "[setup] the game could not be started: " << error << std::endl;
+            ps2x::sonypad::shutdown();
+            std::fflush(stdout);
+            std::fflush(stderr);
+            if (again)
+                restart_wait::wait();
+#if defined(__ANDROID__)
+            androidLeave(); // (closed, or started again)
+#endif
+            std::_Exit(play && !again ? 1 : 0);
+        }
         if (elfPath.empty())
         {
             std::cerr << "Could not find " << kElfName << ".\n"

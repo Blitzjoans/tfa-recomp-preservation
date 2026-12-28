@@ -18,17 +18,19 @@ activity for the window, the sound and the pads, and the Vulkan renderer. Nothin
    as SPIR-V are taken from `out/build-vulkan`.
 2. The tools, unpacked in one folder (`../herramientas/android`, or `TF_ANDROID_TOOLS`): `ndk` (r28c), `platform`
    (android-36), `build-tools` (36), `platform-tools`, `jdk` (17), `sse2neon` (v1.9.1).
-3. `python android/build_apk.py` - the APK is `out/build-android/TransformersArmada.apk`.
+3. The setup screen's pictures, from your disc, if you want them: `tools/setup_screen/README.md`.
+4. `python android/build_apk.py` - the APK is `out/build-android/TransformersArmada.apk`.
 
 ## Putting it on the phone
 
     adb install -r out/build-android/TransformersArmada.apk
 
-Or send the APK to the phone and open it there. The first time it asks for the game's files, in either way:
+Or send the APK to the phone and open it there. The first time it shows the setup screen (`transformers/src/setup_screen.h`),
+the same as the PC's: INSTALL THE GAME opens the phone's file picker for the image of your European disc (`.iso`, about 4 GB).
+The screen can add the making of (an MP4, made into the game's format with the phone's own codecs) and the manual (a PDF) too, or
+later from the port's menu > About. A copy cut short goes on where it was. Two other ways in:
 
-- **From a .zip on the phone** (its own button): any zip with the `game` folder in it, wherever in the zip - the PC's whole
-  folder will do. Only that folder is taken; a copy cut short goes on where it was, and the phone's saved games are never
-  replaced.
+- **A .zip** with the `game` folder in it, wherever in the zip, chosen in the same place. The phone's saved games are never replaced.
 - **From the PC**, once the app has been opened:
 
       adb push game /sdcard/Android/data/org.tfarmada.recomp/files/

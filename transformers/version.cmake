@@ -15,6 +15,9 @@
 # TF_VERSION_NAME    the version's number from the VERSION file at the port folder's top (TODO 111:
 #                    "0.1.3"; port/VERSION in the home repository, bumped by one at every release to
 #                    main); "" when there is no such file or it does not read as a number like 0.1.3.
+# TF_EDITION         this edition's own number, from the EDITION file ("0.13"): VERSION is the number of the port it
+#                    is made from and says nothing of what was changed here. One number for the PC, the Steam Deck and
+#                    Android (android/build_apk.py reads the same file), raised with every package handed over. "" without it.
 
 set(commit "")
 set(kind "dev")
@@ -72,6 +75,15 @@ if(EXISTS "${SOURCE}/VERSION")
     endif()
 endif()
 
+set(edition "")
+if(EXISTS "${SOURCE}/EDITION")
+    file(STRINGS "${SOURCE}/EDITION" edition LIMIT_COUNT 1)
+    string(STRIP "${edition}" edition)
+    if(NOT edition MATCHES "^[0-9]+[.][0-9]+$")
+        set(edition "")
+    endif()
+endif()
+
 # A build made elsewhere for a copy of the repository (prebuilt binaries, a test) names its commit and
 # kind: -DTF_VERSION_COMMIT_OVERRIDE=<sha> -DTF_VERSION_KIND_OVERRIDE=install (CMake cache variables of
 # the same names, passed on by CMakeLists.txt).
@@ -90,6 +102,7 @@ string(APPEND text "#define TF_VERSION_BRANCH \"${branch}\"\n")
 string(APPEND text "#define TF_VERSION_DATE \"${date}\"\n")
 string(APPEND text "#define TF_VERSION_LOCAL ${local}\n")
 string(APPEND text "#define TF_VERSION_NAME \"${name}\"\n")
+string(APPEND text "#define TF_EDITION \"${edition}\"\n")
 
 set(old "")
 if(EXISTS "${OUTPUT}")

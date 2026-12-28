@@ -47,7 +47,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG), mLine = new Paint(Paint.ANTI_ALIAS_FLAG), mText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final InputManager mInput;
     private final Control mMenu;
-    private boolean mPad, mReady, mMenuOpen;
+    private boolean mPad, mReady, mMenuOpen, mSetup;
 
     public TouchControls(Context context) {
         super(context);
@@ -144,9 +144,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         @Override
         public void run() {
             int state = GameActivity.nativeState();
-            boolean ready = (state & 1) != 0, menu = (state & 2) != 0;
-            if (ready != mReady || menu != mMenuOpen) {
+            boolean ready = (state & 1) != 0, menu = (state & 2) != 0, setup = (state & 4) != 0;
+            if (ready != mReady || menu != mMenuOpen || setup != mSetup) {
                 mReady = ready;
+                mSetup = setup;
                 mMenuOpen = menu;
                 letGo();
                 pads();
@@ -248,7 +249,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         Control best = null;
         float least = 1.0f;
         for (Control c : mControls) {
-            if (mMenuOpen && c != mMenu) {
+            if (mMenuOpen && (mSetup || c != mMenu)) {
                 continue;
             }
             float dx = Math.max(0.0f, Math.abs(x - c.x) - c.r * (c.wide - 1.0f)), dy = y - c.y;
@@ -381,7 +382,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             }
         }
         for (Control c : mControls) {
-            if (!mMenuOpen || c == mMenu) {
+            if (!mMenuOpen || (c == mMenu && !mSetup)) {
                 draw(canvas, c);
             }
         }

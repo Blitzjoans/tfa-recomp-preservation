@@ -4168,6 +4168,8 @@ namespace mod_menu
             std::string under = menu_text::t("ARMADA   //   COMMAND CONSOLE");
             if (const char *mode = play_mode::headerText(); *mode)
                 under += std::string("   //   ") + menu_text::t(mode);
+            if (const std::string edition = updates::edition(); !edition.empty())
+                under += std::string("   //   ") + menu_text::t("VERSION") + " " + edition;
             dl->AddText(f.heading, size * 0.62f, ImVec2(pad + size * 0.1f, pad * 0.6f + titleExtent.y + size * 0.1f), colour("blue"),
                         under.c_str());
             {

@@ -112,16 +112,21 @@ def package(tools, serial):
     if icon:
         (res / "drawable" / "icon.xml").unlink()
         (res / "drawable" / "icon.png").write_bytes(icon)
-    version = re.search(r'versionName="([^"]+)"', (here / "AndroidManifest.xml").read_text(encoding="utf-8"))[1]
+    # (the number the F1 menu shows too: transformers/version.cmake)
+    version = (ROOT / "EDITION").read_text(encoding="ascii").strip()
+    major, minor = re.fullmatch(r"(\d+)\.(\d+)", version).groups()
     elf = serial.replace("-", "_")[:-2] + "." + serial[-2:] # (SLES-52388: SLES_523.88)
     (res / "values" / "made.xml").write_text(f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
         f'    <string name="elf_name" translatable="false">{elf}</string>\n    <string name="version" translatable="false">{version}</string>\n'
         "</resources>\n", encoding="utf-8")
     run([bt / "aapt2.exe", "compile", "--dir", res, "-o", work / "res.zip"])
     shutil.copy2(ROOT / "settings.example.ini", work / "assets" / "settings.example.ini")
+    # the setup screen's pictures, when they were made from the player's disc (tools/setup_screen/README.md)
+    if (ROOT / "setup_screen").is_dir():
+        shutil.copytree(ROOT / "setup_screen", work / "assets" / "setup_screen")
     base = work / "base.apk"
     run([bt / "aapt2.exe", "link", "-o", base, "-I", jar, "--manifest", here / "AndroidManifest.xml", "-A", work / "assets",
-         "--rename-manifest-package", PACKAGE, "--min-sdk-version", MIN_API, "--target-sdk-version", TARGET_API, "--java", work / "r", work / "res.zip"])
+         "--version-name", version, "--version-code", int(major) * 1000 + int(minor), "--rename-manifest-package", PACKAGE, "--min-sdk-version", MIN_API, "--target-sdk-version", TARGET_API, "--java", work / "r", work / "res.zip"])
 
     # SDL's Java and the port's own
     sdl = PC / "_deps" / "ps2x_sdl3-src" / "android-project" / "app" / "src" / "main" / "java"

@@ -60,6 +60,13 @@ cd transformers-armada-recomp
 
 For a manual build, see [BUILDING.md](BUILDING.md).
 
+## The setup screen
+
+A program that finds no game files opens a screen of its own instead of the game (`transformers/src/setup_screen.h`): choose the
+image of your European disc (`.iso`, or the disc in a drive) and it copies the disc's files into the game folder, about 4.5 GB.
+It says so when the image is another game's, another region's, cut short, compressed or changed; a copy that is stopped goes on
+where it was. The making of and the manual can be added there too. Keyboard, mouse, pad or finger.
+
 ## Starting the game
 
 Start the game with the desktop shortcut, or with **`Transformers Armada.exe`** in the folder you installed into.
@@ -246,7 +253,8 @@ Your version, what is new, and updates.
 
 ## The main menu's extra rows
 
-Two things that are not on the disc have a row of their own in the main menu, in both play modes, once you bring them:
+Two things that are not on the disc have a row of their own in the main menu, in both play modes, once you bring them. The
+easy way is the setup screen: F1 > About > *Add the making of or the manual*, which takes an MP4 and a PDF. By hand:
 
 - **Making of:** the film of the Director's Cut's second disc, at `FMV/MAKINGOF.PSS` in the game folder. It has to be in
   the game's own film format; an MP4 becomes one with
@@ -267,7 +275,8 @@ Two things that are not on the disc have a row of their own in the main menu, in
   It opens in the game's language, or in English. Left and Right turn the page, Cross makes it larger, Up and Down change
   the language (or move a page made larger), Circle closes it; with a finger: swipe, tap, and the cross in the corner.
 
-On Android the app's own page (hold its icon) has a button for each: the `.PSS` film, and the manual as a PDF.
+Under Proton (Steam Deck) nothing opens a PDF and perhaps not an MP4: there the setup screen takes the film as a `.PSS` made on
+a PC and the manual's pages as pictures.
 
 ## Photo mode
 

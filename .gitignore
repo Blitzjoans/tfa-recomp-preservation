@@ -75,3 +75,6 @@ play_mode.txt
 # (TODO 310) the steps' own records (setup.ps1 / update.ps1 / setup.sh / update.sh, run by hand)
 /setup_steps.log
 /update_steps.log
+
+# The setup screen's pictures, made from your disc by tools\setup_screen\make_setup_screen.py (game data: never committed)
+/setup_screen/

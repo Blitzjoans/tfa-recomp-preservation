@@ -6,14 +6,17 @@
 
 #include "updates.h"
 
+#include "game_manual.h"
 #include "guest_code.h"
 #include "install_layout.h"
+#include "making_of.h"
 #include "tf_version.h"
 #include "update_web.h"
 
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "runtime/ps2_settings.h"
+#include "../../PS2Recomp/ps2xRuntime/src/lib/ps2_settings_internal.h"
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
 #include "imgui.h"
@@ -1395,6 +1398,15 @@ namespace updates
         return g_startMessage;
     }
 
+    std::string edition()
+    {
+#if defined(__vita__)
+        return {};
+#else
+        return TF_EDITION;
+#endif
+    }
+
     std::string versionText()
     {
         const std::string commit = TF_VERSION_COMMIT;
@@ -1404,9 +1416,12 @@ namespace updates
             return "unknown (built without git)";
         // "v0.1.3 (2026-11-01)"; a development build "v0.1.3 development build (2026-11-01, 1a2b3c4)";
         // before the VERSION file (TODO 111) the commit's code as before: "1a2b3c4 (2026-10-31)".
-        std::string text = name.empty() ? shortHash(commit) : "v" + name + (dev ? " development build" : "");
+        const std::string own = edition();
+        std::string text = !own.empty()   ? own
+                           : name.empty() ? shortHash(commit)
+                                          : "v" + name + (dev ? " development build" : "");
         std::string details = TF_VERSION_DATE;
-        if (!name.empty() && dev && !commit.empty())
+        if ((!own.empty() || !name.empty()) && dev && !commit.empty())
             details += (details.empty() ? "" : ", ") + shortHash(commit);
         if (!details.empty())
             text += " (" + details + ")";
@@ -1417,7 +1432,7 @@ namespace updates
 
     std::string buildLine()
     {
-        return std::string(*TF_VERSION_NAME ? TF_VERSION_NAME : "?") + ", commit " + TF_VERSION_COMMIT + ", branch " + TF_VERSION_BRANCH + ", " +
+        return (edition().empty() ? std::string() : "edition " + edition() + " of ") + (*TF_VERSION_NAME ? TF_VERSION_NAME : "?") + ", commit " + TF_VERSION_COMMIT + ", branch " + TF_VERSION_BRANCH + ", " +
                TF_VERSION_DATE + " (" + TF_VERSION_KIND + (TF_VERSION_LOCAL ? ", with local changes" : "") + ")";
     }
 
@@ -1431,20 +1446,51 @@ namespace updates
             for (const char *words : {"development build", "changes of its own"})
                 if (const size_t at = version.find(words); at != std::string::npos)
                     version.replace(at, std::strlen(words), menu_text::t(words));
-            say::plain((std::string(menu_text::t("Transformers PC version")) + " " + version).c_str());
+            say::plain((std::string(menu_text::t(edition().empty() ? "Transformers PC version" : "Version")) + " " + version).c_str());
+            if (!edition().empty() && *TF_VERSION_NAME)
+                say::disabled("Made from version %s of the PC port.", TF_VERSION_NAME);
         }
-        if (installed() && !repoRoot().empty())
-            say::disabled("Branch %s, commit %s, installed in %s", *TF_VERSION_BRANCH ? TF_VERSION_BRANCH : "?",
-                                *TF_VERSION_COMMIT ? shortHash(TF_VERSION_COMMIT).c_str() : "?", repoRoot().string().c_str());
-        else
-            say::disabled("A development build (%s%s): it is not updated from here, git is.", *TF_VERSION_BRANCH ? "branch " : "",
-                                TF_VERSION_BRANCH);
+        if (edition().empty() || installed())
+        {
+            if (installed() && !repoRoot().empty())
+                say::disabled("Branch %s, commit %s, installed in %s", *TF_VERSION_BRANCH ? TF_VERSION_BRANCH : "?",
+                                    *TF_VERSION_COMMIT ? shortHash(TF_VERSION_COMMIT).c_str() : "?", repoRoot().string().c_str());
+            else
+                say::disabled("A development build (%s%s): it is not updated from here, git is.", *TF_VERSION_BRANCH ? "branch " : "",
+                                    TF_VERSION_BRANCH);
+        }
         if (const std::string m = startMessage(); !m.empty())
             say::wrapped("%s", m.c_str());
+
+#if !defined(__vita__)
+        // (setup_screen.h) What the player can add to the game's main menu: the first start's screen again.
+        menu_style::heading("Extras");
+        say::plain(menu_text::t(making_of::available() ? "Making of: added" : "Making of: not added"));
+        say::plain(menu_text::t(game_manual::available() ? "Manual: added" : "Manual: not added"));
+        static std::string setupError;
+        if (menu_style::button("Add the making of or the manual"))
+        {
+#if defined(_WIN32)
+            _putenv_s("TF_SETUP", "1");
+#else
+            setenv("TF_SETUP", "1", 1);
+#endif
+            if (ps2_settings::detail::startAgain({}, setupError))
+                runtime.requestStop();
+        }
+        say::disabled("The game starts again with the setup screen, where the main menu's extra rows are added: the film of how the game was made (an MP4) and the printed manual (a PDF).");
+        if (!setupError.empty())
+            say::wrapped("%s", setupError.c_str());
+#endif
 
         menu_style::heading("Updates");
         if (!installed() || repoRoot().empty())
         {
+            if (!edition().empty())
+            {
+                say::disabled("This version does not update itself: a new one comes as files to copy over these, or as an APK on Android.");
+                return;
+            }
 #if defined(_WIN32)
             say::disabled("Updates come with an install made by tfa-setup.exe or setup.ps1.");
 #else

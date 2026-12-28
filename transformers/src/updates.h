@@ -65,7 +65,10 @@ namespace updates
     std::string noticeText();
     // A message for the player after a start (the resume's outcome, an update that failed); "" none.
     std::string startMessage();
-    // "v0.1.3 (2026-11-01)" (the VERSION file's number, TODO 111), "v0.1.3 development build (...)" in a
+    // This edition's number ("0.13", the EDITION file), "" where there is none (and on the Vita, whose package has its own).
+    // The F1 menu's header, the setup screen and the log say it.
+    std::string edition();
+    // "0.13 (2026-12-28, 1a2b3c4)" with an edition; without: "v0.1.3 (2026-11-01)" (the VERSION file's number, TODO 111), "v0.1.3 development build (...)" in a
     // checkout, "1a2b3c4 (2026-10-31)" for a build from before the file.
     std::string versionText();
 }

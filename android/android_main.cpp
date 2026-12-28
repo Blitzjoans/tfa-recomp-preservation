@@ -3,7 +3,7 @@
 //
 // Everything lives in the app's own folder on the shared storage, which a PC sees over USB (no permission needed):
 //   Android/data/<the app>/files/      the game folder: settings.ini, Saves, mc0 / mc1, runs (logs)
-//                               game/  the disc's extracted files, copied there by the player
+//                               game/  the disc's files, copied there from its image by the setup screen (setup_screen.h)
 //   env.txt                            (optional) KEY=value lines: variables for this run, as a PC's command line would set
 #include <SDL3/SDL.h>
 #define SDL_MAIN_HANDLED
@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "mod_menu.h"
+#include "setup_screen.h"
 #include "runtime/ps2_android.h"
 #include "runtime/ps2_platform.h"
 
@@ -157,16 +158,18 @@ namespace
         }
     }
 
-    // A file of the APK's assets into the game folder, unless it is there already.
-    void fromAssets(const char *name)
+    // A file of the APK's assets into the app's folder, unless it is there already (newer: the APK's takes its place when it is
+    // another size, for what is the app's and not the player's).
+    void fromAssets(const char *name, bool newer = false)
     {
         std::error_code ec;
-        if (fs::exists(name, ec))
+        if (fs::exists(name, ec) && !newer)
             return;
         size_t size = 0;
         if (void *data = SDL_LoadFile(name, &size))
         {
-            std::ofstream(name, std::ios::binary).write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
+            if (!fs::exists(name, ec) || fs::file_size(name, ec) != size)
+                std::ofstream(name, std::ios::binary).write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
             SDL_free(data);
         }
     }
@@ -260,12 +263,13 @@ int androidScreenRate(int limit)
     return rate;
 }
 
-// For the touch controls (android/java/.../GameActivity.java): 1 the window is there, 2 the F1 menu is open.
+// For the touch controls (android/java/.../GameActivity.java): 1 the window is there, 2 the F1 menu or the setup
+// screen is open, 4 the setup screen (no menu to open there).
 extern "C" JNIEXPORT jint JNICALL Java_org_tfarmada_recomp_GameActivity_nativeState(JNIEnv *, jclass)
 {
     if (!ps2_platform::sdlWindow())
         return 0;
-    return 1 | (mod_menu::isOpen() ? 2 : 0);
+    return 1 | (setup_screen::isOpen() ? 6 : mod_menu::isOpen() ? 2 : 0);
 }
 
 extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
@@ -304,28 +308,21 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     setDefault("TF_DRIVER_WARN_BOX", "0");
     setenv("TMPDIR", (g_folder + "/runs/temp").c_str(), 1);
     setenv("HOME", g_folder.c_str(), 1);
-    if (fs::exists(againFile(), ec)) // (started again by a setting: that process's variables, once)
+    if (fs::exists(againFile(), ec)) // (started again by a setting: that process's variables, once; or StartActivity's TF_SETUP=1)
     {
         readVariables(againFile());
         fs::remove(againFile(), ec);
     }
     readVariables("env.txt");
     fromAssets("settings.example.ini");
+    // (the setup screen's pictures, from the disc of whoever built the APK: tools/setup_screen)
+    fs::create_directories("setup_screen", ec);
+    for (const char *f : {"optimus.png", "eyes.png", "logo.png", "font.png", "font.txt", "buttons.png", "buttons.txt", "text.otf", "levels.m2v"})
+        fromAssets((std::string("setup_screen/") + f).c_str(), true);
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 
-    if (!fs::exists(fs::path("game") / TF_ELF_NAME, ec))
-    {
-        message(androidText("The game's files are missing", "Il manque les fichiers du jeu", "Faltan los archivos del juego", "Die Dateien des Spiels fehlen",
-                            "Mancano i file del gioco"),
-                gpuReport() + "\n\n" +
-                    androidText("Copy the PC's \"game\" folder (the extracted disc, about 4.2 GB) to:", "Copiez le dossier \"game\" du PC (le disque extrait, environ 4,2 Go) dans :",
-                                "Copia la carpeta \"game\" del PC (el disco extraído, unos 4,2 GB) a:", "Kopiere den Ordner \"game\" vom PC (die entpackte Disc, etwa 4,2 GB) nach:",
-                                "Copia la cartella \"game\" del PC (il disco estratto, circa 4,2 GB) in:") +
-                    "\n" + g_folder + "\n(game/" TF_ELF_NAME ")");
-        leave(false);
-    }
     setenv("TRANSFORMERS_GAME_DIR", (g_folder + "/game").c_str(), 1);
 
     ps2_android::startAgain = startAgain;

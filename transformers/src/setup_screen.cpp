@@ -1,0 +1,1654 @@
+// The first start's screen: setup_screen.h has the long form. The work behind its rows is setup_work.cpp's.
+#include "setup_screen.h"
+
+#if defined(__vita__)
+namespace setup_screen
+{
+    bool wanted(bool) { return false; }
+    bool run(const Game &) { return false; }
+    bool isOpen() { return false; }
+}
+#else
+
+#include "deck.h"
+#include "language.h"
+#include "menu_style.h"
+#include "menu_text.h"
+#include "pad_look.h"
+#include "updates.h"
+
+#include "../../PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/Mpeg2Decoder.h"
+#include "raylib.h"
+#include "runtime/ps2_platform.h"
+#include "runtime/ps2_sony_pad.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <system_error>
+#include <thread>
+
+namespace fs = std::filesystem;
+using menu_text::t;
+
+#if defined(_WIN32)
+// (windows.h and raylib.h do not go together: the few calls needed, as they are)
+extern "C" __declspec(dllimport) unsigned long __stdcall GetLogicalDrives();
+extern "C" __declspec(dllimport) unsigned int __stdcall GetDriveTypeW(const wchar_t *);
+extern "C" __declspec(dllimport) unsigned int __stdcall SetErrorMode(unsigned int);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetFileAttributesW(const wchar_t *);
+extern "C" __declspec(dllimport) unsigned long __stdcall SetThreadExecutionState(unsigned long);
+#endif
+#if defined(__ANDROID__)
+std::string gpuReport(); // (android/gpu_check.cpp)
+#endif
+
+namespace setup_screen
+{
+    namespace
+    {
+        std::atomic<bool> g_open{false};
+
+        double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+        std::string lower(std::string s)
+        {
+            for (char &c : s)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        }
+
+        const char *variable(const char *name)
+        {
+            const char *v = std::getenv(name);
+            return v && *v ? v : nullptr;
+        }
+
+        std::string decimal(double value, int decimals)
+        {
+            char s[32];
+            std::snprintf(s, sizeof(s), "%.*f", decimals, value);
+            if (language::current() != 1u)
+                std::replace(s, s + sizeof(s), '.', ',');
+            return s;
+        }
+
+        Color shade(Color c, float alpha)
+        {
+            c.a = static_cast<unsigned char>(std::clamp(static_cast<float>(c.a) * alpha, 0.0f, 255.0f));
+            return c;
+        }
+
+        constexpr Color kWhite{255, 255, 255, 255}, kRow{132, 152, 240, 255}, kSoft{176, 190, 226, 255}, kGood{120, 226, 160, 255},
+            kBad{255, 150, 120, 255}, kBlack{0, 0, 0, 255}, kLine{120, 146, 255, 255};
+
+        // ---- the pictures and the letters -----------------------------------------------------------------------------
+        fs::path art(const char *name) { return setup_work::ofProgram(fs::path("setup_screen") / name); }
+
+        struct Picture
+        {
+            Texture2D texture{};
+            bool there() const { return texture.id != 0u; }
+            void load(const char *name)
+            {
+                std::error_code e;
+                const std::string file = setup_disc::text(art(name));
+                if (!fs::exists(file, e))
+                    return;
+                Image image = LoadImage(file.c_str());
+                texture = LoadTextureFromImage(image);
+                UnloadImage(image);
+                if (there())
+                    SetTextureFilter(texture, TEXTURE_FILTER_BILINEAR);
+            }
+            void draw(Rectangle from, Rectangle to, Color tint) const
+            {
+                if (there())
+                    DrawTexturePro(texture, from, to, Vector2{0.0f, 0.0f}, 0.0f, tint);
+            }
+            void draw(Rectangle to, Color tint) const
+            {
+                draw(Rectangle{0.0f, 0.0f, static_cast<float>(texture.width), static_cast<float>(texture.height)}, to, tint);
+            }
+        };
+
+        // The levels' films, blurred, one after the other and round again: a picture 15 times a second.
+        class Film
+        {
+        public:
+            void load()
+            {
+                std::ifstream in(art("levels.m2v"), std::ios::binary);
+                m_data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                m_decoder = std::make_unique<ps2_mpeg2::Decoder>();
+                next();
+            }
+            void advance()
+            {
+                const double t = now();
+                if (m_shown == 0.0 || t - m_shown > 1.0)
+                    m_shown = t;
+                for (; t - m_shown >= 1.0 / 15.0; m_shown += 1.0 / 15.0)
+                    next();
+            }
+            const Picture &picture() const { return m_picture; }
+
+        private:
+            void next()
+            {
+                if (m_data.empty())
+                    return;
+                const auto take = [this](const ps2_mpeg2::Picture &p)
+                {
+                    m_width = p.width;
+                    m_height = p.height;
+                    std::vector<uint8_t> rgba(static_cast<size_t>(p.width) * p.height * 4u);
+                    ps2_mpeg2::toRgba(p, rgba.data(), true);
+                    m_ready.push_back(std::move(rgba));
+                };
+                for (int round = 0; m_ready.empty() && round < 2;)
+                {
+                    if (m_at >= m_data.size())
+                    {
+                        m_decoder->flush(take);
+                        m_decoder = std::make_unique<ps2_mpeg2::Decoder>();
+                        m_at = 0;
+                        ++round;
+                        continue;
+                    }
+                    const size_t n = std::min<size_t>(4096u, m_data.size() - m_at);
+                    m_decoder->feed(m_data.data() + m_at, n, -1, take);
+                    m_at += n;
+                }
+                if (m_ready.empty())
+                {
+                    m_data.clear(); // (not a film)
+                    return;
+                }
+                if (!m_picture.there())
+                {
+                    Image image{m_ready.front().data(), m_width, m_height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                    m_picture.texture = LoadTextureFromImage(image);
+                    SetTextureFilter(m_picture.texture, TEXTURE_FILTER_BILINEAR);
+                }
+                else
+                    UpdateTexture(m_picture.texture, m_ready.front().data());
+                m_ready.pop_front();
+            }
+            std::vector<uint8_t> m_data;
+            size_t m_at = 0;
+            std::unique_ptr<ps2_mpeg2::Decoder> m_decoder;
+            std::deque<std::vector<uint8_t>> m_ready;
+            int m_width = 0, m_height = 0;
+            double m_shown = 0.0;
+            Picture m_picture;
+        };
+
+        struct Glyph
+        {
+            Rectangle from{}; // (in the sheet)
+            float above = 0.0f; // (how much higher than a capital it starts: its accent)
+        };
+
+        int nextLetter(const char *&s)
+        {
+            const auto *u = reinterpret_cast<const unsigned char *>(s);
+            int n = *u < 0x80 ? 0 : (*u & 0xE0) == 0xC0 ? 1 : (*u & 0xF0) == 0xE0 ? 2 : 3;
+            int c = n == 0 ? *u : *u & (0x3F >> n);
+            for (++u; n > 0 && (*u & 0xC0) == 0x80; --n, ++u)
+                c = c << 6 | (*u & 0x3F);
+            s = reinterpret_cast<const char *>(u);
+            return c;
+        }
+
+        struct Art
+        {
+            Picture optimus, eyes, logo, letters, buttons, dark;
+            Film film;
+            std::map<int, Glyph> glyphs;
+            float times = 1.0f; // (the sheet's size to the disc's)
+            std::vector<std::string> sets;
+            float button = 0.0f;
+            Font text{}, small{};
+            int textSize = 0, smallSize = 0;
+
+            void load()
+            {
+                optimus.load("optimus.png");
+                eyes.load("eyes.png");
+                logo.load("logo.png");
+                letters.load("font.png");
+                buttons.load("buttons.png");
+                film.load();
+                std::ifstream in(art("font.txt"));
+                in >> times;
+                for (int code = 0; in >> code;)
+                {
+                    float x0, y0, x1, y1, right, up;
+                    if (!(in >> x0 >> y0 >> x1 >> y1 >> right >> up))
+                        break;
+                    glyphs[code] = {{x0 * times, y0 * times, (x1 - x0) * times, (y1 - y0) * times}, up};
+                }
+                std::ifstream names(art("buttons.txt"));
+                names >> button;
+                for (std::string s; names >> s;)
+                    sets.push_back(s);
+                // (black, from nothing at the top to whole at the bottom)
+                std::array<uint8_t, 64 * 4> ramp{};
+                for (size_t i = 0; i < 64; ++i)
+                {
+                    const float a = static_cast<float>(i) / 63.0f;
+                    ramp[i * 4 + 2] = 10;
+                    ramp[i * 4 + 3] = static_cast<uint8_t>(255.0f * a * a * (3.0f - 2.0f * a));
+                }
+                Image image{ramp.data(), 1, 64, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                dark.texture = LoadTextureFromImage(image);
+                SetTextureFilter(dark.texture, TEXTURE_FILTER_BILINEAR);
+            }
+
+            // The text's letters, made for the window's size (SDL3's window makes them itself at any size).
+            void sizes(int large, int little)
+            {
+                if ((large == textSize && little == smallSize) || (textSize != 0 && ps2_platform::sdl3()))
+                {
+                    textSize = large;
+                    smallSize = little;
+                    return;
+                }
+                std::error_code e;
+                std::string file;
+                for (const char *f : {"setup_screen/text.otf", "tools/hd_textures/typeface/texgyreadventor-bold.otf"})
+                    if (const fs::path at = setup_work::ofProgram(f); file.empty() && fs::exists(at, e))
+                        file = setup_disc::text(at);
+                static std::vector<int> codes = []
+                {
+                    std::vector<int> c;
+                    for (int i = 32; i < 0x180; ++i)
+                        if (i < 127 || i > 160)
+                            c.push_back(i);
+                    for (int i : {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x201E, 0x2026, 0x20AC, 0xAB, 0xBB})
+                        c.push_back(i);
+                    return c;
+                }();
+                if (textSize != 0 && !file.empty())
+                {
+                    UnloadFont(text);
+                    UnloadFont(small);
+                }
+                text = small = GetFontDefault();
+                if (!file.empty())
+                {
+                    text = LoadFontEx(file.c_str(), large, codes.data(), static_cast<int>(codes.size()));
+                    small = ps2_platform::sdl3() ? text : LoadFontEx(file.c_str(), little, codes.data(), static_cast<int>(codes.size()));
+                    SetTextureFilter(text.texture, TEXTURE_FILTER_BILINEAR);
+                    SetTextureFilter(small.texture, TEXTURE_FILTER_BILINEAR);
+                }
+                textSize = large;
+                smallSize = little;
+            }
+        };
+
+        // ---- the work: one at a time, on its own thread -----------------------------------------------------------------
+        class Work
+        {
+        public:
+            ~Work() { end(); }
+            void start(std::function<std::string(setup_disc::Progress &, setup_work::Parts &)> what)
+            {
+                end();
+                m_progress = std::make_unique<setup_disc::Progress>();
+                m_parts.clear();
+                m_running = true;
+                m_from = now();
+                m_thread = std::thread([this, what = std::move(what)]
+                {
+#if defined(_WIN32)
+                    SetThreadExecutionState(0x80000001ul); // (the PC stays awake meanwhile: ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+#endif
+                    try
+                    {
+                        m_problem = what(*m_progress, m_parts);
+                    }
+                    catch (const std::exception &e)
+                    {
+                        m_problem = e.what();
+                    }
+                    m_running = false;
+                });
+            }
+            bool busy() const { return m_thread.joinable(); }
+            bool running() const { return m_running; }
+            setup_disc::Progress &progress() { return *m_progress; }
+            double seconds() const { return now() - m_from; }
+            // Once it is not running: the problem in the player's language ("" when it went well).
+            std::string finish()
+            {
+                m_thread.join();
+                std::string s = t(m_problem.c_str());
+                for (size_t i = 0; i < m_parts.size(); ++i)
+                    if (const std::string mark = "{" + std::to_string(i) + "}"; s.find(mark) != std::string::npos)
+                        s.replace(s.find(mark), mark.size(), t(m_parts[i]));
+                return s;
+            }
+            bool stopped() const { return m_progress && m_progress->stop; }
+            void end()
+            {
+                if (!m_thread.joinable())
+                    return;
+                m_progress->stop = true;
+                m_thread.join();
+            }
+
+        private:
+            std::thread m_thread;
+            std::unique_ptr<setup_disc::Progress> m_progress;
+            std::atomic<bool> m_running{false};
+            std::string m_problem;
+            setup_work::Parts m_parts;
+            double m_from = 0.0;
+        };
+
+        // ---- the files to choose from (not on a phone, which has its own picker) ------------------------------------------
+        enum class What
+        {
+            Game,
+            Film,
+            Manual
+        };
+
+        struct Entry
+        {
+            enum Kind
+            {
+                File,
+                Folder,
+                Up,
+                This // (the folder shown has the disc's files)
+            } kind = File;
+            fs::path path;
+            std::string name, note;
+            bool right = false; // (the disc this program is made for)
+        };
+
+        bool suits(What what, const fs::path &p)
+        {
+            const std::string e = lower(setup_disc::text(p.extension()));
+            const auto one = [&](std::initializer_list<const char *> list) { return std::any_of(list.begin(), list.end(), [&](const char *x) { return e == x; }); };
+            switch (what)
+            {
+            case What::Game: return e == ".iso";
+            case What::Film: return one({".mp4", ".m4v", ".mov", ".mkv", ".avi", ".wmv", ".pss", ".iso"});
+            default: return one({".pdf", ".jpg", ".jpeg", ".png"});
+            }
+        }
+
+        bool hidden(const fs::path &p)
+        {
+#if defined(_WIN32)
+            const unsigned long a = GetFileAttributesW(p.c_str());
+            // (hidden, the system's, or only in the cloud: looking inside would download it)
+            return a == 0xFFFFFFFFul || (a & (0x2ul | 0x4ul | 0x1000ul | 0x40000ul | 0x400000ul)) != 0ul;
+#else
+            const std::string n = p.filename().string();
+            return !n.empty() && n[0] == '.';
+#endif
+        }
+
+        struct Place
+        {
+            fs::path path;
+            const char *name; // (nullptr: the path)
+            int deep;         // (folders within folders looked in)
+        };
+
+        std::vector<Place> places()
+        {
+            std::vector<Place> list;
+            std::error_code e;
+            const auto add = [&](const fs::path &p, const char *name, int deep)
+            {
+                if (fs::is_directory(p, e))
+                    list.push_back({p, name, deep});
+            };
+            if (const char *only = variable("TF_SETUP_PLACES"))
+            {
+                std::stringstream in(only);
+                for (std::string s; std::getline(in, s, ';');)
+                    add(fs::path(std::u8string(s.begin(), s.end())), nullptr, 1);
+                return list;
+            }
+            const auto home = [&](const fs::path &p)
+            {
+                add(p / "Downloads", "Downloads", 2);
+                add(p / "Desktop", "Desktop", 1);
+                add(p / "Documents", "Documents", 1);
+                add(p / "Videos", "Videos", 1);
+            };
+#if defined(_WIN32)
+            SetErrorMode(1u); // (no "insert a disk" boxes)
+            if (setup_work::underWine())
+            {
+                for (fs::directory_iterator i("Z:\\home", e), last; !e && i != last; i.increment(e))
+                {
+                    home(i->path());
+                    add(i->path(), nullptr, 1);
+                }
+                add("Z:\\run\\media", "Memory card and drives", 4);
+                add("Z:\\", nullptr, 0);
+                return list;
+            }
+            if (const wchar_t *user = _wgetenv(L"USERPROFILE"))
+                home(user);
+            for (int i = 2; i < 26; ++i) // (A: and B: are floppy drives)
+                if (GetLogicalDrives() & (1ul << i))
+                {
+                    const wchar_t root[] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', 0};
+                    if (const unsigned kind = GetDriveTypeW(root); kind > 1u)
+                        add(root, nullptr, kind == 4u ? 0 : 2); // (a network drive is not searched)
+                }
+#else
+            if (const char *user = variable("HOME"))
+            {
+                home(user);
+                add(user, nullptr, 1);
+            }
+            add("/run/media", "Memory card and drives", 4);
+            add("/media", "Memory card and drives", 4);
+            add("/", nullptr, 0);
+#endif
+            return list;
+        }
+
+        // The files that suit found by themselves, a thread's work: the screen shows them as they come.
+        class Search
+        {
+        public:
+            ~Search() { stop(); }
+            void start(What what, const setup_disc::Release &release)
+            {
+                stop();
+                m_stop = false;
+                m_found.clear();
+                m_running = true;
+                m_thread = std::thread([this, what, release] { look(what, release); m_running = false; });
+            }
+            void stop()
+            {
+                m_stop = true;
+                if (m_thread.joinable())
+                    m_thread.join();
+            }
+            bool running() const { return m_running; }
+            std::vector<Entry> found() const
+            {
+                std::lock_guard lock(m_lock);
+                return m_found;
+            }
+
+        private:
+            void add(Entry e)
+            {
+                std::lock_guard lock(m_lock);
+                for (const Entry &x : m_found)
+                    if (x.path == e.path)
+                        return;
+                m_found.insert(e.right ? m_found.begin() : m_found.end(), std::move(e));
+            }
+            void look(What what, const setup_disc::Release &release)
+            {
+                const double until = now() + 10.0;
+                std::deque<Place> left;
+                for (Place &p : places())
+                    left.push_back(p);
+                while (!left.empty() && !m_stop && now() < until)
+                {
+                    const Place p = left.front();
+                    left.pop_front();
+                    std::error_code e;
+                    if (what == What::Game && p.path == p.path.root_path() && fs::is_regular_file(p.path / release.elf, e))
+                        add({Entry::File, p.path, setup_disc::text(p.path), t("Your disc, in the drive"), true});
+                    int seen = 0;
+                    for (fs::directory_iterator i(p.path, fs::directory_options::skip_permission_denied, e), last; !e && i != last && !m_stop && ++seen < 4000; i.increment(e))
+                    {
+                        std::error_code f;
+                        const fs::path &path = i->path();
+                        if (i->is_directory(f))
+                        {
+                            const std::string name = lower(setup_disc::text(path.filename()));
+                            if (p.deep > 0 && name != "windows" && name.rfind("program", 0) != 0 && name != "users" && name[0] != '$' && !hidden(path))
+                                left.push_back({path, nullptr, p.deep - 1});
+                            continue;
+                        }
+                        const std::string x = lower(setup_disc::text(path.extension()));
+                        const bool image = x == ".iso";
+                        if (!suits(what, path) || x == ".jpg" || x == ".jpeg" || x == ".png" || hidden(path))
+                            continue;
+                        const uint64_t size = i->file_size(f);
+                        if (image && size < (300ull << 20))
+                            continue;
+                        Entry entry{Entry::File, path, setup_disc::text(path.filename()), decimal(static_cast<double>(size) / 1e9, 1) + " GB", false};
+                        if (what == What::Manual || (!image && size < 100000000ull))
+                            entry.note = decimal(static_cast<double>(size) / 1e6, 0) + " MB";
+                        if (image)
+                        {
+                            setup_disc::Disc disc;
+                            std::string problem;
+                            if (!disc.open(path, problem))
+                                continue;
+                            entry.right = what == What::Game && disc.find(release.elf) != nullptr;
+                            if (entry.right)
+                                entry.note = std::string("Transformers  ") + release.serial;
+                            else if (what == What::Film && (disc.find("SLUS_206.68") || disc.find("SLES_523.88") || disc.video()))
+                                entry.right = false;
+                            else
+                                continue; // (another game's: found through its folder, if it is wanted)
+                        }
+                        add(std::move(entry));
+                    }
+                }
+            }
+            mutable std::mutex m_lock;
+            std::vector<Entry> m_found;
+            std::atomic<bool> m_stop{false}, m_running{false};
+            std::thread m_thread;
+        };
+
+        std::vector<Entry> listFolder(What what, const fs::path &folder, const setup_disc::Release &release)
+        {
+            std::vector<Entry> folders, files, list;
+            std::error_code e;
+            for (fs::directory_iterator i(folder, fs::directory_options::skip_permission_denied, e), last; !e && i != last; i.increment(e))
+            {
+                std::error_code f;
+                if (hidden(i->path()) && folder != folder.root_path())
+                    continue;
+                const std::string name = setup_disc::text(i->path().filename());
+                if (i->is_directory(f))
+                {
+                    if (name[0] != '$')
+                        folders.push_back({Entry::Folder, i->path(), name, "", false});
+                }
+                else if (suits(what, i->path()))
+                {
+                    const double size = static_cast<double>(i->file_size(f));
+                    files.push_back({Entry::File, i->path(), name, size >= 1e9 ? decimal(size / 1e9, 1) + " GB" : decimal(size / 1e6, 1) + " MB", false});
+                }
+            }
+            const auto order = [](const Entry &a, const Entry &b) { return lower(a.name) < lower(b.name); };
+            std::sort(folders.begin(), folders.end(), order);
+            std::sort(files.begin(), files.end(), order);
+            list.push_back({Entry::Up, folder.parent_path(), t("Back to the folder above"), "", false});
+            if (what == What::Game && fs::is_regular_file(folder / release.elf, e))
+                list.push_back({Entry::This, folder, t("Use this folder: it has the disc's files"), "", true});
+            list.insert(list.end(), files.begin(), files.end());
+            list.insert(list.end(), folders.begin(), folders.end());
+            return list;
+        }
+
+        // ---- the player's hands -----------------------------------------------------------------------------------------
+        struct Hands
+        {
+            bool up = false, down = false, left = false, right = false, ok = false, back = false;
+            Vector2 at{-1.0f, -1.0f}; // (the pointer)
+            bool moved = false, click = false;
+            float roll = 0.0f; // (rows of a list, by the wheel or a finger)
+        };
+
+        enum class Device
+        {
+            Keys,
+            Pad,
+            Pointer
+        };
+
+        class Reader
+        {
+        public:
+            Device device = menu_style::touch() ? Device::Pointer : Device::Keys;
+
+            Hands read(float rowHeight)
+            {
+                Hands h;
+                bool dirs[4] = {IsKeyDown(KEY_UP) || IsKeyDown(KEY_W), IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S), IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A), IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D)};
+                bool ok = IsKeyDown(KEY_ENTER) || IsKeyDown(KEY_KP_ENTER) || IsKeyDown(KEY_SPACE) || IsKeyDown(KEY_X);
+                bool back = IsKeyDown(KEY_ESCAPE) || IsKeyDown(KEY_BACKSPACE) || IsKeyDown(KEY_T) || IsKeyDown(KEY_F1); // (F1: a phone's back)
+                if (dirs[0] || dirs[1] || dirs[2] || dirs[3] || ok || back)
+                    device = Device::Keys;
+                if (IsWindowFocused())
+                    pads(dirs, ok, back);
+                const double t0 = now();
+                bool fire[4] = {};
+                for (int i = 0; i < 4; ++i)
+                {
+                    if (dirs[i] && !m_dirs[i])
+                    {
+                        fire[i] = true;
+                        m_since[i] = m_last[i] = t0;
+                    }
+                    else if (dirs[i] && t0 - m_since[i] >= 0.35 && t0 - m_last[i] >= 0.08)
+                    {
+                        fire[i] = true;
+                        m_last[i] = t0;
+                    }
+                    m_dirs[i] = dirs[i];
+                }
+                h.up = fire[0], h.down = fire[1], h.left = fire[2], h.right = fire[3];
+                h.ok = ok && !m_ok && m_ready;
+                h.back = back && !m_back && m_ready;
+                m_ok = ok, m_back = back;
+                m_ready = m_ready || (!ok && !back); // (what was held when the screen opened is not for it)
+
+                h.at = GetMousePosition();
+                h.moved = std::fabs(h.at.x - m_at.x) + std::fabs(h.at.y - m_at.y) > 1.0f;
+                if (h.moved && m_pointed)
+                    device = Device::Pointer;
+                m_pointed = true;
+                h.roll = -GetMouseWheelMove() * 2.0f;
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                {
+                    device = Device::Pointer;
+                    m_down = h.at;
+                    m_dragged = false;
+                }
+                if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+                {
+                    if (std::fabs(h.at.y - m_down.y) > rowHeight * 0.45f)
+                        m_dragged = true;
+                    if (m_dragged)
+                        h.roll += (m_at.y - h.at.y) / rowHeight;
+                }
+                h.click = IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && !m_dragged;
+                m_at = h.at;
+                return h;
+            }
+
+        private:
+            void pads(bool (&dirs)[4], bool &ok, bool &back)
+            {
+                using namespace ps2x::sonypad;
+                bool d[4] = {}, o = false, b = false;
+                InputState s;
+                if (readHostPad(s))
+                {
+                    const auto stick = [](uint8_t v, bool low) { return low ? v < 0x34 : v > 0xCC; };
+                    d[0] = (s.buttons & kUp) || stick(s.ly, true);
+                    d[1] = (s.buttons & kDown) || stick(s.ly, false);
+                    d[2] = (s.buttons & kLeft) || stick(s.lx, true);
+                    d[3] = (s.buttons & kRight) || stick(s.lx, false);
+                    o = (s.buttons & (kCross | kOptions)) != 0u;
+                    b = (s.buttons & (kTriangle | kCircle)) != 0u;
+                    sony = true;
+                }
+                else if (glfwGamepadsAllowed())
+                {
+                    sony = false;
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        if (!IsGamepadAvailable(i))
+                            continue;
+                        const float x = GetGamepadAxisMovement(i, GAMEPAD_AXIS_LEFT_X), y = GetGamepadAxisMovement(i, GAMEPAD_AXIS_LEFT_Y);
+                        d[0] |= IsGamepadButtonDown(i, GAMEPAD_BUTTON_LEFT_FACE_UP) || y < -0.6f;
+                        d[1] |= IsGamepadButtonDown(i, GAMEPAD_BUTTON_LEFT_FACE_DOWN) || y > 0.6f;
+                        d[2] |= IsGamepadButtonDown(i, GAMEPAD_BUTTON_LEFT_FACE_LEFT) || x < -0.6f;
+                        d[3] |= IsGamepadButtonDown(i, GAMEPAD_BUTTON_LEFT_FACE_RIGHT) || x > 0.6f;
+                        o |= IsGamepadButtonDown(i, GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || IsGamepadButtonDown(i, GAMEPAD_BUTTON_MIDDLE_RIGHT);
+                        b |= IsGamepadButtonDown(i, GAMEPAD_BUTTON_RIGHT_FACE_UP) || IsGamepadButtonDown(i, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
+                    }
+                }
+                if (d[0] || d[1] || d[2] || d[3] || o || b)
+                    device = Device::Pad;
+                for (int i = 0; i < 4; ++i)
+                    dirs[i] = dirs[i] || d[i];
+                ok = ok || o;
+                back = back || b;
+            }
+
+        public:
+            bool sony = false;
+
+        private:
+            bool m_dirs[4] = {}, m_ok = false, m_back = false, m_ready = false, m_pointed = false, m_dragged = false;
+            double m_since[4] = {}, m_last[4] = {};
+            Vector2 m_at{}, m_down{};
+        };
+
+        // ---- the tests' player ------------------------------------------------------------------------------------------
+        struct Script
+        {
+            std::vector<std::string> steps;
+            size_t at = 0;
+            double next = 0.0;
+            std::string shot;
+            bool quit = false;
+
+            Script()
+            {
+                if (const char *s = variable("TF_SETUP_SCRIPT"))
+                {
+                    std::stringstream in(s);
+                    for (std::string x; std::getline(in, x, ',');)
+                        steps.push_back(x);
+                    next = now() + 1.0;
+                }
+            }
+            void play(Hands &h, bool busy)
+            {
+                if (at >= steps.size() || now() < next)
+                    return;
+                const std::string s = steps[at];
+                if (s == "done" && busy)
+                    return;
+                ++at;
+                next = now() + 0.3;
+                std::fprintf(stderr, "[setup] script: %s\n", s.c_str());
+                h.up |= s == "up", h.down |= s == "down", h.left |= s == "left", h.right |= s == "right", h.ok |= s == "ok", h.back |= s == "back";
+                quit = s == "quit";
+                if (s.rfind("wait:", 0) == 0)
+                    next = now() + std::atof(s.c_str() + 5);
+                else if (s.rfind("shot:", 0) == 0)
+                    shot = s.substr(5);
+                else if (float x = 0.0f, y = 0.0f; std::sscanf(s.c_str(), "click:%f:%f", &x, &y) == 2)
+                {
+                    h.at = Vector2{x * static_cast<float>(GetScreenWidth()), y * static_cast<float>(GetScreenHeight())};
+                    h.click = h.moved = true;
+                }
+            }
+        };
+
+        // ---- the screen -------------------------------------------------------------------------------------------------
+        class Screen
+        {
+        public:
+            explicit Screen(const Game &game) : m_game(game) {}
+
+            bool run()
+            {
+                m_art.load();
+                m_row = setup_work::gameThere(m_game) ? (setup_work::filmThere(m_game) ? (setup_work::manualThere(m_game) ? 3 : 2) : 1) : 0;
+                noteFiles();
+                std::fprintf(stderr, "[setup] open: the game's files %s in %s\n", m_there[0] ? "are" : "are not", setup_disc::text(m_game.folder).c_str());
+                for (bool out = false; !out;)
+                {
+                    if (WindowShouldClose())
+                        break;
+                    pad_look::frame();
+                    measure();
+                    Hands h = m_reader.read(m_rowHeight);
+                    m_script.play(h, m_work.busy() || m_search.running());
+                    if (m_script.quit)
+                        break;
+                    out = step(h);
+#if !defined(__ANDROID__)
+                    if (!m_script.shot.empty() && !ps2_platform::sdl3())
+                        shootApart(h);
+#endif
+                    BeginDrawing();
+                    ClearBackground(kBlack);
+                    draw(h);
+                    EndDrawing();
+                    if (!m_script.shot.empty())
+                        shoot(LoadImageFromScreen()); // (SDL3's window: the last picture shown)
+                }
+                m_search.stop();
+                m_work.end();
+                return m_play;
+            }
+
+        private:
+            enum class Page
+            {
+                Main,
+                Files,
+                Language,
+                Working,
+                Message
+            };
+            static constexpr int kRows = 5;
+
+            void noteFiles()
+            {
+                m_there[0] = setup_work::gameThere(m_game);
+                m_there[1] = setup_work::filmThere(m_game);
+                m_there[2] = setup_work::manualThere(m_game);
+            }
+
+            void shoot(Image image)
+            {
+                ExportImage(image, m_script.shot.c_str());
+                UnloadImage(image);
+                m_script.shot.clear();
+            }
+#if !defined(__ANDROID__)
+            // (raylib's window has no pixels to read while it is hidden: drawn once more, into a picture)
+            void shootApart(const Hands &h)
+            {
+                RenderTexture2D target = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
+                BeginTextureMode(target);
+                ClearBackground(kBlack);
+                draw(h);
+                EndTextureMode();
+                Image image = LoadImageFromTexture(target.texture);
+                ImageFlipVertical(&image);
+                shoot(image);
+                UnloadRenderTexture(target);
+            }
+#endif
+
+            void measure()
+            {
+                m_w = static_cast<float>(std::max(1, GetScreenWidth()));
+                m_h = static_cast<float>(std::max(1, GetScreenHeight()));
+                m_u = std::min(m_h, m_w * 0.75f);
+                const bool finger = menu_style::touch();
+                m_text = std::max(12.0f, std::round(m_u * (finger ? 0.038f : 0.033f)));
+                m_small = std::max(10.0f, std::round(m_u * (finger ? 0.032f : 0.027f)));
+                m_rowHeight = m_u * (finger ? 0.088f : 0.072f);
+                m_art.sizes(static_cast<int>(m_text), static_cast<int>(m_small));
+            }
+
+            // ---- what it does ----
+            void choose(What what)
+            {
+                m_what = what;
+#if defined(__ANDROID__)
+                androidPickFile();
+                m_picking = true;
+#else
+                m_page = Page::Files;
+                m_folder.clear();
+                m_first = 0.0f;
+                m_file = 0;
+                m_touched = false;
+                m_search.start(what, m_game.release);
+                m_places = places();
+#endif
+            }
+
+            void chosen(setup_work::Chosen from)
+            {
+                m_search.stop();
+                std::fprintf(stderr, "[setup] chosen: %s\n", from.address.empty() ? setup_disc::text(from.path).c_str() : from.address.c_str());
+                m_from = std::move(from);
+                if (m_what == What::Manual)
+                {
+                    m_page = Page::Language;
+                    m_tongue = static_cast<int>(language::current()) - 1;
+                    return;
+                }
+                begin();
+            }
+
+            void begin()
+            {
+                static const char *const codes[] = {"en", "fr", "es", "de", "it"};
+                m_page = Page::Working;
+                m_status.clear();
+                m_work.start([game = m_game, from = m_from, what = m_what, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
+                             { return what == What::Game   ? setup_work::installGame(game, from, p, parts)
+                                      : what == What::Film ? setup_work::addFilm(game, from, p, parts)
+                                                           : setup_work::addManual(game, from, code, p, parts); });
+            }
+
+            void finished()
+            {
+                const bool stopped = m_work.stopped();
+                const std::string problem = m_work.finish();
+                noteFiles();
+                std::fprintf(stderr, "[setup] %s: %s\n", m_what == What::Game ? "the game" : m_what == What::Film ? "the film" : "the manual", problem.empty() ? "done" : problem.c_str());
+                m_page = Page::Main;
+                m_good = problem.empty();
+                if (problem.empty())
+                {
+                    m_status = m_what == What::Game ? t("The game is installed. You can add the making of and the manual now, later from F1 > About, or not at all.")
+                               : m_what == What::Film ? t("The film is there: the main menu has a new row.")
+                                                      : t("The manual is there: the main menu has a new row.");
+                    m_row = m_what == What::Game ? 3 : m_row;
+                }
+                else if (stopped)
+                    m_status = m_what == What::Game ? t("Stopped. What is copied already is kept: choosing the same disc goes on from there.") : t("Stopped.");
+                else
+                {
+                    m_message = problem;
+                    m_page = Page::Message;
+                }
+            }
+
+            bool enabled(int row) const { return row == 0 || row == 4 || m_there[0]; }
+
+            // True: the screen is left.
+            bool step(Hands &h)
+            {
+                if (m_page == Page::Working && !m_work.running())
+                    finished();
+#if defined(__ANDROID__)
+                if (std::string address; m_picking && androidPicked(address))
+                {
+                    m_picking = false;
+                    if (!address.empty())
+                        chosen({{}, address});
+                }
+                if (m_picking)
+                    return false;
+#endif
+                if (m_backArea.width > 0.0f && h.click && CheckCollisionPointRec(h.at, m_backArea))
+                {
+                    h.back = true;
+                    h.click = false;
+                }
+                switch (m_page)
+                {
+                case Page::Main: return stepMain(h);
+                case Page::Files: stepFiles(h); break;
+                case Page::Language:
+                    move(m_tongue, 5, h, m_rowAreas);
+                    if (h.back)
+                        m_page = Page::Main;
+                    else if (h.ok)
+                        begin();
+                    break;
+                case Page::Working:
+                    if (h.back)
+                        m_work.progress().stop = true;
+                    break;
+                case Page::Message:
+                    if (h.ok || h.back || h.click)
+                        m_page = Page::Main;
+                    break;
+                }
+                return false;
+            }
+
+            // Up and down over `count` rows, or the pointer over their places; a click is OK.
+            void move(int &row, int count, Hands &h, const std::vector<Rectangle> &areas, const std::function<bool(int)> &can = nullptr)
+            {
+                const int by = h.down ? 1 : h.up ? -1 : 0;
+                for (int k = 1; by != 0 && k <= count; ++k)
+                    if (const int n = ((row + by * k) % count + count) % count; !can || can(n))
+                    {
+                        row = n;
+                        break;
+                    }
+                if (h.moved || h.click)
+                {
+                    bool on = false;
+                    for (size_t i = 0; i < areas.size() && static_cast<int>(i) < count; ++i)
+                        if (CheckCollisionPointRec(h.at, areas[i]) && (!can || can(static_cast<int>(i))))
+                        {
+                            row = static_cast<int>(i);
+                            on = true;
+                        }
+                    if (h.click && on)
+                        h.ok = true;
+                }
+                if (h.up || h.down || h.ok)
+                    m_since = now();
+            }
+
+            bool stepMain(Hands &h)
+            {
+                const int before = m_row;
+                move(m_row, kRows, h, m_rowAreas, [this](int r) { return enabled(r); });
+                if (m_row != before)
+                    m_status.clear();
+                if (!h.ok)
+                    return false;
+                switch (m_row)
+                {
+                case 0: choose(What::Game); return false;
+                case 1: choose(What::Film); return false;
+                case 2: choose(What::Manual); return false;
+                case 3: m_play = true; return true;
+                default: return true;
+                }
+            }
+
+            // The list shown: at the start what was found and the places to look in; in a folder what it has.
+            std::vector<Entry> entries()
+            {
+                if (!m_folder.empty())
+                    return m_list;
+                std::vector<Entry> list = m_search.found();
+                for (const Place &p : m_places)
+                    list.push_back({Entry::Folder, p.path, p.name ? t(p.name) : setup_disc::text(p.path), "", false});
+                return list;
+            }
+
+            void stepFiles(Hands &h)
+            {
+                const std::vector<Entry> list = entries();
+                const int count = static_cast<int>(list.size());
+                if (h.back)
+                {
+                    if (m_folder.empty())
+                    {
+                        m_search.stop();
+                        m_page = Page::Main;
+                    }
+                    else
+                        up();
+                    return;
+                }
+                if (count == 0)
+                    return;
+                m_touched = m_touched || h.up || h.down;
+                if (!m_touched)
+                    m_file = 0; // (the best one found goes first)
+                m_file = std::clamp(m_file, 0, count - 1);
+                if (h.down || h.up)
+                    m_file = std::clamp(m_file + (h.down ? 1 : -1), 0, count - 1);
+                if (h.left || h.right)
+                    m_file = std::clamp(m_file + (h.right ? m_visible : -m_visible), 0, count - 1);
+                if (h.moved || h.click)
+                    for (size_t i = 0; i < m_rowAreas.size(); ++i)
+                        if (CheckCollisionPointRec(h.at, m_rowAreas[i]) && m_rowFirst + static_cast<int>(i) < count)
+                        {
+                            m_file = m_rowFirst + static_cast<int>(i);
+                            m_touched = true;
+                            h.ok = h.ok || h.click;
+                        }
+                m_first += h.roll;
+                if (h.up || h.down || h.left || h.right)
+                    m_first = std::clamp(m_first, static_cast<float>(m_file - m_visible + 1), static_cast<float>(m_file));
+                m_first = std::clamp(m_first, 0.0f, static_cast<float>(std::max(0, count - m_visible)));
+                if (!h.ok)
+                    return;
+                const Entry e = list[static_cast<size_t>(m_file)];
+                if (e.kind == Entry::Up)
+                    up();
+                else if (e.kind == Entry::Folder)
+                    enter(e.path);
+                else
+                    chosen({e.path, {}});
+            }
+
+            void enter(const fs::path &folder)
+            {
+                m_folder = folder;
+                m_list = listFolder(m_what, folder, m_game.release);
+                m_file = m_list.size() > 1 ? 1 : 0;
+                m_first = 0.0f;
+                m_touched = true;
+            }
+
+            void up()
+            {
+                const fs::path from = m_folder;
+                const bool top = std::any_of(m_places.begin(), m_places.end(), [&](const Place &p) { return p.path == from; }) || from == from.root_path() || from.parent_path().empty();
+                if (top)
+                {
+                    m_folder.clear();
+                    m_first = 0.0f;
+                }
+                else
+                    enter(from.parent_path());
+                // (the focus on the folder just left)
+                const std::vector<Entry> list = entries();
+                for (size_t i = 0; i < list.size(); ++i)
+                    if (list[i].path == from && list[i].kind == Entry::Folder)
+                        m_file = static_cast<int>(i);
+                m_first = std::max(0.0f, static_cast<float>(m_file - m_visible / 2));
+            }
+
+            // ---- how it is drawn ----
+            float width(const Font &f, const std::string &s, float size) const { return MeasureTextEx(f, s.c_str(), size, 0.0f).x; }
+            const Font &fontFor(float size) const { return size <= m_small ? m_art.small : m_art.text; }
+            void write(const std::string &s, float x, float y, float size, Color c, float align = 0.0f) const
+            {
+                const Font &f = fontFor(size);
+                x -= align == 0.0f ? 0.0f : width(f, s, size) * align;
+                const float d = std::max(1.0f, size * 0.06f);
+                DrawTextEx(f, s.c_str(), Vector2{std::round(x + d), std::round(y + d)}, size, 0.0f, shade(kBlack, 0.6f * static_cast<float>(c.a) / 255.0f));
+                DrawTextEx(f, s.c_str(), Vector2{std::round(x), std::round(y)}, size, 0.0f, c);
+            }
+            // Broken at its spaces into lines of `most` pixels.
+            std::vector<std::string> lines(const std::string &s, float size, float most) const
+            {
+                std::vector<std::string> out{""};
+                std::stringstream in(s);
+                for (std::string word; in >> word;)
+                {
+                    const std::string longer = out.back().empty() ? word : out.back() + " " + word;
+                    if (!out.back().empty() && width(fontFor(size), longer, size) > most)
+                        out.push_back(word);
+                    else
+                        out.back() = longer;
+                }
+                return out;
+            }
+            // Shortened in its middle to `most` pixels.
+            std::string fitting(const std::string &s, float size, float most) const
+            {
+                if (width(fontFor(size), s, size) <= most)
+                    return s;
+                std::vector<std::string> letters;
+                for (const char *p = s.c_str(); *p;)
+                {
+                    const char *from = p;
+                    nextLetter(p);
+                    letters.emplace_back(from, p);
+                }
+                while (letters.size() > 4)
+                {
+                    letters.erase(letters.begin() + static_cast<std::ptrdiff_t>(letters.size() / 2));
+                    std::string half;
+                    for (size_t i = 0; i < letters.size(); ++i)
+                        half += (i == letters.size() / 2 ? "..." : "") + letters[i];
+                    if (width(fontFor(size), half, size) <= most)
+                        return half;
+                }
+                return s;
+            }
+
+            // The game's menu letters: capitals `high` pixels tall. Its width; drawn when `c` has a colour.
+            float title(const std::string &s, float x, float y, float high, Color c, float align = 0.0f) const
+            {
+                if (!m_art.letters.there())
+                {
+                    const float size = high * 1.35f;
+                    if (c.a)
+                        write(s, x, y - high * 0.2f, size, c, align);
+                    return width(fontFor(size), s, size);
+                }
+                const float k = high / (20.0f * m_art.times);
+                float total = 0.0f;
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    float at = x - total * align;
+                    for (const char *p = s.c_str(); *p;)
+                    {
+                        const auto g = m_art.glyphs.find(nextLetter(p));
+                        if (g == m_art.glyphs.end())
+                            continue;
+                        const Rectangle &r = g->second.from;
+                        if (pass == 1)
+                            m_art.letters.draw(r, Rectangle{at, y - g->second.above * k * m_art.times, r.width * k, r.height * k}, c);
+                        at += (r.width + 1.2f * m_art.times) * k;
+                        if (pass == 0)
+                            total = at - x;
+                    }
+                    if (!c.a)
+                        break;
+                }
+                return total;
+            }
+
+            void check(float x, float y, float size, Color c) const
+            {
+                const float thick = std::max(2.0f, size * 0.16f);
+                DrawLineEx(Vector2{x, y + size * 0.52f}, Vector2{x + size * 0.36f, y + size * 0.86f}, thick, c);
+                DrawLineEx(Vector2{x + size * 0.32f, y + size * 0.86f}, Vector2{x + size * 0.95f, y + size * 0.14f}, thick, c);
+            }
+
+            void drawBack(bool menu)
+            {
+                m_art.film.advance();
+                const Picture &film = m_art.film.picture();
+                if (film.there())
+                {
+                    // (all of the window, what is over cut off)
+                    const float k = std::max(m_w / static_cast<float>(film.texture.width), m_h / static_cast<float>(film.texture.height));
+                    const float w = static_cast<float>(film.texture.width) * k, h = static_cast<float>(film.texture.height) * k;
+                    film.draw(Rectangle{(m_w - w) / 2.0f, (m_h - h) / 2.0f, w, h}, Color{222, 230, 255, 255});
+                }
+                else
+                    DrawRectangleRec(Rectangle{0.0f, 0.0f, m_w, m_h}, Color{14, 20, 52, 255});
+                // Optimus as the game's menu has him: over what moves, a little see-through, his eyes a third of the way down
+                // (his shoulders fade to the sides, for the films: tools/setup_screen).
+                const float side = std::max(m_w * 1.02f, m_h * 1.36f), x = m_w * 0.5f - side * 0.487f, y = m_h * 0.33f - side * 0.378f;
+                m_art.optimus.draw(Rectangle{x, y, side, side}, Color{146, 170, 255, static_cast<unsigned char>(menu ? 214 : 120)});
+                if (m_art.eyes.there())
+                {
+                    const float beat = 0.72f + 0.28f * std::sin(static_cast<float>(std::fmod(now(), 1000.0)) * 1.7f);
+                    const float w = side * static_cast<float>(m_art.eyes.texture.width) / 1024.0f, h = side * static_cast<float>(m_art.eyes.texture.height) / 1024.0f;
+                    m_art.eyes.draw(Rectangle{x + side * 0.487f - w / 2.0f, y + side * 0.378f - h / 2.0f, w, h}, shade(Color{186, 220, 255, 255}, beat * (menu ? 0.95f : 0.5f)));
+                }
+                // (from the middle of its first row: past it the other end's would come in, a line across the picture)
+                m_art.dark.draw(Rectangle{0.0f, 0.5f, 1.0f, 63.0f}, Rectangle{0.0f, m_h * 0.36f, m_w, m_h * 0.64f + 1.0f}, shade(kWhite, 0.94f));
+                if (!menu)
+                    DrawRectangleRec(Rectangle{0.0f, 0.0f, m_w, m_h}, Color{4, 7, 22, 150});
+            }
+
+            // A button of the pad in hand with what it does; its width.
+            float prompt(const std::string &what, int button, float x, float y, Color c) const
+            {
+                const float size = m_text;
+                float at = x;
+                const char *set = m_reader.device == Device::Keys ? nullptr : "ps";
+                if (m_reader.device == Device::Pad && !m_reader.sony)
+                    switch (pad_look::look())
+                    {
+                    case pad_look::Look::PlayStation: break;
+                    case pad_look::Look::Nintendo: set = "switch"; break;
+                    case pad_look::Look::Steam: set = "steam"; break;
+                    default: set = "xbox"; break;
+                    }
+                const auto found = set ? std::find(m_art.sets.begin(), m_art.sets.end(), set) : m_art.sets.end();
+                if (m_reader.device == Device::Pointer) // (a finger or the mouse: the word itself is the button)
+                    ;
+                else if (m_art.buttons.there() && found != m_art.sets.end())
+                {
+                    const float s = m_art.button, side = size * 1.35f;
+                    if (c.a)
+                        m_art.buttons.draw(Rectangle{s * static_cast<float>(button), s * static_cast<float>(found - m_art.sets.begin()), s, s},
+                                           Rectangle{at, y + (size - side) / 2.0f, side, side}, shade(kWhite, static_cast<float>(c.a) / 255.0f));
+                    at += side + size * 0.35f;
+                }
+                else
+                {
+                    const std::string key = button == 1 ? t("ENTER") : t("ESC");
+                    const float w = width(m_art.small, key, m_small);
+                    if (c.a)
+                    {
+                        DrawRectangleRounded(Rectangle{at, y - size * 0.12f, w + size * 0.7f, size * 1.28f}, 0.35f, 6, Color{16, 20, 34, 230});
+                        DrawRectangleRoundedLinesEx(Rectangle{at, y - size * 0.12f, w + size * 0.7f, size * 1.28f}, 0.35f, 6, std::max(1.0f, size * 0.06f), shade(kSoft, 0.7f));
+                        write(key, at + size * 0.35f, y + (size - m_small) / 2.0f, m_small, kWhite);
+                    }
+                    at += w + size * 1.05f;
+                }
+                if (c.a)
+                    write(what, at, y, size, c);
+                return at - x + width(m_art.text, what, size);
+            }
+
+            // The line at the bottom: what the buttons do here.
+            void drawPrompts(const char *ok, const char *back)
+            {
+                const float y = m_h - m_u * 0.062f, gap = m_text * 1.6f;
+                const std::string a = ok ? t(ok) : "", b = back ? t(back) : "";
+                const bool hand = m_reader.device == Device::Pointer;
+                const Color none{0, 0, 0, 0};
+                const float wa = ok && !hand ? prompt(a, 1, 0.0f, y, none) : 0.0f, wb = back ? prompt(b, 0, 0.0f, y, none) : 0.0f;
+                float x = (m_w - wa - wb - (wa > 0.0f && wb > 0.0f ? gap : 0.0f)) / 2.0f;
+                if (wa > 0.0f)
+                {
+                    prompt(a, 1, x, y, kWhite);
+                    x += wa + gap;
+                }
+                m_backArea = {};
+                if (wb > 0.0f)
+                {
+                    m_backArea = Rectangle{x - m_text, y - m_text * 0.7f, wb + m_text * 2.0f, m_text * 2.4f};
+                    if (hand)
+                    {
+                        DrawRectangleRounded(m_backArea, 0.4f, 8, Color{20, 28, 66, 200});
+                        DrawRectangleRoundedLinesEx(m_backArea, 0.4f, 8, std::max(1.0f, m_text * 0.07f), shade(kLine, 0.7f));
+                    }
+                    prompt(b, 0, x, y, kWhite);
+                }
+            }
+
+            void drawHead(const char *what)
+            {
+                const float x = m_w * 0.035f, y = m_h * 0.04f, high = m_u * 0.085f;
+                float below = y;
+                if (m_art.logo.there())
+                {
+                    const float w = high * static_cast<float>(m_art.logo.texture.width) / static_cast<float>(m_art.logo.texture.height);
+                    m_art.logo.draw(Rectangle{x, y, w, high}, kWhite);
+                    below += high * 1.12f;
+                }
+                title(t(what), x + m_u * 0.008f, below, m_u * 0.02f, kSoft);
+                const std::string edition = updates::edition();
+                std::string line = edition.empty() ? updates::versionText() : std::string(t("Version")) + " " + edition;
+                write(line, m_w - x, y, m_small, kSoft, 1.0f);
+#if defined(__ANDROID__)
+                static const std::string gpu = gpuReport();
+                float gy = y + m_small * 1.35f;
+                for (const std::string &l : lines(gpu, m_small, m_w * 0.4f))
+                {
+                    write(l, m_w - x, gy, m_small, shade(kSoft, 0.8f), 1.0f);
+                    gy += m_small * 1.25f;
+                }
+#endif
+            }
+
+            void rowText(int row, std::string &name, std::string &hint) const
+            {
+                switch (row)
+                {
+                case 0:
+                    name = m_there[0] ? t("GAME INSTALLED") : t("INSTALL THE GAME");
+#if defined(__ANDROID__)
+                    hint = m_there[0] ? t("Choosing the disc again copies whatever is missing.")
+                                      : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The zip made for the Steam Deck will do too.", {m_game.release.serial});
+#else
+                    hint = m_there[0] ? t("Choosing the disc again copies whatever is missing.")
+                                      : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The disc itself in a drive will do too.", {m_game.release.serial});
+#endif
+                    break;
+                case 1:
+                    name = t("MAKING OF");
+                    hint = !m_there[0] ? t("Install the game first.") : m_there[1] ? t("The film is there. Choosing another one replaces it.")
+                                                                                   : t("Optional: the film of how the game was made, for the main menu. An MP4, or the image (.iso) of the Director's Cut disc.");
+                    break;
+                case 2:
+                    name = t("MANUAL");
+                    hint = !m_there[0] ? t("Install the game first.") : m_there[2] ? t("The manual is there. You can add it in another language, or replace it.")
+                                                                                   : t("Optional: the game's printed manual, for the main menu. A PDF.");
+                    break;
+                case 3:
+                    name = t("PLAY");
+                    hint = m_there[0] ? t("Start the game.") : t("Install the game first.");
+                    break;
+                default:
+                    name = t("QUIT");
+                    hint = t("Close the program. What is installed stays.");
+                    break;
+                }
+            }
+
+            Color rowColour(bool on, bool can) const
+            {
+                if (!can)
+                    return shade(kRow, 0.42f);
+                if (!on)
+                    return kRow;
+                const float beat = 0.5f + 0.5f * std::cos(static_cast<float>(now() - m_since) * 4.4f);
+                return Color{static_cast<unsigned char>(196 + 59 * beat), static_cast<unsigned char>(208 + 47 * beat), 255, 255};
+            }
+
+            void drawMain()
+            {
+                drawHead("SETUP");
+                // (the rows as low as the longest of the texts under them leaves)
+                const float wide = std::min(m_w * 0.92f, m_u * 1.5f);
+                size_t most = lines(m_status, m_text, wide).size();
+                for (int i = 0; i < kRows; ++i)
+                {
+                    std::string name, hint;
+                    rowText(i, name, hint);
+                    most = std::max(most, lines(hint, m_text, wide).size());
+                }
+                const float high = m_u * 0.034f, bottom = m_h - m_u * 0.1f - m_text * 1.28f * static_cast<float>(std::max<size_t>(most, 2u)) - m_u * 0.02f, top = bottom - m_rowHeight * kRows;
+                m_rowAreas.clear();
+                for (int i = 0; i < kRows; ++i)
+                {
+                    std::string name, hint;
+                    rowText(i, name, hint);
+                    const float y = top + m_rowHeight * static_cast<float>(i) + (m_rowHeight - high) / 2.0f;
+                    const bool on = i == m_row, can = enabled(i);
+                    const float w = title(name, 0.0f, 0.0f, high, Color{});
+                    title(name, m_w / 2.0f + high * 0.09f, y + high * 0.09f, high, shade(kBlack, 0.55f), 0.5f);
+                    title(name, m_w / 2.0f, y, high, rowColour(on, can), 0.5f);
+                    if (i < 3 && m_there[i])
+                        check(m_w / 2.0f + w / 2.0f + high * 0.7f, y - high * 0.02f, high, kGood);
+                    else if ((i == 1 || i == 2) && can)
+                        write(t("optional"), m_w / 2.0f + w / 2.0f + high * 0.6f, y + (high - m_small) / 2.0f, m_small, shade(kSoft, 0.8f));
+                    m_rowAreas.push_back(Rectangle{m_w * 0.5f - m_u * 0.6f, y - (m_rowHeight - high) / 2.0f, m_u * 1.2f, m_rowHeight});
+                }
+                std::string name, hint;
+                rowText(m_row, name, hint);
+                float y = bottom + m_u * 0.02f;
+                for (const std::string &l : lines(m_status.empty() ? hint : m_status, m_text, wide))
+                {
+                    write(l, m_w / 2.0f, y, m_text, m_status.empty() ? kSoft : m_good ? kGood : kWhite, 0.5f);
+                    y += m_text * 1.28f;
+                }
+                drawPrompts("Select", nullptr);
+            }
+
+            Rectangle drawPanel(const std::string &name, float share)
+            {
+                const float w = std::min(m_w * 0.94f, m_u * 1.62f), top = m_h * 0.5f - m_h * share * 0.5f, h = m_h * share;
+                const Rectangle r{(m_w - w) / 2.0f, top, w, h};
+                DrawRectangleRec(r, Color{6, 10, 32, 190});
+                DrawRectangleRec(Rectangle{r.x, r.y, r.width, std::max(1.0f, m_u * 0.003f)}, kLine);
+                DrawRectangleRec(Rectangle{r.x, r.y + r.height, r.width, std::max(1.0f, m_u * 0.003f)}, shade(kLine, 0.5f));
+                title(name, r.x + m_u * 0.03f, r.y + m_u * 0.034f, m_u * 0.03f, kWhite);
+                return Rectangle{r.x + m_u * 0.03f, r.y + m_u * 0.1f, r.width - m_u * 0.06f, r.height - m_u * 0.12f};
+            }
+
+            void icon(const Entry &e, float x, float y, float s, Color c) const
+            {
+                if (e.kind == Entry::File && lower(setup_disc::text(e.path.extension())) != ".iso" && e.path != e.path.root_path())
+                {
+                    DrawRectangleRounded(Rectangle{x + s * 0.18f, y + s * 0.05f, s * 0.64f, s * 0.9f}, 0.15f, 4, c);
+                    for (int i = 0; i < 3; ++i)
+                        DrawRectangleRec(Rectangle{x + s * 0.3f, y + s * (0.28f + 0.18f * static_cast<float>(i)), s * 0.4f, s * 0.07f}, Color{8, 12, 36, 255});
+                }
+                else if (e.kind == Entry::File)
+                {
+                    DrawCircleV(Vector2{x + s * 0.5f, y + s * 0.5f}, s * 0.46f, c);
+                    DrawCircleV(Vector2{x + s * 0.5f, y + s * 0.5f}, s * 0.14f, Color{8, 12, 36, 255});
+                }
+                else if (e.kind == Entry::Up)
+                {
+                    DrawTriangle(Vector2{x + s * 0.5f, y + s * 0.15f}, Vector2{x + s * 0.15f, y + s * 0.6f}, Vector2{x + s * 0.85f, y + s * 0.6f}, c);
+                    DrawRectangleRec(Rectangle{x + s * 0.38f, y + s * 0.55f, s * 0.24f, s * 0.32f}, c);
+                }
+                else
+                {
+                    DrawRectangleRounded(Rectangle{x + s * 0.05f, y + s * 0.14f, s * 0.42f, s * 0.3f}, 0.3f, 4, c);
+                    DrawRectangleRounded(Rectangle{x + s * 0.05f, y + s * 0.26f, s * 0.9f, s * 0.6f}, 0.15f, 4, c);
+                }
+            }
+
+            void drawFiles()
+            {
+                const std::vector<Entry> list = entries();
+                const Rectangle r = drawPanel(m_what == What::Game ? t("CHOOSE THE DISC'S IMAGE") : m_what == What::Film ? t("CHOOSE THE FILM") : t("CHOOSE THE MANUAL"), 0.78f);
+                const int found = m_folder.empty() ? static_cast<int>(m_search.found().size()) : 0;
+                std::string where = !m_folder.empty()    ? setup_disc::text(m_folder)
+                                    : m_search.running() ? t("Looking in this computer's folders...")
+                                    : found == 0         ? t("Nothing was found by itself: open the folder where you have it.")
+                                                         : t("Choose one of these, or open the folder where you have it.");
+                write(fitting(where, m_small, r.width), r.x, r.y - m_u * 0.022f, m_small, kSoft);
+                const float top = r.y + m_u * 0.03f, high = std::max(m_rowHeight * 0.82f, m_text * 1.7f);
+                m_visible = std::max(1, static_cast<int>((r.y + r.height - top) / high));
+                const int count = static_cast<int>(list.size());
+                m_rowFirst = static_cast<int>(std::lround(std::clamp(m_first, 0.0f, static_cast<float>(std::max(0, count - m_visible)))));
+                m_rowAreas.clear();
+                for (int i = m_rowFirst; i < std::min(count, m_rowFirst + m_visible); ++i)
+                {
+                    const Entry &e = list[static_cast<size_t>(i)];
+                    const Rectangle row{r.x, top + high * static_cast<float>(i - m_rowFirst), r.width - m_u * 0.02f, high};
+                    m_rowAreas.push_back(row);
+                    const bool on = i == m_file;
+                    if (on)
+                        DrawRectangleRounded(Rectangle{row.x, row.y + 1.0f, row.width, row.height - 2.0f}, 0.25f, 6, Color{70, 96, 220, 130});
+                    const Color c = on ? kWhite : e.right ? kGood : kSoft;
+                    const float y = row.y + (high - m_text) / 2.0f, s = m_text * 1.15f;
+                    icon(e, row.x + m_u * 0.012f, row.y + (high - s) / 2.0f, s, e.right ? kGood : e.kind == Entry::File ? kSoft : kRow);
+                    const float note = e.note.empty() ? 0.0f : width(m_art.small, e.note, m_small) + m_u * 0.03f;
+                    write(fitting(e.name, m_text, row.width - note - s - m_u * 0.05f), row.x + s + m_u * 0.03f, y, m_text, c);
+                    if (!e.note.empty())
+                        write(e.note, row.x + row.width - m_u * 0.012f, row.y + (high - m_small) / 2.0f, m_small, e.right ? kGood : shade(kSoft, 0.85f), 1.0f);
+                }
+                if (count > m_visible) // (where in the list)
+                {
+                    const float all = high * static_cast<float>(m_visible), bar = all * static_cast<float>(m_visible) / static_cast<float>(count);
+                    DrawRectangleRec(Rectangle{r.x + r.width - m_u * 0.008f, top, m_u * 0.006f, all}, shade(kLine, 0.2f));
+                    DrawRectangleRec(Rectangle{r.x + r.width - m_u * 0.008f, top + (all - bar) * static_cast<float>(m_rowFirst) / static_cast<float>(count - m_visible), m_u * 0.006f, bar}, kLine);
+                }
+                drawPrompts("Select", "Back");
+            }
+
+            void drawLanguage()
+            {
+                static const char *const names[] = {"English", "Français", "Español", "Deutsch", "Italiano"};
+                const Rectangle r = drawPanel(t("THE MANUAL'S LANGUAGE"), 0.62f);
+                const float high = std::min(m_rowHeight, (r.height - m_u * 0.02f) / 5.0f);
+                m_rowAreas.clear();
+                for (int i = 0; i < 5; ++i)
+                {
+                    const Rectangle row{r.x, r.y + high * static_cast<float>(i), r.width, high};
+                    m_rowAreas.push_back(row);
+                    if (i == m_tongue)
+                        DrawRectangleRounded(Rectangle{row.x, row.y + 1.0f, row.width, row.height - 2.0f}, 0.25f, 6, Color{70, 96, 220, 130});
+                    write(names[i], m_w / 2.0f, row.y + (high - m_text) / 2.0f, m_text, i == m_tongue ? kWhite : kSoft, 0.5f);
+                }
+                drawPrompts("Select", "Back");
+            }
+
+            void drawWorking()
+            {
+                const Rectangle r = drawPanel(m_what == What::Game ? t("INSTALLING THE GAME") : m_what == What::Film ? t("ADDING THE MAKING OF") : t("ADDING THE MANUAL"), 0.46f);
+                const setup_disc::Progress &p = m_work.progress();
+                const double done = static_cast<double>(p.done.load()), total = static_cast<double>(p.total.load());
+                const float share = total > 0.0 ? static_cast<float>(std::clamp(done / total, 0.0, 1.0)) : 0.0f;
+                const float y = r.y + r.height * 0.34f, high = m_u * 0.024f;
+                DrawRectangleRec(Rectangle{r.x, y, r.width, high}, Color{24, 34, 84, 230});
+                if (total > 0.0)
+                    DrawRectangleRec(Rectangle{r.x, y, r.width * share, high}, kLine);
+                else
+                {
+                    const float w = r.width * 0.2f, at = static_cast<float>(std::fmod(now() * 0.45, 1.0)) * (r.width + w) - w;
+                    const float x0 = std::max(0.0f, at), x1 = std::min(r.width, at + w);
+                    DrawRectangleRec(Rectangle{r.x + x0, y, std::max(0.0f, x1 - x0), high}, kLine);
+                }
+                std::string line, rest;
+                if (m_work.stopped())
+                    line = t("Stopping...");
+                else if (m_what == What::Game)
+                {
+                    if (done <= 0.0)
+                        line = t("Checking the disc...");
+                    else
+                    {
+                        line = menu_text::fill("{0} of {1} GB", {decimal(done / 1e9, 1), decimal(total / 1e9, 1)});
+                        if (m_work.seconds() > 4.0 && share > 0.01f && share < 1.0f)
+                        {
+                            const double left = m_work.seconds() / share * (1.0 - share);
+                            rest = left < 90.0 ? t("Less than two minutes left") : menu_text::fill("About {0} minutes left", {std::to_string(static_cast<int>(left / 60.0 + 0.7))});
+                        }
+                    }
+                }
+                else if (total > 0.0)
+                    line = std::to_string(static_cast<int>(share * 100.0f)) + " %";
+                else
+                    line = m_what == What::Manual && done > 0.0 ? menu_text::fill("Page {0}", {std::to_string(static_cast<int>(done))}) : std::string(t("Getting ready..."));
+                write(line, r.x, y - m_text * 1.7f, m_text, kWhite);
+                write(rest, r.x + r.width, y - m_text * 1.7f, m_text, kSoft, 1.0f);
+                if (const std::string file = p.file(); !file.empty() && !m_work.stopped())
+                    write(fitting(file, m_small, r.width), r.x, y + high + m_small * 0.7f, m_small, shade(kSoft, 0.8f));
+                float ty = r.y + r.height - m_small * 2.7f;
+                for (const std::string &l : lines(m_what == What::Game ? t("The disc's files are only copied from it: nothing in it changes.") : m_what == What::Film ? t("The film is made into the game's own format: it takes some minutes.") : t("Each page is made into a picture."), m_small, r.width))
+                {
+                    write(l, r.x, ty, m_small, kSoft);
+                    ty += m_small * 1.25f;
+                }
+                drawPrompts(nullptr, m_work.stopped() ? nullptr : "Cancel");
+            }
+
+            void drawMessage()
+            {
+                const Rectangle r = drawPanel(t("IT COULD NOT BE DONE"), 0.46f);
+                float y = r.y + m_u * 0.02f;
+                for (const std::string &l : lines(m_message, m_text, r.width))
+                {
+                    write(l, r.x, y, m_text, kWhite);
+                    y += m_text * 1.35f;
+                }
+                drawPrompts("Go on", m_reader.device == Device::Pointer ? "Go on" : nullptr);
+            }
+
+            void draw(const Hands &)
+            {
+                drawBack(m_page == Page::Main);
+                switch (m_page)
+                {
+                case Page::Main: drawMain(); break;
+                case Page::Files: drawFiles(); break;
+                case Page::Language: drawLanguage(); break;
+                case Page::Working: drawWorking(); break;
+                case Page::Message: drawMessage(); break;
+                }
+            }
+
+            const Game m_game;
+            Art m_art;
+            Reader m_reader;
+            Script m_script;
+            Work m_work;
+            Search m_search;
+            Page m_page = Page::Main;
+            What m_what = What::Game;
+            setup_work::Chosen m_from;
+            bool m_there[3] = {}, m_play = false, m_good = false, m_touched = false;
+            int m_row = 0, m_file = 0, m_tongue = 0, m_visible = 1, m_rowFirst = 0;
+            float m_first = 0.0f;
+            double m_since = 0.0;
+            std::string m_status, m_message;
+            fs::path m_folder; // (empty: what was found and the places)
+            std::vector<Entry> m_list;
+            std::vector<Place> m_places;
+            std::vector<Rectangle> m_rowAreas;
+            Rectangle m_backArea{};
+            float m_w = 1.0f, m_h = 1.0f, m_u = 1.0f, m_text = 12.0f, m_small = 10.0f, m_rowHeight = 1.0f;
+#if defined(__ANDROID__)
+            bool m_picking = false;
+#endif
+        };
+
+        // A window as the game's own would be: PS2X_WINDOW, the monitor asked for, full screen where the mode has it.
+        void openWindow()
+        {
+            const bool unseen = variable("PS2X_WINDOW_HIDDEN") && *variable("PS2X_WINDOW_HIDDEN") == '1';
+            const char *monitorAsked = variable("PS2X_MONITOR") ? variable("PS2X_MONITOR") : variable("TF_MONITOR");
+            SetConfigFlags(FLAG_WINDOW_RESIZABLE | (unseen ? FLAG_WINDOW_HIDDEN : 0u) | (monitorAsked ? FLAG_WINDOW_UNFOCUSED : 0u));
+            InitWindow(1280, 720, "Transformers Armada");
+            if (!IsWindowReady())
+                return;
+            const int monitor = monitorAsked && std::atoi(monitorAsked) >= 0 && std::atoi(monitorAsked) < GetMonitorCount() ? std::atoi(monitorAsked) : GetCurrentMonitor();
+            int w = std::max(960, GetMonitorHeight(monitor) * 2 / 3 * 16 / 9), h = std::max(540, GetMonitorHeight(monitor) * 2 / 3);
+            if (const char *size = variable("PS2X_WINDOW"))
+                std::sscanf(size, "%dx%d", &w, &h);
+#if !defined(__ANDROID__)
+            SetWindowSize(w, h);
+            const Vector2 origin = GetMonitorPosition(monitor);
+            SetWindowPosition(static_cast<int>(origin.x) + (GetMonitorWidth(monitor) - w) / 2, static_cast<int>(origin.y) + (GetMonitorHeight(monitor) - h) / 2);
+#endif
+            const char *full = variable("PS2X_FULLSCREEN");
+            if (!unseen && ((full && *full != '0') || deck::isDeck() || deck::isMachine()))
+                ToggleBorderlessWindowed();
+            SetTargetFPS(60);
+            SetExitKey(KEY_NULL);
+        }
+    }
+
+    bool wanted(bool gameThere)
+    {
+        const char *asked = variable("TF_SETUP");
+        if (asked && *asked == '0')
+            return false;
+        // (a run nobody watches must end by itself, unless a test plays this screen)
+        const char *unseen = variable("PS2X_WINDOW_HIDDEN");
+        if (unseen && *unseen == '1' && !variable("TF_SETUP_SCRIPT"))
+            return false;
+        return !gameThere || (asked && *asked == '1');
+    }
+
+    bool isOpen() { return g_open.load(std::memory_order_relaxed); }
+
+    bool run(const Game &game)
+    {
+        openWindow();
+        if (!IsWindowReady())
+        {
+            std::fprintf(stderr, "[setup] no window could be made\n");
+            return false;
+        }
+        g_open = true;
+        bool play = false;
+        {
+            Screen screen(game);
+            play = screen.run();
+        }
+        g_open = false;
+        CloseWindow();
+        std::fprintf(stderr, "[setup] left: %s\n", play ? "to the game" : "the program ends");
+        return play;
+    }
+}
+
+#endif

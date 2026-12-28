@@ -7,6 +7,8 @@
 # Windows' own PDF reader does the work: nothing is downloaded.
 param([Parameter(Mandatory = $true)][string]$Source, [ValidateSet('en', 'fr', 'es', 'de', 'it')][string]$Language = 'en', [string]$Game = '', [int]$Height = 2200)
 $ErrorActionPreference = 'Stop'
+# (what went wrong in one line, Windows' own words: the game's setup screen shows it)
+trap { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; Write-Host $e.Message.Trim(); exit 1 }
 if (-not $Game) { $Game = Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'game' }
 if (-not (Test-Path -LiteralPath $Game -PathType Container)) { throw "The game folder is not there: $Game" }
 $Source = (Resolve-Path -LiteralPath $Source).ProviderPath
@@ -51,6 +53,7 @@ else {
     function Wait-Result($Operation, [Type]$Type) { $t = $ofResult.MakeGenericMethod($Type).Invoke($null, @($Operation)); $null = $t.Wait(-1); $t.Result }
     $file = Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Source)) ([Windows.Storage.StorageFile])
     $pdf = Wait-Result ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
+    Write-Host "pages $($pdf.PageCount)"
     for ($i = 0; $i -lt $pdf.PageCount; $i++) {
         $page = $pdf.GetPage($i)
         $how = New-Object Windows.Data.Pdf.PdfPageRenderOptions

@@ -23,7 +23,7 @@ public class GameActivity extends SDLActivity {
     /** The rate last asked for the window's surface (0: none, or the surface is another one since). */
     private static volatile float sAsked;
 
-    /** 1: the game's window is there; 2: the F1 menu is open (android_main.cpp). */
+    /** 1: the game's window is there; 2: the F1 menu or the setup screen is open; 4: the setup screen (android_main.cpp). */
     static native int nativeState();
 
     @Override
@@ -112,6 +112,23 @@ public class GameActivity extends SDLActivity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    // ---- for the setup screen (android/setup_android.cpp, from a thread of its own): SetupFiles does the work ----
+    public static int setupOpen(String address) {
+        return SetupFiles.open(getContext(), address);
+    }
+
+    public static String setupZip(String address, String folder) {
+        return SetupFiles.zip(getContext(), address, folder);
+    }
+
+    public static String setupManual(String address, String folder) {
+        return SetupFiles.manual(getContext(), address, folder);
+    }
+
+    public static String setupFilm(String address, String file) {
+        return SetupFiles.film(getContext(), address, file);
     }
 
     /** The game has ended (called from its thread): the app closed, or started again. */
