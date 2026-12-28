@@ -40,6 +40,7 @@
 #include "nr_frame.h"   // (Resolution's "Ahora" line: the size the picture is drawn at and shown at)
 #include "nr_backend.h" // (the graphics card's name)
 #include "nr_taa.h"     // (what FSR 3 / 4 can do here)
+#include "nr_crt.h"     // (the CRT filter: what the Resolution line says)
 #include "nr_install.h" // (nr_core S12: the menu shot's twin of the core's window)
 
 #include "ps2_runtime.h"
@@ -2376,16 +2377,18 @@ namespace mod_menu
             {
                 using Also = std::vector<std::string>;
                 const bool low = graphics_driver::lowEnd();
+                const bool machine = play_mode::machine(); // (its own first values for a 4K screen: not a change of the player's)
                 const auto port = [](const char *key, const char *normal, Also also = {})
                 { return Pair{key, graphics_driver::defaultFor(key, normal), std::move(also)}; };
                 return std::vector<Pair>{
-                    {"TF_NATIVE_RENDER_SCALE", low ? "auto" : "100", {}},
-                    port("TF_NATIVE_UPSCALER", "bilinear", {"auto"}), port("TF_NATIVE_UPSCALE_LINES", "0"), port("TF_NATIVE_SHARPEN", "auto"),
+                    {"TF_NATIVE_RENDER_SCALE", low ? "auto" : "100", machine ? Also{"67"} : Also{}},
+                    port("TF_NATIVE_UPSCALER", "bilinear", machine ? Also{"auto", "fsr"} : Also{"auto"}), port("TF_NATIVE_UPSCALE_LINES", "0"), port("TF_NATIVE_SHARPEN", "auto"),
                     port("TF_FOREST_TRUNK_PICTURES", "1"), port("TF_TRUNK_SOFT", "0"), port("TF_FOREST_TRUNK_LEAVES", "0"),
                     port("TF_NEAR_TREES", "fade"), port("TF_SMOOTH_TEXTURES", ""), port("TF_NATIVE_BLOOM", "0"),
                     port("TF_NATIVE_BLOOM_STRENGTH", "1.5"), port("TF_FOG_STRENGTH", "1"), port("TF_MOTION_TRAILS", "smooth"),
                     port("TF_SOFT_PARTICLES", "20000"), port("TF_SOFT_SHOTS", "0"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
-                    port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0")};
+                    port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0"),
+                    port("TF_CRT", "0"), port("TF_CRT_STRENGTH", "100"), port("TF_CRT_CURVE", "1")};
             }();
             return list;
         }
@@ -2679,7 +2682,7 @@ namespace mod_menu
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
             "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
             "TF_DECK_UPSCALE", "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
-            "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE", "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
             "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
@@ -2744,7 +2747,7 @@ namespace mod_menu
         void pageDisplay()
         {
             pageHeading("Screen");
-            if (play_mode::deck())
+            if (play_mode::ownScreen())
                 deckScreen();
             else
             {
@@ -2907,8 +2910,9 @@ namespace mod_menu
             ImGui::PushTextWrapPos(0.0f);
             const bool smaller = s.width > 0 && s.toWidth > 0 &&
                                  nr::frame::enlarges(static_cast<float>(s.width), static_cast<float>(s.height), static_cast<float>(s.toWidth), static_cast<float>(s.toHeight));
+            const bool crt = nr::crt::on() && !steam && !temporal; // (the CRT filter takes the picture to the screen by itself)
             // (the answer first: whether FSR is at work in this very picture)
-            if (!steam && s.width > 0 && s.toWidth > 0)
+            if (!steam && s.width > 0 && s.toWidth > 0 && !crt)
             {
                 const bool active = temporal || (smaller && s.fsr1);
                 menu_style::chip(active ? "FSR active" : "FSR not active", active ? "blue" : "dim");
@@ -2930,13 +2934,18 @@ namespace mod_menu
                     line = fill("Now: the game's own FSR {0} is on. Drawn at {1} and shown at {2}.",
                                 {running, sizeText(static_cast<int>(std::lround(s.width * ratio)), static_cast<int>(std::lround(s.height * ratio))), to});
                 }
+                else if (crt)
+                    line = fill("Now: drawn at {0}, and the CRT filter shows it at {1}.", {from, to});
                 else if (!smaller)
                     line = fill("Now: drawn at {0}, the whole screen. FSR is not needed.", {from});
                 else
                     line = fill(s.fsr1 ? "Now: drawn at {0}, and the game's own FSR 1 enlarges it to {1}."
                                        : "Now: drawn at {0} and stretched to {1} without FSR.", {from, to});
                 ImGui::TextColored(kNoteColour, "%s", line.c_str());
-                if (!temporal && !smaller)
+                if (crt)
+                    say::wrapped("With the CRT filter the picture goes through the TV's own lines: FSR 1 has nothing to do, and a lower Render scale "
+                                 "hardly shows.");
+                else if (!temporal && !smaller)
                     say::wrapped("FSR has no switch of its own: lower Render scale and it starts by itself. The game then draws fewer pixels, and FSR "
                                  "enlarges the picture to your screen. It is for playing more smoothly, not for a better picture.");
                 else if (!temporal && !s.fsr1)
@@ -2964,6 +2973,8 @@ namespace mod_menu
             else if (across < 100 && across >= scale)
                 ImGui::TextDisabled("%s", fill("Horizontal resolution ({0}%) adds nothing while Render scale is at {1}%.",
                                                {std::to_string(across), std::to_string(scale)}).c_str());
+            if (play_mode::machine())
+                say::disabled("FSR in Steam's performance overlay: OFF is normal here. It does not count the game's own FSR.");
             if (play_mode::deck())
             {
                 // (deck.h: what Steam's own FSR ON / OFF says, and how to have it on. The filter chosen in Steam's menu cannot be
@@ -3017,6 +3028,13 @@ namespace mod_menu
                 say::disabled("With the native renderer the game is drawn at the window's size: its resolution is the Render scale "
                                     "setting, above. This row sets only the menus and movies.");
                 ImGui::PopTextWrapPos();
+            }
+            pageHeading("Picture like a TV of its day");
+            keyRow("TF_CRT"); // (nr_crt.h)
+            if (g_list || nr::crt::on())
+            {
+                keyRow("TF_CRT_STRENGTH");
+                keyRow("TF_CRT_CURVE");
             }
             pageHeading("Distance and detail");
             keyRow("TF_DRAW_DISTANCE");
@@ -3925,7 +3943,7 @@ namespace mod_menu
                 const ImGuiIO &io = ImGui::GetIO();
                 // (a Steam Deck's trackpads move the mouse at the lightest touch, and the next press then only showed the
                 // focus again: a row that would not change. There a click takes the menu from the controller, not a move.)
-                const bool moved = (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) && !deck::isDeck() && !play_mode::deck();
+                const bool moved = (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) && !deck::isDeck() && !deck::isMachine() && !play_mode::ownScreen();
                 if (moved || ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     g_navPad = false;
             }

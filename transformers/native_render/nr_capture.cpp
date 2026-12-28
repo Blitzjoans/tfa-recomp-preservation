@@ -33,6 +33,7 @@
 #include "nr_n5.h"
 #include "nr_frame.h" // (frame::setBloom: the modern bloom's setting, TODO 108)
 #include "nr_taa.h"   // (TODO 299: the Upscaler setting's FSR 3 / 4)
+#include "nr_crt.h"   // (the CRT filter's settings)
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -7492,6 +7493,65 @@ namespace nr
             };
             s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
             ps2_settings::add(s);
+        }
+        // The CRT filter (TF_CRT, live, off by default; nr_crt.h): the picture as a TV of the console's day showed it, in place of
+        // the upscaler. TF_CRT_STRENGTH and TF_CRT_CURVE: how much of it shows, and the glass.
+        {
+            const auto native = []() {
+                const char *on = std::getenv("TF_NATIVE_RENDER");
+                return ps2_settings::choice("TF_RENDERER") == "native" || (on && *on && *on != '0');
+            };
+            ps2_settings::Setting s;
+            s.key = "TF_CRT";
+            s.section = "Graphics";
+            s.label = "CRT filter";
+            s.order = 57;
+            s.help = "Shows the game as a tube TV of its day did: its lines, its phosphors and its glass. TV with AV cable: the usual one at "
+                     "home, with the cable from the console's box. TV with SCART (RGB): the good cable of the time, cleaner. Studio monitor: "
+                     "the sharpest tube. Computer monitor: dots instead of stripes. The more pixels your screen has, the better it looks. "
+                     "These menus are not filtered.";
+            s.choices = {{"0", "Off"}, {"tv", "TV with AV cable"}, {"scart", "TV with SCART (RGB)"}, {"monitor", "Studio monitor"}, {"vga", "Computer monitor"}};
+            s.defaultValue = "0";
+            s.apply = [](const std::string &value) {
+                crt::setLook(value.c_str());
+                return true;
+            };
+            s.available = native;
+            s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
+            ps2_settings::add(s);
+
+            const auto on = [native]() { return native() && crt::on(); };
+            ps2_settings::Setting power;
+            power.key = "TF_CRT_STRENGTH";
+            power.section = "Graphics";
+            power.label = "CRT filter strength";
+            power.order = 57;
+            power.help = "How much the lines and the phosphors show. Lower it on a small screen, or if they bother you.";
+            power.choices = {{"100", "Full"}, {"75", "75%"}, {"50", "50%"}, {"25", "25%"}};
+            power.defaultValue = "100";
+            power.apply = [](const std::string &value) {
+                crt::setStrength(std::atoi(value.c_str()));
+                return true;
+            };
+            power.available = on;
+            power.unavailableHelp = "Choose a CRT filter first.";
+            ps2_settings::add(power);
+
+            ps2_settings::Setting glass;
+            glass.key = "TF_CRT_CURVE";
+            glass.section = "Graphics";
+            glass.label = "CRT glass";
+            glass.order = 57;
+            glass.help = "Curved: the picture bulges a little and has round corners, as on the tube. Flat: straight to the edges.";
+            glass.choices = {{"1", "Curved"}, {"0", "Flat"}};
+            glass.defaultValue = "1";
+            glass.apply = [](const std::string &value) {
+                crt::setCurved(value != "0");
+                return true;
+            };
+            glass.available = on;
+            glass.unavailableHelp = "Choose a CRT filter first.";
+            ps2_settings::add(glass);
         }
         // (perf/core-igpu) FSR 1's output held to a number of lines (TF_NATIVE_UPSCALE_LINES, live; frame::upscaleLines): above
         // it the screen's plain stretch takes the picture the rest of the way. On built-in graphics (graphics_driver's Low preset)

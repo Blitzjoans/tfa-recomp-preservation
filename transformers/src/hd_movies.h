@@ -29,6 +29,8 @@ namespace hd_movies
     // (TODO 341, the follow-up) The shape the playing movie's band is shown at now (overrides.cpp, each game frame while
     // it plays: its own, 16:9 or the window's - F1 Display "Menus and movies"): the HD copy is drawn over that rectangle.
     void setShownShape(float widthOverHeight);
+    // A movie's own picture covered the window's last drawing: the game's is under it, unseen.
+    bool covers();
     // The playing film's pictures drawn by the window itself (TF_MOVIE_DIRECT=1; the Android build's default, =0: off): each
     // picture as the decoder serves it (nr_movie.cpp, the game's thread), over the rectangle the game's own has. On a phone
     // (Adreno 829) the films came out black with their sound right, the level previews inside the HQ and the menus fine, and no

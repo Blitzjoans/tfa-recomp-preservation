@@ -1,4 +1,4 @@
-// A Steam Deck and its screen: deck.h has the long form.
+// A Steam Deck or a Steam Machine, and its screen: deck.h has the long form.
 
 #include "deck.h"
 
@@ -37,7 +37,7 @@ namespace deck
     {
         namespace fs = std::filesystem;
 
-        bool g_deck = false, g_possible = false;
+        bool g_deck = false, g_machine = false, g_possible = false;
         fs::path g_sys; // (Linux's /sys as this process sees it; empty: not there)
         std::mutex g_mutex;
         Screen g_screen;
@@ -118,7 +118,7 @@ namespace deck
             if (g_sys.empty())
                 return s;
             bool ownThere = false, ownOn = false, otherThere = false, otherOn = false;
-            int width = 0, height = 0;
+            int width = 0, height = 0, lines = 0;
             std::error_code e;
             for (fs::directory_iterator it(g_sys / "class" / "drm", e), end; !e && it != end; it.increment(e))
             {
@@ -139,6 +139,12 @@ namespace deck
                     if (std::sscanf(mode.c_str(), "%dx%d", &a, &b) == 2 && a > 0 && b > 0)
                         width = std::max(a, b), height = std::min(a, b);
                 }
+                else if (there)
+                {
+                    int a = 0, b = 0;
+                    if (std::sscanf(mode.c_str(), "%dx%d", &a, &b) == 2 && (on || !otherOn))
+                        lines = b;
+                }
                 (own ? ownThere : otherThere) |= there;
                 (own ? ownOn : otherOn) |= on;
                 if (said && there)
@@ -151,6 +157,8 @@ namespace deck
             s.internal = ownOn ? !otherOn : ownThere && !otherThere;
             if (s.internal)
                 s.width = width, s.height = height;
+            else
+                s.lines = lines;
             return s;
         }
 
@@ -231,28 +239,35 @@ namespace deck
     {
         g_sys = findSys();
         const std::string product = g_sys.empty() ? std::string() : firstLine(g_sys / "devices" / "virtual" / "dmi" / "id" / "product_name");
+        const std::string maker = g_sys.empty() ? std::string() : firstLine(g_sys / "devices" / "virtual" / "dmi" / "id" / "sys_vendor");
         const std::string asked = variable("TF_DECK");
-        g_deck = asked == "1" || (asked != "0" && (product == "Jupiter" || product == "Galileo" || variable("SteamDeck") == "1"));
+        const bool deckName = product == "Jupiter" || product == "Galileo";
+        g_machine = asked == "machine" || (asked.empty() && product == "Fremont");
+        g_deck = asked == "1" || (asked.empty() && !g_machine && (deckName || variable("SteamDeck") == "1"));
+        std::string said;
+        const Screen s = look(&said);
+        // (Valve's, by a name not known here, without a screen of its own: a Steam Machine too.)
+        if (asked.empty() && !g_machine && !g_deck && maker == "Valve" && s.known && !s.internal)
+            g_machine = true;
 #if defined(__linux__) && !defined(__ANDROID__)
         const bool linuxHere = true;
 #else
         const bool linuxHere = false;
 #endif
-        g_possible = asked != "0" && (g_deck || wine() || linuxHere);
+        g_possible = asked != "0" && (g_deck || g_machine || wine() || linuxHere);
         if (!g_possible)
             return;
-        std::string said;
-        const Screen s = look(&said);
         {
             std::lock_guard lock(g_mutex);
             g_screen = s;
         }
-        std::fprintf(stderr, "[deck] %s (%s%s); its screens: %s\n", g_deck ? "a Steam Deck" : "not a Steam Deck",
+        std::fprintf(stderr, "[deck] %s (%s%s); its screens: %s\n", g_machine ? "a Steam Machine" : g_deck ? "a Steam Deck" : "not a Steam Deck",
                      product.empty() ? "no name read" : product.c_str(), wine() ? ", through Proton" : "",
                      s.known ? said.c_str() : "not read");
     }
 
     bool isDeck() { return g_deck; }
+    bool isMachine() { return g_machine; }
     bool possible() { return g_possible; }
 
     Screen screen()
@@ -326,21 +341,21 @@ namespace deck
         // (in the other modes too: a finger on a trackpad is not a hand on a mouse)
         if (play_mode::deck())
             ps2_host_input::setHandheld(ps2_host_input::Handheld::GamepadOnly);
-        else if (g_deck)
+        else if (g_deck || g_machine || play_mode::machine())
             ps2_host_input::setHandheld(ps2_host_input::Handheld::MouseIgnored);
         // (Gaming Mode scales any window to the screen: a row more than the screen has makes that a shrink)
         if (g_possible)
             ps2_host_display::setFullScreenExact(true);
-        if (!play_mode::deck())
+        if (!play_mode::ownScreen())
             return;
         setVariable("PS2X_FULLSCREEN", "1");
         setVariable("PS2X_MONITOR", "");
         const Screen s = screen();
-        g_share = shareFrom(variable("TF_DECK_UPSCALE"));
+        g_share = play_mode::deck() ? shareFrom(variable("TF_DECK_UPSCALE")) : 100;
         apply(s);
         ps2_host_display::takePlaceFullScreen(); // (the window is not there yet: it opens as said)
         if (s.internal && s.width > 0)
-            std::fprintf(stderr, "[deck] the Deck's own screen: full screen at %dx%d\n", s.width, s.height);
+            std::fprintf(stderr, "[deck] its own screen: full screen at %dx%d\n", s.width, s.height);
         else
             std::fprintf(stderr, "[deck] %s: full screen at the size the system gives\n",
                          s.known ? "another screen connected" : "which screen is lit is not known");
@@ -350,7 +365,7 @@ namespace deck
 
     void frame()
     {
-        if (!play_mode::deck())
+        if (!play_mode::ownScreen())
             return;
         g_started = true;
         static uint32_t seen = 0u;
@@ -360,7 +375,7 @@ namespace deck
         {
             seen = now;
             const Screen s = screen();
-            std::fprintf(stderr, "[deck] the screen changed: %s\n", s.internal ? "the Deck's own" : "another one");
+            std::fprintf(stderr, "[deck] the screen changed: %s\n", s.internal ? "its own" : "another one");
             apply(s);
             ps2_host_display::placeFullScreenAgain();
             width = height = 0;

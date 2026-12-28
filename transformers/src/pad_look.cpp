@@ -63,7 +63,7 @@ namespace pad_look
             {
                 const std::string type = ps2_platform::gamepadType(pad);
                 const Look found = lookFrom(0u, 0u, name, type);
-                return (found == Look::Unknown || type == "xbox360") && deck::handheld() ? Look::Steam : found;
+                return ((found == Look::Unknown || type == "xbox360") && deck::handheld()) || (found == Look::Unknown && deck::isMachine()) ? Look::Steam : found;
             }
             const char *guidText = glfwGetJoystickGUID(pad);
             const std::string guid = guidText ? guidText : "";
@@ -71,8 +71,8 @@ namespace pad_look
             {
                 if (const Look real = behindSteam(); real != Look::Unknown)
                     return real; // (Steam's word: a pad connected to the Deck shows its own buttons)
-                if (deck::handheld())
-                    return Look::Steam; // (nothing said of what is behind the virtual pad: the Deck in the player's hands)
+                if (deck::handheld() || deck::isMachine())
+                    return Look::Steam; // (nothing said of what is behind the virtual pad: the Deck in the player's hands, or a Steam Machine's own controller)
             }
             unsigned vid = 0u, pid = 0u;
             idsOfGuid(guid, vid, pid);

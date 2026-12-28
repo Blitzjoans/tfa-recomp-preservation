@@ -1,4 +1,4 @@
-// The play modes, PC, PS2 and Steam Deck: play_mode.h has the long form.
+// The play modes, PC, PS2, Steam Deck and Steam Machine: play_mode.h has the long form.
 
 #include "play_mode.h"
 
@@ -6,6 +6,7 @@
 #include "menu_text.h"
 #include "menu_style.h"
 #include "pc_settings_row.h"
+#include "phone.h"
 
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -138,7 +139,7 @@ namespace play_mode
         constexpr const char *kPersonal[] = {"PS2X_MONITOR",      "PS2X_FULLSCREEN", "PS2X_AUDIO",           "PS2X_AUDIO_VOLUME",
                                              "TF_LANGUAGE",       "PS2X_PADMAP",     "PS2X_KEYMAP",          "PS2X_GAMEPAD_BACKEND"};
 
-        // What the Steam Deck mode does not take from the PC mode's file: the screen, the prompts and the graphics, which it
+        // What the Steam Deck and Steam Machine modes do not take from the PC mode's file: the screen, the prompts and the graphics, which it
         // has its own first values of. The rest - the crosshair, the sound, the language, the controls - is the player's.
         constexpr const char *kDeckOwn[] = {
             "PS2X_MONITOR", "PS2X_FULLSCREEN", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_PAD_PROMPTS", "TF_KEY_PROMPTS",
@@ -151,19 +152,34 @@ namespace play_mode
             "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN", "TF_FPS_CAP", "TF_FRAME_RATE", "TF_FPS_LOCK",
             "TF_FRAME_PACING", "TF_NATIVE_BLOOM", "TF_NATIVE_BLOOM_STRENGTH", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS",
-            "TF_FOG_STRENGTH"};
+            "TF_FOG_STRENGTH", "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE"};
 
-        enum class Mode { Pc, Ps2, Deck };
-        constexpr Mode kModes[] = {Mode::Pc, Mode::Ps2, Mode::Deck};
-        const char *wordOf(Mode m) { return m == Mode::Ps2 ? "ps2" : m == Mode::Deck ? "deck" : "pc"; }
-        const char *nameOf(Mode m) { return m == Mode::Ps2 ? "PS2" : m == Mode::Deck ? "Steam Deck" : "PC"; }
+        // The Steam Machine mode's graphics: F1's High preset (mod_menu.cpp's presets(): what is not here is the port's own
+        // value). With a 4K screen, or when it is not known, kMachine4K too.
+        constexpr Value kMachineGraphics[] = {{"TF_GFX_PRESET", "high"}, {"TF_DRAW_DISTANCE", "3"}, {"TF_ENEMY_DETAIL", "4"},
+                                              {"TF_NATIVE_AA", "2"},     {"PS2X_GPU_MSAA", "4"},    {"TF_NATIVE_QUALITY", "high"}};
+        constexpr Value kMachine4K[] = {{"TF_NATIVE_UPSCALER", "fsr"}, {"TF_NATIVE_RENDER_SCALE", "67"}};
+        constexpr int kMachine4KLines = 1800;
+
+        enum class Mode { Pc, Ps2, Deck, Machine };
+        constexpr Mode kModes[] = {Mode::Pc, Mode::Ps2, Mode::Deck, Mode::Machine};
+        const char *wordOf(Mode m) { return m == Mode::Ps2 ? "ps2" : m == Mode::Deck ? "deck" : m == Mode::Machine ? "machine" : "pc"; }
+        const char *nameOf(Mode m)
+        {
+            return m == Mode::Ps2 ? "PS2" : m == Mode::Deck ? "Steam Deck" : m == Mode::Machine ? "Steam Machine" : phone::on() ? "Phone" : "PC";
+        }
+        bool valves(Mode m) { return m == Mode::Deck || m == Mode::Machine; }
 
         bool g_available = false;
         Mode g_mode = Mode::Pc;
         fs::path g_base; // the PC mode's file
 
-        // The modes the menu offers here: Steam Deck where there may be one.
-        int modesHere() { return deck::possible() || g_mode == Mode::Deck ? 3 : 2; }
+        // The modes the menu offers here: Steam Deck and Steam Machine where there may be one.
+        int modesHere() { return deck::possible() || valves(g_mode) ? 4 : 2; }
+
+        // Valve's console this is, as play_mode.txt notes it beside the mode chosen here ("" for any other).
+        const char *consoleHere() { return deck::isMachine() ? "machine" : deck::isDeck() ? "deck" : ""; }
+        constexpr const char *kChosenOn = "# chosen on: ";
 
         std::string trim(const std::string &s)
         {
@@ -243,12 +259,17 @@ namespace play_mode
         }
 
         // A mode's file with its first values: `personal` is the file its screen, volume, language and buttons come from.
-        // The Steam Deck mode's first file (`personal` the PC mode's) takes everything the player set there but kDeckOwn.
+        // The Steam Deck and Steam Machine modes' first file (`personal` the PC mode's) takes everything the player set there but
+        // kDeckOwn.
         std::vector<std::string> firstValues(Mode mode, const fs::path &personal)
         {
-            const bool ps2 = mode == Mode::Ps2, onDeck = mode == Mode::Deck;
+            const bool ps2 = mode == Mode::Ps2, machine = mode == Mode::Machine, onDeck = valves(mode);
             std::vector<std::string> lines;
-            if (onDeck)
+            if (machine)
+                lines = {"# The Steam Machine mode's settings (F1 > Display > Modo), a VARIABLE=value a line. The PC mode's are in " +
+                             g_base.filename().string() + ".",
+                         "# The screen is not here: the mode takes the TV or the monitor connected, full screen."};
+            else if (onDeck)
                 lines = {"# The Steam Deck mode's settings (F1 > Display > Modo), a VARIABLE=value a line. The PC mode's are in " +
                              g_base.filename().string() + ".",
                          "# The screen is not here: the mode chooses it (the Deck's own 1280x800, or the monitor or TV connected)."};
@@ -271,6 +292,17 @@ namespace play_mode
                     for (const Value &v : part.values)
                         lines.push_back(std::string(v.key) + "=" + v.value);
                 }
+            if (machine)
+            {
+                section("The graphics: High (F1 > Graphics), and FSR 3 / 4 on a 4K screen");
+                for (const Value &v : kMachineGraphics)
+                    lines.push_back(std::string(v.key) + "=" + v.value);
+                const deck::Screen screen = deck::screen();
+                const int tall = screen.internal ? screen.height : screen.lines;
+                if (tall == 0 || tall >= kMachine4KLines)
+                    for (const Value &v : kMachine4K)
+                        lines.push_back(std::string(v.key) + "=" + v.value);
+            }
             const std::vector<std::string> before = readLines(personal);
             const auto among = [](const auto &list, const std::string &key)
             { return std::find(std::begin(list), std::end(list), key) != std::end(list); };
@@ -383,25 +415,37 @@ namespace play_mode
         };
         std::error_code error;
         Mode mode = Mode::Pc;
+        const Mode own = deck::isMachine() ? Mode::Machine : Mode::Deck;
+        const auto keep = [](Mode m)
+        {
+            std::vector<std::string> lines{wordOf(m)};
+            if (valves(m) && *consoleHere())
+                lines.push_back(std::string(kChosenOn) + consoleHere());
+            writeLines(modeFile(), lines);
+        };
         if (known(next, mode))
         {
             setVariable("TF_PLAY_MODE", ""); // (the mode asked for in the menu, over the one the game was first started in)
-            writeLines(modeFile(), {wordOf(mode)});
+            keep(mode);
         }
         else if (known(only, mode))
         {
         }
-        else if (deck::isDeck() && !fs::exists(fileOf(Mode::Deck), error))
+        else if ((deck::isDeck() || deck::isMachine()) && !fs::exists(fileOf(own), error))
         {
-            mode = Mode::Deck; // (the first start on a Deck, whatever mode the folder came in)
-            writeLines(modeFile(), {wordOf(mode)});
+            mode = own; // (the first start on a Deck or a Steam Machine, whatever mode the folder came in)
+            keep(mode);
         }
         else
         {
+            std::string chosenOn;
             for (const std::string &line : readLines(modeFile()))
-                known(lower(trim(line)), mode);
-            if (mode == Mode::Deck && !deck::possible())
+                if (!known(lower(trim(line)), mode) && line.compare(0, std::char_traits<char>::length(kChosenOn), kChosenOn) == 0)
+                    chosenOn = trim(line.substr(std::char_traits<char>::length(kChosenOn)));
+            if (valves(mode) && !deck::possible())
                 mode = Mode::Pc; // (the folder taken to a PC: the word stays for the Deck)
+            else if (valves(mode) && *consoleHere() && mode != own && chosenOn != consoleHere())
+                mode = own; // (the folder taken from one of Valve's consoles to the other)
         }
         g_mode = mode;
         if (reset)
@@ -424,6 +468,8 @@ namespace play_mode
     bool available() { return g_available; }
     bool ps2() { return g_mode == Mode::Ps2; }
     bool deck() { return g_mode == Mode::Deck; }
+    bool machine() { return g_mode == Mode::Machine; }
+    bool ownScreen() { return valves(g_mode); }
 
     std::vector<std::pair<const char *, const char *>> ps2Picture()
     {
@@ -435,7 +481,12 @@ namespace play_mode
 
     const char *headerText()
     {
-        return !g_available ? "" : g_mode == Mode::Ps2 ? "PS2 MODE" : g_mode == Mode::Deck ? "STEAM DECK MODE" : "PC MODE";
+        return !g_available             ? ""
+               : g_mode == Mode::Ps2     ? "PS2 MODE"
+               : g_mode == Mode::Deck    ? "STEAM DECK MODE"
+               : g_mode == Mode::Machine ? "STEAM MACHINE MODE"
+               : phone::on()             ? "PHONE MODE"
+                                         : "PC MODE";
     }
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
@@ -500,9 +551,9 @@ namespace play_mode
         menu_style::nextRowAsks(); // (Left / Right go past a mode without asking about it)
         const int chosen = menu_style::choiceRow(
             "play-mode", "Mode", names, shown, !busy, nullptr,
-            std::string("PC: the port with its improvements. PS2: as close to the console as it gets. ") +
+            std::string(phone::on() ? "Phone: " : "PC: ") + "the port with its improvements. PS2: as close to the console as it gets. " +
                 (names.size() > 2u ? "Steam Deck: the screen, the resolution and the buttons follow the console, or the screen you "
-                                     "connect. "
+                                     "connect. Steam Machine: full screen on your TV, with the graphics on High. "
                                    : "") +
                 "Each mode keeps its own settings; the saves are the same. After a change the game starts again and comes back to where "
                 "you were.");
@@ -534,7 +585,7 @@ namespace play_mode
         };
         if (g_ask == Ask::Switch)
         {
-            const std::string to = nameOf(g_askMode);
+            const std::string to = menu_text::t(nameOf(g_askMode));
             if (question(menu_text::fill("The game starts again in {0} mode and comes back to where you are.", {to}).c_str(),
                          menu_text::fill("Change to {0}", {to}).c_str()))
             {
@@ -547,7 +598,7 @@ namespace play_mode
         {
             if (question(menu_text::fill("The {0} mode goes back to its first values and the game starts again where you are. The other modes "
                                          "do not change. The screen, the volume, the language and the controller's buttons are kept.",
-                                         {nameOf(g_mode)}).c_str(),
+                                         {menu_text::t(nameOf(g_mode))}).c_str(),
                          "Restore"))
             {
                 g_ask = Ask::Nothing;

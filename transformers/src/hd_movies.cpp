@@ -14,6 +14,7 @@
 
 #include "hd_movies.h"
 #include "hd_movies_decoder.h"
+#include "nr_crt.h"
 
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -75,6 +76,7 @@ namespace hd_movies
         };
         std::mutex g_directMutex;
         Direct g_direct;
+        std::atomic<bool> g_covers{false}; // (covers(): said by the window's last drawing)
         std::atomic<int64_t> g_directWaitsSinceNs{0}; // (when the picture the window has not drawn yet came; 0: none)
 
         int64_t clockNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -234,6 +236,7 @@ namespace hd_movies
     }
 
     bool playing() { return g_playing.load(); }
+    bool covers() { return g_covers.load(std::memory_order_relaxed); }
 
     void setShownShape(float widthOverHeight) { g_shownShape.store(widthOverHeight, std::memory_order_relaxed); }
 
@@ -255,6 +258,14 @@ namespace hd_movies
     }
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
+    // A movie's picture at its place in the window: through the CRT filter when it is on (nr_crt.h), as the game's.
+    static void showPicture(const Texture2D &texture, const Rectangle &from, const Rectangle &to, int lines)
+    {
+        g_covers.store(true, std::memory_order_relaxed);
+        if (!nr::crt::on() || !nr::crt::draw(texture.id, texture.width, texture.height, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height, lines))
+            DrawTexturePro(texture, from, to, Vector2{0, 0}, 0.0f, WHITE);
+    }
+
     // The film's newest picture over the window (gamePicture), where the game's own is: while pictures come, once the game draws
     // them - or, should its frames never show one, from the tenth on.
     static void drawDirect()
@@ -314,14 +325,14 @@ namespace hd_movies
         const float shape = told > 0.5f ? told : static_cast<float>(width) / rows;
         const float w = std::min(sw, sh * shape), h = w / shape;
         DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
-        DrawTexturePro(texture, Rectangle{0, top, static_cast<float>(width), rows}, Rectangle{(sw - w) * 0.5f, (sh - h) * 0.5f, w, h}, Vector2{0, 0},
-                       0.0f, WHITE);
+        showPicture(texture, Rectangle{0, top, static_cast<float>(width), rows}, Rectangle{(sw - w) * 0.5f, (sh - h) * 0.5f, w, h}, bars ? 360 : 384);
     }
 #endif
 
     void draw(PS2Runtime &runtime)
     {
 #if defined(PS2X_ENABLE_DEBUG_UI)
+        g_covers.store(false, std::memory_order_relaxed);
         static Texture2D texture{};
         static bool haveFrame = false; // (the movie's own first frame shown: until then black, not the last movie's)
         std::string start, cancelled;
@@ -428,8 +439,9 @@ namespace hd_movies
         const float w = std::min(sw, sh * shape), h = w / shape;
         DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
         if (haveFrame)
-            DrawTexturePro(texture, Rectangle{0, pictureTop, static_cast<float>(g_width), pictureRows},
-                       Rectangle{(sw - w) * 0.5f, (sh - h) * 0.5f, w, h}, Vector2{0, 0}, 0.0f, WHITE);
+            showPicture(texture, Rectangle{0, pictureTop, static_cast<float>(g_width), pictureRows}, Rectangle{(sw - w) * 0.5f, (sh - h) * 0.5f, w, h}, 360);
+        else
+            g_covers.store(true, std::memory_order_relaxed);
 #else
         (void)runtime;
 #endif

@@ -1,0 +1,42 @@
+Subject: [PATCH] The presenter's own texture behind a raylib texture id
+
+ps2_platform::textureHandle: what LoadTextureFromImage's texture is to the presenter under SDL3, so that a backend that
+presents the window can read it itself (the port's CRT filter, on a movie's picture). Nothing changes unless a game calls it.
+
+diff --git a/ps2xRuntime/include/runtime/ps2_platform.h b/ps2xRuntime/include/runtime/ps2_platform.h
+--- a/ps2xRuntime/include/runtime/ps2_platform.h
++++ b/ps2xRuntime/include/runtime/ps2_platform.h
+@@ -69,6 +69,9 @@
+     unsigned int registerExternalTexture(uint64_t texture, int width, int height);
+     void updateExternalTexture(unsigned int id, uint64_t texture, int width, int height);
+     void dropExternalTexture(unsigned int id);
++    // The presenter's own texture behind a raylib texture id (what makeTexture gave, or registerExternalTexture was given):
++    // for a backend that reads it itself. 0: none.
++    uint64_t textureHandle(unsigned int id);
+ 
+     // ---- under SDL3: the controllers -----------------------------------------------------------------------
+     // The game's vibration on the gamepad it reads (raylib's gamepad index, -1: the first one): low and high frequency
+diff --git a/ps2xRuntime/src/lib/ps2_platform.cpp b/ps2xRuntime/src/lib/ps2_platform.cpp
+--- a/ps2xRuntime/src/lib/ps2_platform.cpp
++++ b/ps2xRuntime/src/lib/ps2_platform.cpp
+@@ -60,6 +60,7 @@
+     unsigned int registerExternalTexture(uint64_t, int, int) { return 0u; }
+     void updateExternalTexture(unsigned int, uint64_t, int, int) {}
+     void dropExternalTexture(unsigned int) {}
++    uint64_t textureHandle(unsigned int) { return 0u; }
+     bool gamepadRumble(int, uint16_t, uint16_t) { return false; }
+     bool gamepadTriggerRumble(int, uint16_t, uint16_t) { return false; }
+     bool gamepadLed(int, uint8_t, uint8_t, uint8_t) { return false; }
+@@ -990,6 +991,12 @@
+             *t = PlatformTexture{};
+     }
+ 
++    uint64_t textureHandle(unsigned int id)
++    {
++        const PlatformTexture *t = on() ? textureOf(id) : nullptr;
++        return t ? t->handle : 0u;
++    }
++
+     bool gamepadRumble(int gamepad, uint16_t low, uint16_t high)
+     {
+         Pad *p = on() ? pad(gamepad) : nullptr;

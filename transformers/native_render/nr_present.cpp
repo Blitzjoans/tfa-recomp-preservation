@@ -22,6 +22,7 @@
 
 #include "raylib.h"
 #include "rlgl.h"
+#include "nr_crt.h"
 #include "nr_frame.h"
 #include "hd_movies.h"
 
@@ -67,9 +68,10 @@ namespace nr
             Easu,
             Rcas,
             Stretch,
+            Crt,
             kStages
         };
-        const char *const kNames[kStages] = {"hand-over upload", "FSR EASU", "FSR RCAS", "stretch of the held output"};
+        const char *const kNames[kStages] = {"hand-over upload", "FSR EASU", "FSR RCAS", "stretch of the held output", "CRT filter"};
 #if defined(_WIN32)
         constexpr int kRing = 4;
         constexpr unsigned kTimeElapsed = 0x88BFu, kResult = 0x8866u, kResultAvailable = 0x8867u;
@@ -898,6 +900,16 @@ void main()
         {
             static const bool byBackend = backend().presentsWindow();
             frame::noteShown(srcW, srcH, dstW, dstH, false);
+            // (nr_crt.h: the CRT filter brings the picture to the window's size itself. Under a movie's own picture there is
+            // nothing to see: the movie goes through the filter then, hd_movies.cpp)
+            if (crt::on() && !hd_movies::covers())
+            {
+                gltime::begin(gltime::Crt);
+                const bool drawn = crt::draw(texture, width, height, srcX, srcY, srcW, srcH, dstX, dstY, dstW, dstH);
+                gltime::end();
+                if (drawn)
+                    return true;
+            }
             if (!frame::fsrOn() || !frame::enlarges(srcW, srcH, dstW, dstH) || (!byBackend && !ready()))
                 return false;
             int ow = 0, oh = 0;

@@ -20,6 +20,7 @@ namespace nr::vk::window
     uint64_t nextValue() { return 0u; }
     bool latest(unsigned int &, int &, int &, uint64_t &, bool &, uint64_t &, int64_t &, int64_t &) { return false; }
     bool upscale(unsigned int, const float[4], int, int, float, bool, unsigned int &) { return false; }
+    bool crt(unsigned int, int, int, const float[4], int, int, int, unsigned int &) { return false; }
     bool waitNewer(uint64_t, int64_t, int64_t &) { return false; }
     void takeCounts(uint64_t &presented, uint64_t &notPresented) { presented = notPresented = 0u; }
     double refreshMs() { return 0.0; }
@@ -30,6 +31,8 @@ namespace nr::vk::window
 
 #include "nr_hlsl_sources.h" // (generated: FSR 1's passes, kPresentShader)
 #include "nr_vulkan_shaders.h"
+#include "nr_crt.h"
+#include "nr_crt_hlsl.h"
 
 #include "runtime/ps2_host_present.h"
 #include "runtime/ps2_platform.h"
@@ -113,6 +116,7 @@ namespace nr::vk::window
             VmaAllocation stagingAlloc = nullptr;
             void *mapped = nullptr;
             bool fresh = true; // (its image UNDEFINED yet)
+            uint64_t version = 0; // (its pixels' - the CRT filter's: drawn again when they change)
         };
 
         // FSR 1 (upscale()): EASU's picture and RCAS's, made again at another size, and this frame's request.
@@ -144,6 +148,36 @@ namespace nr::vk::window
             float src[4] = {}, sharp = 0.0f;
             uint64_t doneValue = 0;
             float doneSrc[4] = {}, doneSharp = 0.0f;
+            // its time on the GPU (TF_NATIVE_PROFILE=1)
+            VkQueryPool stamps = VK_NULL_HANDLE;
+            float period = 0.0f;
+            bool stamped[2] = {};
+            double ms = 0.0;
+            uint32_t timed = 0;
+            int64_t toldNs = 0;
+            uint32_t toldSizes = 0;
+        };
+
+        // The CRT filter (crt(); nr_crt.h): its passes' pictures, made again at another size, and this frame's request.
+        struct Crt
+        {
+            bool tried = false, ok = false;
+            VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+            VkPipelineLayout layout = VK_NULL_HANDLE;
+            VkPipeline pipelines[nr::crt::kPasses] = {};
+            VkDescriptorPool pool = VK_NULL_HANDLE;
+            VkDescriptorSet sets[2][nr::crt::kPasses] = {};
+            VkBuffer constants = VK_NULL_HANDLE;
+            VmaAllocation constantsAlloc = nullptr;
+            void *mapped = nullptr;
+            PassImage pictures[nr::crt::kPasses];
+            VkDescriptorSet outSet = VK_NULL_HANDLE; // (the last picture's, for ImGui)
+            unsigned int texture = 0u;               // (the platform's id of outSet)
+            // this frame's request, and what the last picture holds (the same again: not drawn again)
+            bool asked = false, valid = false;
+            Tex *movie = nullptr; // (its source: a texture of the platform's, else the window picture this frame draws)
+            uint64_t value = 0;
+            nr::crt::Constants c[nr::crt::kPasses];
             // its time on the GPU (TF_NATIVE_PROFILE=1)
             VkQueryPool stamps = VK_NULL_HANDLE;
             float period = 0.0f;
@@ -214,6 +248,7 @@ namespace nr::vk::window
             std::vector<uint8_t> last;
             int lastW = 0, lastH = 0;
             Fsr fsr;
+            Crt crt;
             // presents and their times on the screen (present_wait)
             uint64_t presentId = 0;
             std::deque<int64_t> shownNs;
@@ -615,6 +650,25 @@ namespace nr::vk::window
                     s.fsr.timed = 0u;
                 }
             }
+            if (Crt &u = s.crt; u.stamped[f])
+            {
+                u.stamped[f] = false;
+                uint64_t t[2] = {};
+                if (vkGetQueryPoolResults(s.dev.device, u.stamps, 2u * f, 2u, sizeof(t), t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] >= t[0])
+                {
+                    u.ms += static_cast<double>(t[1] - t[0]) * u.period / 1.0e6;
+                    ++u.timed;
+                }
+                if (const int64_t now = nowNs(); u.timed && now - u.toldNs > 10000000000ll)
+                {
+                    if (u.toldNs)
+                        std::fprintf(stderr, "[vulkan window] CRT filter: %.3f ms a picture on the GPU (%u pictures, %ux%u)\n", u.ms / u.timed, u.timed,
+                                     u.pictures[nr::crt::kScreen].w, u.pictures[nr::crt::kScreen].h);
+                    u.toldNs = now;
+                    u.ms = 0.0;
+                    u.timed = 0u;
+                }
+            }
             // (the shot this frame read back, as RGBA rows)
             if (s.shotTaken[f] && s.shotMapped[f])
             {
@@ -687,13 +741,13 @@ namespace nr::vk::window
             return m;
         }
 
-        VkPipeline fsrPipeline(VkShaderModule vs, VkShaderModule ps, const char *entry)
+        VkPipeline fsrPipeline(VkShaderModule vs, VkShaderModule ps, const char *entry, VkPipelineLayout layout = VK_NULL_HANDLE, const char *vsEntry = "vsMain")
         {
             State &s = S();
             VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
             stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
             stages[0].module = vs;
-            stages[0].pName = "vsMain";
+            stages[0].pName = vsEntry;
             stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
             stages[1].module = ps;
             stages[1].pName = entry;
@@ -732,7 +786,7 @@ namespace nr::vk::window
             ci.pMultisampleState = &ms;
             ci.pColorBlendState = &cb;
             ci.pDynamicState = &ds;
-            ci.layout = s.fsr.layout;
+            ci.layout = layout ? layout : s.fsr.layout;
             VkPipeline p = VK_NULL_HANDLE;
             ok(vkCreateGraphicsPipelines(s.dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &p), "vkCreateGraphicsPipelines (FSR 1)");
             return p;
@@ -828,6 +882,34 @@ namespace nr::vk::window
             return p.view != VK_NULL_HANDLE;
         }
 
+        // A triangle over the whole of `to`, which is then ready to be read.
+        void drawPass(VkCommandBuffer c, VkPipeline pipeline, VkPipelineLayout layout, VkDescriptorSet set, PassImage &to)
+        {
+            barrier(c, to.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+            VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            att.imageView = to.view;
+            att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ri.renderArea = {{0, 0}, {to.w, to.h}};
+            ri.layerCount = 1u;
+            ri.colorAttachmentCount = 1u;
+            ri.pColorAttachments = &att;
+            vkCmdBeginRendering(c, &ri);
+            // (Direct3D's Y up in the shader: the viewport turned over, as the backend's own - nr_vulkan.cpp setViewport)
+            const VkViewport vp{0.0f, static_cast<float>(to.h), static_cast<float>(to.w), -static_cast<float>(to.h), 0.0f, 1.0f};
+            vkCmdSetViewport(c, 0u, 1u, &vp);
+            vkCmdSetScissor(c, 0u, 1u, &ri.renderArea);
+            vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0u, 1u, &set, 0u, nullptr);
+            vkCmdDraw(c, 3u, 1u, 0u, 0u);
+            vkCmdEndRendering(c);
+            barrier(c, to.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        }
+
         void fsrPass(VkCommandBuffer c, int f, int which, VkPipeline pipeline, VkImageView from, const float src[4], PassImage &to)
         {
             State &s = S();
@@ -848,29 +930,7 @@ namespace nr::vk::window
             w[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
             w[1].pImageInfo = &ii;
             vkUpdateDescriptorSets(s.dev.device, 2u, w, 0u, nullptr);
-            barrier(c, to.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
-                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-            VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            att.imageView = to.view;
-            att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-            ri.renderArea = {{0, 0}, {to.w, to.h}};
-            ri.layerCount = 1u;
-            ri.colorAttachmentCount = 1u;
-            ri.pColorAttachments = &att;
-            vkCmdBeginRendering(c, &ri);
-            // (Direct3D's Y up in the shader: the viewport turned over, as the backend's own - nr_vulkan.cpp setViewport)
-            const VkViewport vp{0.0f, static_cast<float>(to.h), static_cast<float>(to.w), -static_cast<float>(to.h), 0.0f, 1.0f};
-            vkCmdSetViewport(c, 0u, 1u, &vp);
-            vkCmdSetScissor(c, 0u, 1u, &ri.renderArea);
-            vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-            vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, u.layout, 0u, 1u, &u.sets[f][which], 0u, nullptr);
-            vkCmdDraw(c, 3u, 1u, 0u, 0u);
-            vkCmdEndRendering(c);
-            barrier(c, to.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            drawPass(c, pipeline, u.layout, u.sets[f][which], to);
         }
 
         // This frame's request, recorded before the window's drawing (the submit waits for the picture at the fragment shader).
@@ -907,6 +967,191 @@ namespace nr::vk::window
             std::memcpy(u.doneSrc, u.src, sizeof(u.src));
         }
 
+        // ---- The CRT filter (nr_crt.h): five passes, each a triangle over a picture of its size ----------------------------
+        void dropCrt()
+        {
+            State &s = S();
+            Crt &u = s.crt;
+            if (u.outSet && s.imguiReady)
+                ImGui_ImplVulkan_RemoveTexture(u.outSet);
+            for (PassImage &p : u.pictures)
+                dropPass(p);
+            if (u.constants)
+                vmaDestroyBuffer(s.dev.vma, u.constants, u.constantsAlloc);
+            if (u.stamps)
+                vkDestroyQueryPool(s.dev.device, u.stamps, nullptr);
+            for (VkPipeline x : u.pipelines)
+                if (x)
+                    vkDestroyPipeline(s.dev.device, x, nullptr);
+            if (u.pool)
+                vkDestroyDescriptorPool(s.dev.device, u.pool, nullptr);
+            if (u.layout)
+                vkDestroyPipelineLayout(s.dev.device, u.layout, nullptr);
+            if (u.setLayout)
+                vkDestroyDescriptorSetLayout(s.dev.device, u.setLayout, nullptr);
+            u = Crt{};
+            u.tried = true; // (the window is going: not made again)
+        }
+
+        VkShaderModule crtModule(const char *entry, const char *profile)
+        {
+            namespace sh = nr::vulkan::shaders;
+            const sh::Baked *b = sh::find(sh::keyOf(nr::crt::kHlsl, sizeof(nr::crt::kHlsl) - 1u, entry, profile, {}));
+            VkShaderModule m = VK_NULL_HANDLE;
+            if (!b)
+            {
+                std::fprintf(stderr, "[vulkan window] CRT filter: its shader %s is not built in\n", entry);
+                return m;
+            }
+            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            ci.codeSize = static_cast<size_t>(b->count) * 4u;
+            ci.pCode = b->words;
+            ok(vkCreateShaderModule(S().dev.device, &ci, nullptr, &m), "vkCreateShaderModule (CRT filter)");
+            return m;
+        }
+
+        bool crtReady()
+        {
+            State &s = S();
+            Crt &u = s.crt;
+            constexpr uint32_t kPasses = nr::crt::kPasses;
+            static_assert(sizeof(nr::crt::Constants) == kFsrConstants);
+            if (u.tried)
+                return u.ok;
+            u.tried = true;
+            // (nr_vulkan_shaders.h's registers: b0 at 0, t0 and t1 at 10 and 11, s0 at 20)
+            VkDescriptorSetLayoutBinding b[4] = {};
+            const uint32_t at[4] = {0u, 10u, 11u, 20u};
+            const VkDescriptorType kinds[4] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER};
+            for (int i = 0; i < 4; ++i)
+            {
+                b[i].binding = at[i];
+                b[i].descriptorType = kinds[i];
+                b[i].descriptorCount = 1u;
+                b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+            }
+            b[3].pImmutableSamplers = &s.linear;
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            li.bindingCount = 4u;
+            li.pBindings = b;
+            const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kPasses * kInFlight},
+                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2u * kPasses * kInFlight},
+                                                   {VK_DESCRIPTOR_TYPE_SAMPLER, kPasses * kInFlight}};
+            VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            pi.maxSets = kPasses * kInFlight;
+            pi.poolSizeCount = 3u;
+            pi.pPoolSizes = sizes;
+            bool good = ok(vkCreateDescriptorSetLayout(s.dev.device, &li, nullptr, &u.setLayout), "vkCreateDescriptorSetLayout (CRT filter)") &&
+                        ok(vkCreateDescriptorPool(s.dev.device, &pi, nullptr, &u.pool), "vkCreateDescriptorPool (CRT filter)");
+            VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            pl.setLayoutCount = 1u;
+            pl.pSetLayouts = &u.setLayout;
+            good = good && ok(vkCreatePipelineLayout(s.dev.device, &pl, nullptr, &u.layout), "vkCreatePipelineLayout (CRT filter)") &&
+                   makeHostBuffer(kFsrConstants * kPasses * kInFlight, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, false, u.constants, u.constantsAlloc, u.mapped);
+            for (int f = 0; good && f < kInFlight; ++f)
+            {
+                VkDescriptorSetLayout all[kPasses];
+                for (VkDescriptorSetLayout &x : all)
+                    x = u.setLayout;
+                VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                ai.descriptorPool = u.pool;
+                ai.descriptorSetCount = kPasses;
+                ai.pSetLayouts = all;
+                good = ok(vkAllocateDescriptorSets(s.dev.device, &ai, u.sets[f]), "vkAllocateDescriptorSets (CRT filter)");
+            }
+            const VkShaderModule vs = good ? crtModule("crtVs", "vs_6_0") : VK_NULL_HANDLE;
+            good = good && vs;
+            for (uint32_t p = 0; good && p < kPasses; ++p)
+            {
+                const VkShaderModule ps = crtModule(nr::crt::kHlslEntries[p], "ps_6_0");
+                if (ps)
+                {
+                    u.pipelines[p] = fsrPipeline(vs, ps, nr::crt::kHlslEntries[p], u.layout, "crtVs");
+                    vkDestroyShaderModule(s.dev.device, ps, nullptr);
+                }
+                good = u.pipelines[p] != VK_NULL_HANDLE;
+            }
+            if (vs)
+                vkDestroyShaderModule(s.dev.device, vs, nullptr);
+            u.ok = good;
+            const char *profile = std::getenv("TF_NATIVE_PROFILE");
+            if (u.ok && profile && *profile == '1')
+            {
+                VkPhysicalDeviceProperties props{};
+                vkGetPhysicalDeviceProperties(s.dev.phys, &props);
+                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qi.queryCount = 2u * kInFlight;
+                if (props.limits.timestampPeriod > 0.0f && ok(vkCreateQueryPool(s.dev.device, &qi, nullptr, &u.stamps), "vkCreateQueryPool (CRT filter)"))
+                    u.period = props.limits.timestampPeriod;
+            }
+            std::fprintf(stderr, "[vulkan window] CRT filter: %s\n", u.ok ? "ready" : "its passes could not be made - the picture is shown without it");
+            return u.ok;
+        }
+
+        void crtPass(VkCommandBuffer c, int f, int which, VkImageView from, VkImageView halo, PassImage &to)
+        {
+            State &s = S();
+            Crt &u = s.crt;
+            const VkDeviceSize at = kFsrConstants * static_cast<VkDeviceSize>(nr::crt::kPasses * f + which);
+            std::memcpy(static_cast<uint8_t *>(u.mapped) + at, u.c[which].k, sizeof(u.c[which].k));
+            vmaFlushAllocation(s.dev.vma, u.constantsAlloc, at, sizeof(u.c[which].k));
+            const VkDescriptorBufferInfo bi{u.constants, at, sizeof(u.c[which].k)};
+            const VkDescriptorImageInfo ii[2] = {{VK_NULL_HANDLE, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {VK_NULL_HANDLE, halo, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+            VkWriteDescriptorSet w[3] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            for (int i = 0; i < 3; ++i)
+            {
+                w[i].dstSet = u.sets[f][which];
+                w[i].descriptorCount = 1u;
+                w[i].dstBinding = i == 0 ? 0u : 9u + static_cast<uint32_t>(i);
+                w[i].descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            }
+            w[0].pBufferInfo = &bi;
+            w[1].pImageInfo = &ii[0];
+            w[2].pImageInfo = &ii[1];
+            vkUpdateDescriptorSets(s.dev.device, 3u, w, 0u, nullptr);
+            drawPass(c, u.pipelines[which], u.layout, u.sets[f][which], to);
+        }
+
+        // This frame's request, recorded before the window's drawing (after the platform's textures are copied up).
+        void crtRecord(VkCommandBuffer c, int f)
+        {
+            State &s = S();
+            Crt &u = s.crt;
+            if (!u.asked)
+                return;
+            u.asked = false;
+            if (u.valid)
+                return;
+            VkImageView from = VK_NULL_HANDLE;
+            if (u.movie)
+                from = u.movie->view;
+            else if (s.drawn >= 0)
+            {
+                std::lock_guard<std::mutex> lock(s.picMutex);
+                from = s.pics[s.drawn].view;
+            }
+            if (!from)
+                return;
+            if (u.stamps)
+            {
+                vkCmdResetQueryPool(c, u.stamps, 2u * f, 2u);
+                vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, u.stamps, 2u * f);
+            }
+            for (int p = 0; p < nr::crt::kPasses; ++p)
+            {
+                // (the glow is made from the signal's picture, and the tube reads both)
+                const VkImageView source = p == nr::crt::kTv ? from : u.pictures[p == nr::crt::kScreen ? nr::crt::kSignal : p - 1].view;
+                crtPass(c, f, p, source, p == nr::crt::kScreen ? u.pictures[nr::crt::kGlowDown].view : source, u.pictures[p]);
+            }
+            if (u.stamps)
+            {
+                vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, u.stamps, 2u * f + 1u);
+                u.stamped[f] = true;
+            }
+            u.valid = true;
+        }
+
         // ---- the platform's presenter -------------------------------------------------------------------------------
         bool open(void *window)
         {
@@ -941,6 +1186,7 @@ namespace nr::vk::window
             s.drawn = -1;
             s.drawnValue = 0;
             s.fsr.asked = false;
+            s.crt.asked = false;
             s.frameOpen = true;
             ImGui_ImplVulkan_NewFrame();
             return true;
@@ -1091,6 +1337,7 @@ namespace nr::vk::window
             vkBeginCommandBuffer(c, &bi);
             uploadTextures(c);
             fsrRecord(c, f);
+            crtRecord(c, f);
             barrier(c, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
             VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1236,6 +1483,7 @@ namespace nr::vk::window
             for (int y = 0; y < t->h; ++y)
                 std::memcpy(t->pixels.data() + y * row, static_cast<const uint8_t *>(pixels) + static_cast<size_t>(y) * pitch, row);
             t->dirty = true;
+            ++t->version;
         }
 
         void setTextureFilter(uint64_t texture, bool linear)
@@ -1255,6 +1503,11 @@ namespace nr::vk::window
             if (!t)
                 return;
             s.textures.erase(std::remove(s.textures.begin(), s.textures.end(), t), s.textures.end());
+            if (s.crt.movie == t)
+            {
+                s.crt.movie = nullptr;
+                s.crt.asked = s.crt.valid = false;
+            }
             if (!s.imguiReady)
             {
                 delete t;
@@ -1376,6 +1629,7 @@ namespace nr::vk::window
         for (int f = 0; f < kInFlight; ++f)
             frameDone(f);
         dropFsr();
+        dropCrt();
         if (s.imguiReady)
             ImGui_ImplVulkan_Shutdown(); // (its descriptor sets go with its pool: nothing is drawn any more)
         s.imguiReady = false;
@@ -1571,6 +1825,67 @@ namespace nr::vk::window
             ++u.toldSizes;
             std::fprintf(stderr, "[vulkan window] FSR 1: %.0fx%.0f -> %dx%d%s\n", src[2], src[3], outWidth, outHeight, stretched ? " (stretched to the window)" : "");
         }
+        out = u.texture;
+        return out != 0u;
+    }
+
+    bool crt(unsigned int texture, int width, int height, const float src[4], int outWidth, int outHeight, int lines, unsigned int &out)
+    {
+        State &s = S();
+        Crt &u = s.crt;
+        if (!s.imguiReady || !s.frameOpen || !texture || outWidth <= 0 || outHeight <= 0 || !crtReady())
+            return false;
+        Tex *movie = nullptr;
+        uint64_t value = s.drawnValue;
+        if (texture != s.pictureTexture)
+        {
+            movie = reinterpret_cast<Tex *>(ps2_platform::textureHandle(texture));
+            if (std::find(s.textures.begin(), s.textures.end(), movie) == s.textures.end() || !imguiTexture(reinterpret_cast<uint64_t>(movie)))
+                return false;
+            value = movie->version;
+        }
+        else if (s.drawn < 0)
+            return false;
+        nr::crt::Size sizes[nr::crt::kPasses];
+        bool again = !u.outSet;
+        for (int p = 0; p < nr::crt::kPasses; ++p)
+        {
+            sizes[p] = nr::crt::sizeOf(static_cast<nr::crt::Pass>(p), outWidth, outHeight, lines);
+            const PassImage &i = u.pictures[p];
+            again = again || !i.image || i.w != static_cast<uint32_t>(sizes[p].w) || i.h != static_cast<uint32_t>(sizes[p].h);
+        }
+        if (again && u.asked) // (this frame draws the pictures as they are already)
+            return false;
+        if (again)
+        {
+            if (u.outSet)
+                ImGui_ImplVulkan_RemoveTexture(u.outSet);
+            u.outSet = VK_NULL_HANDLE;
+            u.valid = false;
+            for (int p = 0; p < nr::crt::kPasses; ++p)
+                if (!fsrImage(u.pictures[p], static_cast<uint32_t>(sizes[p].w), static_cast<uint32_t>(sizes[p].h)))
+                    return false;
+            u.outSet = ImGui_ImplVulkan_AddTexture(s.nearest, u.pictures[nr::crt::kScreen].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            const uint64_t set = reinterpret_cast<uint64_t>(u.outSet);
+            if (!u.texture)
+                u.texture = ps2_platform::registerExternalTexture(set, outWidth, outHeight);
+            else
+                ps2_platform::updateExternalTexture(u.texture, set, outWidth, outHeight);
+            if (u.toldSizes < 8u)
+            {
+                ++u.toldSizes;
+                std::fprintf(stderr, "[vulkan window] CRT filter: %.0fx%.0f -> %dx%d, by %d lines\n", src[2], src[3], outWidth, outHeight, lines);
+            }
+        }
+        // (the same picture with the same settings: the one drawn last is still there)
+        const bool same = u.valid && u.movie == movie && u.value == value;
+        nr::crt::Constants c[nr::crt::kPasses];
+        nr::crt::constants(src, width, height, outWidth, outHeight, lines, false, c);
+        u.valid = same && std::memcmp(c, u.c, sizeof(c)) == 0;
+        std::memcpy(u.c, c, sizeof(c));
+        u.movie = movie;
+        u.value = value;
+        u.asked = true;
         out = u.texture;
         return out != 0u;
     }

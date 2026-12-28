@@ -141,6 +141,10 @@ namespace nr
         // texture for DrawTexturePro, read 1:1 - or, `stretched`, bilinear. False: not done (the window's own stretch).
         virtual bool upscaleWindowPicture(unsigned int /*texture*/, const float /*src*/[4], int /*outWidth*/, int /*outHeight*/, float /*sharpness*/,
                                           bool /*stretched*/, unsigned int & /*out*/) { return false; }
+        // (nr_crt.h) The CRT filter on a texture of the window's - the picture just taken, or a movie's (width x height) - its
+        // source rect to outWidth x outHeight pixels before the window draws; `out` the result, read 1:1. False: not done.
+        virtual bool crtWindowPicture(unsigned int /*texture*/, int /*width*/, int /*height*/, const float /*src*/[4], int /*outWidth*/,
+                                      int /*outHeight*/, int /*lines*/, unsigned int & /*out*/) { return false; }
 
         // ---- settings (any thread, from the next frame) ----
 #if defined(__linux__)

@@ -11,7 +11,12 @@
 // lit; on a monitor or a TV, full screen as on any PC. The screen is looked at every two seconds, so the dock can be used
 // while the game runs.
 //
-// TF_DECK=1 / 0: as if this were one / not. TF_DECK_SYSFS=<folder> (tests): that folder read in place of /sys.
+// A Steam Machine (Valve's console for the TV, 2026) runs the same SteamOS and has a mode of its own beside the Deck's: its
+// board is named Fremont, it has no screen of its own, and its graphics chip is about five times the Deck's. Told by its name
+// before anything else: SteamOS has said SteamDeck=1 there too.
+//
+// TF_DECK=1 / machine / 0: as if this were a Deck / a Steam Machine / neither. TF_DECK_SYSFS=<folder> (tests): that folder read
+// in place of /sys.
 
 #include <string>
 
@@ -20,7 +25,8 @@ namespace deck
     // main(), before play_mode::begin.
     void begin();
     bool isDeck();
-    // Whether the Steam Deck mode can be chosen here: on a Deck, and where Proton or Linux may hide that it is one.
+    bool isMachine();
+    // Whether the Steam Deck and Steam Machine modes can be chosen here: on those, and where Proton or Linux may hide them.
     bool possible();
 
     struct Screen
@@ -28,6 +34,7 @@ namespace deck
         bool known = false;     // (the system says which screen is lit)
         bool internal = false;  // the Deck's own
         int width = 0, height = 0; // its size, as it is held (0: not known)
+        int lines = 0;          // a monitor or a TV: the lines of its best size (0: not known)
     };
     Screen screen();
     // The picture is on the Deck's own 7-inch screen (whatever the mode): the menu's text is larger there.

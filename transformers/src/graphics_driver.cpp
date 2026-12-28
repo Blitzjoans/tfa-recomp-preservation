@@ -146,6 +146,8 @@ namespace graphics_driver
         static const char *const said = std::getenv("TF_LOW_END");
         if (play_mode::deck() && !(said && *said)) // (whatever memory Proton gives its graphics chip)
             return true;
+        if (play_mode::machine() && !(said && *said)) // (its card has 8 GB of its own, however Proton tells it)
+            return false;
         static const bool low = [] {
             if (const char *e = said; e && *e)
                 return *e == '1';

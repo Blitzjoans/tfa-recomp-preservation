@@ -3,6 +3,7 @@
 #include "menu_text.h"
 
 #include "language.h"
+#include "phone.h"
 
 #include "imgui.h"
 
@@ -11,10 +12,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace menu_text
@@ -29,6 +32,38 @@ namespace menu_text
 #include "menu_words.inc"
         };
 
+        // (phone.h) On a phone the texts that tell of "this PC" tell of "this phone": the table's own words with that changed.
+        const Word *forPhone(const Word &w)
+        {
+            static const std::pair<const char *, const char *> kChanges[5][8] = {
+                {{"this PC", "this phone"}, {"your PC", "your phone"}, {"the PC's", "the phone's"}, {"the PC is", "the phone is"}, {"of the PC.", "of the phone."}, {"PC version", "phone version"}},
+                {{"ce PC", "ce téléphone"}, {"votre PC", "votre téléphone"}, {"du PC", "du téléphone"}, {"le PC", "le téléphone"}, {"version PC", "version téléphone"}},
+                {{"este PC", "este móvil"}, {"tu PC", "tu móvil"}, {"del PC", "del móvil"}, {"el PC", "el móvil"}, {"versión de PC", "versión de móvil"}},
+                {{"diesem PC", "diesem Handy"}, {"deines PCs", "deines Handys"}, {"des PCs", "des Handys"}, {"deinen PC", "dein Handy"}, {"der PC", "das Handy"}, {"PC-Version", "Handy-Version"}, {"diesen PC", "dieses Handy"}},
+                {{"questo PC", "questo telefono"}, {"tuo PC", "tuo telefono"}, {"del PC", "del telefono"}, {"dal PC", "dal telefono"}, {"il PC", "il telefono"}, {"versione PC", "versione per telefono"}}};
+            static std::deque<std::string> texts; // (never moved: the words point into it)
+            static std::deque<Word> words;
+            Word made = w;
+            bool changed = false;
+            for (int l = 0; l < 5; ++l)
+            {
+                std::string text = w.in[l];
+                const std::string before = text;
+                for (const auto &[from, to] : kChanges[l])
+                    for (size_t at = from ? text.find(from) : std::string::npos; at != std::string::npos; at = text.find(from, at + std::strlen(to)))
+                        text.replace(at, std::strlen(from), to);
+                if (text == before)
+                    continue;
+                texts.push_back(std::move(text));
+                made.in[l] = texts.back().c_str();
+                changed = true;
+            }
+            if (!changed)
+                return &w;
+            words.push_back(made);
+            return &words.back();
+        }
+
         const Word *find(std::string_view text)
         {
             static const auto map = []
@@ -36,7 +71,7 @@ namespace menu_text
                 std::unordered_map<std::string_view, const Word *> m;
                 m.reserve(std::size(kWords));
                 for (const Word &w : kWords)
-                    m.emplace(w.in[0], &w);
+                    m.emplace(w.in[0], phone::on() ? forPhone(w) : &w);
                 return m;
             }();
             const auto it = map.find(text);
@@ -61,7 +96,7 @@ namespace menu_text
         if (!text || !*text)
             return text;
         const uint32_t l = language::current();
-        const Word *w = l >= 2u && l <= 5u ? find(text) : nullptr;
+        const Word *w = l <= 5u && (l >= 2u || (l == 1u && phone::on())) ? find(text) : nullptr;
         if (w)
             return w->in[l - 1u];
         if (l >= 2u)
@@ -149,6 +184,11 @@ namespace menu_text
     std::string t(const std::string &text)
     {
         const uint32_t l = text.empty() ? 1u : language::current();
+        if (l == 1u && phone::on() && !text.empty())
+        {
+            const Word *w = find(text);
+            return w ? w->in[0] : text;
+        }
         if (l < 2u || l > 5u)
             return text;
         if (const Word *w = find(text))

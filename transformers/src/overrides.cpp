@@ -76,6 +76,7 @@
 #include "runtime/ps2_vif1_thread.h"
 #include "nr_install.h"
 #include "nr_taa.h" // (TODO 299: the temporal upscaler's motion wants the second pass at the frame before's pose)
+#include "nr_crt.h" // (the CRT filter: the lines the console's picture has)
 
 #include <algorithm>
 #include <array>
@@ -611,6 +612,12 @@ namespace
 
     void updateDisplayAspect(const uint8_t *rdram)
     {
+#if defined(TF_GAME_PAL)
+        // (as displayPixelMeasure tells the 50 Hz mode: the console sends 512 lines there, 448 in the 60 Hz one)
+        uint32_t standard = 0u;
+        std::memcpy(&standard, rdram + 0x006CDD38u, sizeof(standard));
+        nr::crt::setLines(standard == 1u && rdram[0x006CF658u] == 0u ? 512 : 448);
+#endif
         float aspect = g_liveFmvStreams != 0 ? movieFrameAspect(rdram) : 4.0f / 3.0f;
         if (g_liveFmvStreams == 0)
         {

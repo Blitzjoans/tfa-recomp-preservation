@@ -156,7 +156,7 @@ namespace
     // (PS2X_WIDESCREEN) 16:9. PS2X_WINDOW and full screen are left alone.
     void sizeWindowForScreen()
     {
-        if (std::getenv("PS2X_WINDOW") || IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) || play_mode::deck())
+        if (std::getenv("PS2X_WINDOW") || IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) || play_mode::ownScreen())
             return;
         const int monitor = GetCurrentMonitor();
         const int height = std::max(480, GetMonitorHeight(monitor) * 2 / 3);
@@ -421,8 +421,8 @@ int main(int argc, char *argv[])
     // left out, hidden, silent, turbo.
     playrec::prepareReplay();
     // (0.7.1) Built-in or low-end graphics: once, the graphics rows of settings.ini back to the laptop defaults (a copy
-    // kept; laptop_reset.h). Before the file is read. Not on a Steam Deck: its mode has those values and a file of its own.
-    if (!deck::isDeck())
+    // kept; laptop_reset.h). Before the file is read. Not on a Steam Deck: its mode has those values and a file of its own; nor on a Steam Machine.
+    if (!deck::isDeck() && !deck::isMachine())
         laptop_reset::run();
     // (TODO 339) The old Ultra preset's forest moved to the new Ultra's, once per settings file, in the file itself.
     ultra_migrate::run();
@@ -430,7 +430,7 @@ int main(int argc, char *argv[])
     // anything reads it: a variable already set wins (ps2_settings.h).
     play_mode::select(); // (the mode's own file: settings.ini, or settings_ps2.ini)
     ps2_settings::loadFile();
-    deck::prepare(); // (the Steam Deck mode's window and prompts, over what a file says of them)
+    deck::prepare(); // (the Steam Deck and Steam Machine modes' window and prompts, over what a file says of them)
     startStep("settings read");
     // Respect saved display choices; a first launch from the couch starts full screen.
     if (const char *mode = std::getenv("RECOMPLAUNCHER_MODE"); mode && std::string(mode) == "bigpicture" &&

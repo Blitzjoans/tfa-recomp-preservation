@@ -10,6 +10,7 @@
 #include "dynamic_scale.h"
 
 #include "mod_menu.h"
+#include "nr_crt.h"
 #include "nr_frame.h"
 #include "nr_install.h"
 #include "phone.h"
@@ -45,6 +46,10 @@ namespace dynamic_scale
         constexpr double kUpShare = 0.70;    // (the way up: under this share at the current level)
         constexpr int kDownSeconds = 2, kUpSeconds = 10, kDeckUpSeconds = 6;
         constexpr auto kFailMemory = std::chrono::seconds(60);
+
+        // (the CRT filter works in the window too, more than FSR 1: 1.2 ms at 1280x800 on a chip like the Deck's)
+        constexpr double kCrtShare = 0.92;
+        double budgetOf(double milliseconds) { return milliseconds * (nr::crt::on() ? kCrtShare : 1.0); }
 
         int g_level = -1; // (kLevels' index; -1 before the first tick)
         int g_overSeconds = 0, g_upSeconds = 0;
@@ -168,7 +173,7 @@ namespace dynamic_scale
             }
             if (gpu <= 0.0)
                 return;
-            const double budget = 1000.0 / (cap <= 0 ? 60 : cap);
+            const double budget = budgetOf(1000.0 / (cap <= 0 ? 60 : cap));
             if (fast && phone::heat() == 1 && gpu > 0.6 * budget) // (getting warm at a fast screen's rate: before Android slows it)
             {
                 phone::hold(phone::Held::Heat, gpu);
@@ -280,7 +285,7 @@ namespace dynamic_scale
         if (gpu <= 0.0)
             return; // (no timestamps yet: a menu, a load)
         const int target = cap <= 0 ? 60 : std::min(cap, 60);
-        const double budget = 1000.0 / target;
+        const double budget = budgetOf(1000.0 / target);
         g_levelP90[g_level] = gpu;
         const auto wouldTake = [&](int level) { return gpu * pixels(level) / std::max(0.01, pixels(g_level)); };
         if (g_byPixels && gpu <= kDeckOverShare * budget)

@@ -93,6 +93,10 @@ namespace nr::vk::window
     // nr_swapchain.cpp, as Direct3D 12's window draws in GLSL). `out`: the second picture as a texture, read 1:1 or bilinear
     // (`stretched`: the output held to fewer lines than the window's). False: not done.
     bool upscale(unsigned int texture, const float src[4], int outWidth, int outHeight, float sharpness, bool stretched, unsigned int &out);
+    // The CRT filter (nr_crt.h) on the picture latest() just gave or on a texture of the platform's (a movie's): asked here, its
+    // five passes recorded before the window's drawing. `out`: the result as a texture, outWidth x outHeight, read 1:1. False:
+    // not done.
+    bool crt(unsigned int texture, int width, int height, const float src[4], int outWidth, int outHeight, int lines, unsigned int &out);
     // Waits until a picture newer than `serial` is published, or until `untilNs` (steady clock): true when one is. lastNs:
     // when the last one was.
     bool waitNewer(uint64_t serial, int64_t untilNs, int64_t &lastNs);

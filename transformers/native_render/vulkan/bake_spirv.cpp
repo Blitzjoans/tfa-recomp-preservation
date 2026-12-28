@@ -7,6 +7,7 @@
 #include "nr_hlsl_sources.h" // (generated from nr_d3d.cpp: extract_hlsl.cmake)
 #include "nr_vulkan_dxc.h"
 #include "nr_vulkan_shaders.h"
+#include "nr_crt_hlsl.h"
 
 #include <chrono>
 #include <cstdio>
@@ -138,6 +139,10 @@ int main(int argc, char **argv)
     for (const char *entry : {"psEasu", "psRcas"})
         b.add(kPresentShader, sizeof(kPresentShader) - 1u, entry, "ps_6_0");
     b.add(kPresentShader, sizeof(kPresentShader) - 1u, "vsMain", "vs_6_0");
+    // The window's CRT filter (nr_crt.h).
+    b.add(nr::crt::kHlsl, sizeof(nr::crt::kHlsl) - 1u, "crtVs", "vs_6_0");
+    for (const char *entry : nr::crt::kHlslEntries)
+        b.add(nr::crt::kHlsl, sizeof(nr::crt::kHlsl) - 1u, entry, "ps_6_0");
     // The grass's compute pass (nr_vulkan.cpp grassgpu): its divisions in double, and in float for a GPU without doubles.
     for (const char *entry : {"CsCount", "CsScan", "CsWrite"})
     {

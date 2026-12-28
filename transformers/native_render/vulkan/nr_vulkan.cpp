@@ -4311,6 +4311,10 @@ namespace nr::vulkan
             {
                 return vk::window::on() && vk::window::upscale(texture, src, outWidth, outHeight, sharpness, stretched, out);
             }
+            bool crtWindowPicture(unsigned int texture, int width, int height, const float src[4], int outWidth, int outHeight, int lines, unsigned int &out) override
+            {
+                return vk::window::on() && vk::window::crt(texture, width, height, src, outWidth, outHeight, lines, out);
+            }
 
 #if defined(__linux__)
             void setWindowSize(int width, int height) override
