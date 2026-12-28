@@ -15,6 +15,7 @@
 #include "runtime/ps2_sony_pad.h"
 
 #include "port_ext.h"
+#include "game_manual.h"
 #include "hd_movies.h"
 #include "graphics_driver.h"
 #include "console_attach.h"
@@ -630,9 +631,9 @@ int main(int argc, char *argv[])
                 panel->draw(rt);
                 // The panels need the cursor: the game only gets the mouse while both are hidden.
                 // (the pause menu's cursor: menu_mouse.h; none of the clicks while F1 or the debugger is up, TODO 286)
-                menu_mouse::windowFrame(GetScreenWidth(), GetScreenHeight(), panel->isVisible() || mod_menu::isOpen());
+                menu_mouse::windowFrame(GetScreenWidth(), GetScreenHeight(), panel->isVisible() || mod_menu::isOpen() || game_manual::isOpen());
                 // (TODO 290 (6): F1 > Controls > Mouse in the game Off - never taken, so no turning or buttons from it)
-                ps2_host_input::setMouseCaptureAllowed(!panel->isVisible() && !mod_menu::isOpen() && !menu_mouse::wantsCursor() &&
+                ps2_host_input::setMouseCaptureAllowed(!panel->isVisible() && !mod_menu::isOpen() && !game_manual::isOpen() && !menu_mouse::wantsCursor() &&
                                                        menu_mouse::gameMouseOn());
                 nr::overlaysDrawn(); // (nr_core S12: only under TF_NATIVE_SWAPCHAIN=1 - the core presents this picture with the overlays)
             },

@@ -12,6 +12,7 @@
 
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/modulemgr.h>
@@ -44,7 +45,7 @@ extern "C"
 {
     // The program's memory: the C library's heap (guest RAM, the GS, everything C++ makes) and the main thread's stack.
     int _newlib_heap_size_user = 208 * 1024 * 1024;
-    unsigned int sceUserMainThreadStackSize = 1024u * 1024u;
+    unsigned int sceUserMainThreadStackSize = 2u * 1024u * 1024u; // (main()'s own locals take half a megabyte)
 
     int __real_main(int argc, char *argv[]);
     int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg);
@@ -73,6 +74,10 @@ extern "C"
         const unsigned stack = g_ps2xNextThreadStack ? g_ps2xNextThreadStack : 1024u * 1024u;
         g_ps2xNextThreadStack = 0u;
         pthread_attr_setstacksize(&own, stack);
+        // (attributes of the caller's without a stack size - miniaudio's - would mean 4 KB: its mixing overflowed them)
+        size_t asked = 0u;
+        if (attr && pthread_attr_getstacksize(attr, &asked) == 0 && asked < 256u * 1024u)
+            pthread_attr_setstacksize(const_cast<pthread_attr_t *>(attr), 256u * 1024u);
         const int result = __real_pthread_create(thread, attr ? attr : &own, tfThreadMain, s);
         pthread_attr_destroy(&own);
         if (result != 0)
@@ -132,12 +137,8 @@ namespace
             if (m_renderer)
                 SDL_DestroyRenderer(m_renderer);
             SDL_DestroySurface(m_surface);
-            if (m_block >= 0)
-            {
-                sceDisplaySetFrameBuf(nullptr, SCE_DISPLAY_SETBUF_NEXTFRAME);
-                sceDisplayWaitVblankStart();
-                sceKernelFreeMemBlock(m_block);
-            }
+            // (its 2 MB of video memory stay: the screen shows them until the game's first picture, and Vita3K goes on
+            // reading them after sceDisplaySetFrameBuf(nullptr))
         }
         // (0 white, 1 green, 2 yellow, 3 red, 4 grey)
         void line(int colour, const char *format, ...) __attribute__((format(printf, 3, 4)))
@@ -269,10 +270,47 @@ namespace
             const bool there = exists((std::string(kFolder) + "/game/" + w.name).c_str());
             ready &= there || !w.must;
             page.line(there ? 1 : w.must ? 3 : 2, "  %-14s %s", w.name,
-                      there ? "OK" : w.must ? text("MISSING", "FALTA") : text("not there (no movies: fine)", "no esta (sin videos: vale)"));
+                      there ? "OK" : w.must ? text("MISSING", "FALTA") : text("not there (black ones will do)", "no esta (vale: iran en negro)"));
         }
         page.line(0, "%s", "");
         return ready;
+    }
+
+    // The game stops with its fatal error screen when a film's file is not on the disc. Those left behind get a short black
+    // one in their place (app0:films/black.pss; their names: app0:films/names.txt), a real one is never touched.
+    void fillFilms(Page &page)
+    {
+        const auto whole = [](const char *path) {
+            std::string all;
+            if (const SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0); f >= 0)
+            {
+                char part[8192];
+                for (int n; (n = sceIoRead(f, part, sizeof(part))) > 0;)
+                    all.append(part, static_cast<size_t>(n));
+                sceIoClose(f);
+            }
+            return all;
+        };
+        const std::string names = whole("app0:films/names.txt"), black = whole("app0:films/black.pss");
+        int made = 0, failed = 0;
+        for (size_t at = 0; at < names.size() && !black.empty();)
+        {
+            const size_t end = std::min(names.find('\n', at), names.size());
+            const std::string path = std::string(kFolder) + "/game/" + names.substr(at, end - at);
+            const bool named = end > at;
+            at = end + 1;
+            if (!named || exists(path.c_str()))
+                continue;
+            for (size_t cut = std::strlen(kFolder) + 6u; (cut = path.find('/', cut)) != std::string::npos; ++cut)
+                sceIoMkdir(path.substr(0, cut).c_str(), 0777);
+            const SceUID f = sceIoOpen(path.c_str(), SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+            const bool done = f >= 0 && sceIoWrite(f, black.data(), black.size()) == static_cast<int>(black.size());
+            if (f >= 0)
+                sceIoClose(f);
+            (done ? made : failed)++;
+        }
+        if (made || failed)
+            page.line(failed ? 2 : 1, text("%d missing movies filled with a black one (%d could not be)", "%d videos que faltan, rellenados con uno negro (%d sin poder)"), made, failed);
     }
 
     void setDefault(const char *name, const char *value) { setenv(name, value, 0); }
@@ -378,8 +416,11 @@ extern "C" int __wrap_main(int, char *[])
         }
         page.line(0, "%s", text("X: start the game     O: leave", "X: arrancar el juego     O: salir"));
         page.line(4, "%s", text("(the log: runs/vita.txt)", "(el registro: runs/vita.txt)"));
-        if (waitButtons(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE) & SCE_CTRL_CIRCLE)
-            sceKernelExitProcess(0);
+        // (TF_VITA_START=1 in env.txt: no waiting - for a run nobody watches)
+        if (const char *start = std::getenv("TF_VITA_START"); !(start && *start == '1'))
+            if (waitButtons(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE) & SCE_CTRL_CIRCLE)
+                sceKernelExitProcess(0);
+        fillFilms(page);
         page.line(1, "%s", text("Starting...", "Arrancando..."));
     }
 

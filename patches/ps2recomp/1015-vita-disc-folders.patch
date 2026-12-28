@@ -1,0 +1,24 @@
+Vita: the disc's folders are not taken for the memory card
+
+std::filesystem::equivalent() compares the device and the file numbers stat() gives, and the PS Vita's gives none (0 for
+all): any two folders came out as the same one, so every folder of the virtual disc was left empty as the memory card's
+is, and the game stopped on its first module (sio2man.irx) with its fatal error screen. There the paths are compared.
+
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+@@ -455,8 +455,14 @@
+             const std::string cardRoot = host.hostPath(HostPathKind::MemoryCardRoot);
+             if (cardRoot.empty())
+                 return false;
++#if defined(__vita__)
++            // (its stat() numbers neither devices nor files: equivalent() says yes to any two folders, and every folder of
++            // the disc came out empty)
++            return path.lexically_normal() == std::filesystem::path(cardRoot).lexically_normal();
++#else
+             std::error_code error;
+             return std::filesystem::equivalent(path, std::filesystem::path(cardRoot), error) && !error;
++#endif
+         }
+ 
+         bool addDirectory(size_t parent, const std::filesystem::path &path)

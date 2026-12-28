@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "out" / "build-vita"
 TITLE_ID = "TFARMADA1"
 TITLE = "Transformers Armada"
-VERSION = "00.01"
+VERSION = "00.02"
 
 
 def run(args, **kw):
@@ -99,6 +99,19 @@ def livearea(folder):
         '</livearea>\n', encoding="utf-8")
 
 
+def films(folder):
+    """The names of the disc's films, and the short black one the program puts where a film was left behind (fillFilms)."""
+    game = ROOT / "game"
+    names = sorted(p.relative_to(game).as_posix() for p in game.rglob("*") if p.suffix.upper() in (".PSS", ".M2V") and p.stem.upper() != "MAKINGOF")
+    tool = ROOT / "out" / "film_to_pss" / "film_to_pss.exe"
+    if not tool.exists():
+        run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ROOT / "tools" / "film_to_pss" / "build.ps1"])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "names.txt").write_text("".join(n + "\n" for n in names), encoding="utf-8", newline="\n")
+    run([tool, "--black", "0.5", folder / "black.pss"])
+    return [("films/names.txt", folder / "names.txt"), ("films/black.pss", folder / "black.pss")]
+
+
 def pack(tools):
     """The linked program made the console's own kind, and the VPK around it."""
     bin_ = tools / "sdk" / "vitasdk" / "bin"
@@ -120,7 +133,8 @@ def pack(tools):
     vpk = out / "TransformersArmada.vpk"
     names = ["icon0.png", "livearea/contents/bg.png", "livearea/contents/startup.png", "livearea/contents/template.xml"]
     run([bin_ / "vita-pack-vpk.exe", "-s", out / "param.sfo", "-b", out / "eboot.bin"]
-        + [x for n in names for x in ("-a", f"{page / n}=sce_sys/{n}")] + [vpk])
+        + [x for n in names for x in ("-a", f"{page / n}=sce_sys/{n}")]
+        + [x for n, f in films(out / "films") for x in ("-a", f"{f}={n}")] + [vpk])
     print(f"{vpk}: {vpk.stat().st_size / 1e6:.1f} MB")
 
 

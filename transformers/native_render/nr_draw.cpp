@@ -82,6 +82,14 @@ namespace nr::draw
         lodf[1] = static_cast<float>((tex1 >> 5) & 1u);
         lodf[2] = mmin == 1u || mmin >= 4u ? 1.0f : 0.0f;
         lodf[3] = mmin == 2u || mmin == 4u ? 1.0f : mmin == 3u || mmin == 5u ? 2.0f : 0.0f;
+        // With no mip levels (MXL 0) the GS never reads MMIN: MMAG's filter at every distance (PCSX2's authors tested it on
+        // the console). The game's TEX1 for such a texture is 0xA0 - MMAG linear, MMIN nearest: the river's reflection and
+        // the lit meshes' skins, smooth on the PS2 and drawn here in hard blocks (issue #17) before.
+        if (((tex1 >> 2) & 7u) == 0u)
+        {
+            lodf[2] = lodf[1];
+            lodf[3] = 0.0f;
+        }
     }
 
     void boundsOf(const Mesh &mesh, float lo[3], float hi[3])

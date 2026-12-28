@@ -2,11 +2,14 @@ package org.tfarmada.recomp;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.app.ApplicationExitInfo;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -43,6 +46,7 @@ public class StartActivity extends Activity {
     private static final String SHOW = "org.tfarmada.recomp.SHOW";
     private static final int PICK = 1;
     private static final int PICK_FILM = 2;
+    private static final int PICK_MANUAL = 3;
 
     private File mFiles;
     private String mElf;
@@ -52,6 +56,7 @@ public class StartActivity extends Activity {
     private Button mFirst;
     private Button mSecond;
     private Button mThird;
+    private Button mFourth;
     private String mGpu = "";
     private volatile boolean mImporting;
     private volatile boolean mStop;
@@ -82,7 +87,7 @@ public class StartActivity extends Activity {
                 : Words.in("The game is installed. From here you can share the log of the last game."));
             button(mFirst, Words.in("Play"), v -> play());
             button(mSecond, Words.in("Share the log"), v -> share());
-            button(mThird, Words.in("Add the making of"), v -> pick(PICK_FILM));
+            extras();
         }
         readGpu();
     }
@@ -151,7 +156,13 @@ public class StartActivity extends Activity {
         column.addView(row);
         mThird = new Button(this);
         mThird.setVisibility(View.GONE);
-        column.addView(mThird, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mFourth = new Button(this);
+        mFourth.setVisibility(View.GONE);
+        LinearLayout more = new LinearLayout(this);
+        more.setGravity(Gravity.CENTER);
+        more.addView(mThird);
+        more.addView(mFourth);
+        column.addView(more);
 
         mSmall = new TextView(this);
         mSmall.setTextColor(0xFF8A94A0);
@@ -201,7 +212,7 @@ public class StartActivity extends Activity {
         mBar.setVisibility(View.GONE);
         button(mFirst, Words.in("Choose the zip"), v -> pick(PICK));
         button(mSecond, null, null);
-        button(mThird, null, null);
+        noExtras();
     }
 
     private void pick(int what) {
@@ -210,7 +221,7 @@ public class StartActivity extends Activity {
         try {
             startActivityForResult(i, what);
         } catch (ActivityNotFoundException x) {
-            if (what == PICK_FILM) {
+            if (what != PICK) {
                 say(Words.in("This phone has no file picker."));
             } else {
                 askForZip(Words.in("This phone has no file picker."));
@@ -225,7 +236,80 @@ public class StartActivity extends Activity {
             take(data.getData());
         } else if (request == PICK_FILM && result == RESULT_OK && data != null && data.getData() != null && mText != null && !mImporting) {
             takeFilm(data.getData());
+        } else if (request == PICK_MANUAL && result == RESULT_OK && data != null && data.getData() != null && mText != null && !mImporting) {
+            Uri manual = data.getData();
+            new AlertDialog.Builder(this).setTitle(Words.in("The manual's language"))
+                .setItems(LANGUAGES, (d, i) -> takeManual(manual, CODES[i])).show();
         }
+    }
+
+    // ---- the printed manual, a PDF made into the pages the main menu's row shows (game_manual.h) ----
+    private static final String[] LANGUAGES = { "English", "Français", "Español", "Deutsch", "Italiano" };
+    private static final String[] CODES = { "en", "fr", "es", "de", "it" };
+    private static final int PAGE_HEIGHT = 2200;
+
+    private void takeManual(Uri manual, String language) {
+        mImporting = true;
+        mStop = false;
+        mOpening = new CancellationSignal();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        say(Words.in("Copying the manual…"));
+        mBar.setIndeterminate(true);
+        mBar.setVisibility(View.VISIBLE);
+        button(mFirst, Words.in("Cancel"), v -> stop());
+        button(mSecond, null, null);
+        noExtras();
+        new Thread(() -> {
+            String text = Words.in("The manual is there: the main menu has a new row.");
+            File to = new File(mFiles, "game/MANUAL/" + language);
+            File part = new File(mFiles, "manual.part"); // (whole, or not there)
+            clear(part);
+            try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(manual, "r", mOpening);
+                 PdfRenderer pdf = new PdfRenderer(fd)) {
+                part.mkdirs();
+                for (int i = 0; i < pdf.getPageCount(); ++i) {
+                    if (mStop) {
+                        throw new GameZip.Stopped();
+                    }
+                    try (PdfRenderer.Page page = pdf.openPage(i);
+                         FileOutputStream out = new FileOutputStream(new File(part, String.format(Locale.ROOT, "%02d.jpg", i + 1)))) {
+                        int width = Math.max(1, Math.round((float) PAGE_HEIGHT * page.getWidth() / page.getHeight()));
+                        Bitmap picture = Bitmap.createBitmap(width, PAGE_HEIGHT, Bitmap.Config.ARGB_8888);
+                        picture.eraseColor(Color.WHITE);
+                        page.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        boolean written = picture.compress(Bitmap.CompressFormat.JPEG, 88, out);
+                        picture.recycle();
+                        if (!written) {
+                            throw new IOException(Words.in("Cannot be written:") + " " + (i + 1));
+                        }
+                    }
+                }
+                clear(to);
+                to.getParentFile().mkdirs();
+                if (!part.renameTo(to)) {
+                    throw new IOException(Words.in("Cannot be written:") + " " + to.getName());
+                }
+            } catch (GameZip.Stopped | OperationCanceledException x) {
+                text = Words.in("The manual was not copied.");
+            } catch (Exception x) {
+                Log.e(TAG, "the manual", x);
+                text = Words.in("It could not be imported:") + " " + (x.getMessage() != null ? x.getMessage() : x.toString());
+            }
+            clear(part);
+            String result = text;
+            runOnUiThread(() -> filmTaken(result));
+        }, "manual").start();
+    }
+
+    /** A folder of pages of ours taken away, with them. */
+    private static void clear(File folder) {
+        File[] pages = folder.listFiles();
+        if (pages != null) {
+            for (File page : pages) {
+                page.delete();
+            }
+        }
+        folder.delete();
     }
 
     // ---- the making of's film, beside the game's own: the main menu has a row for it when it is there (making_of.h) ----
@@ -239,9 +323,9 @@ public class StartActivity extends Activity {
         mBar.setVisibility(View.VISIBLE);
         button(mFirst, Words.in("Cancel"), v -> stop());
         button(mSecond, null, null);
-        button(mThird, null, null);
+        noExtras();
         new Thread(() -> {
-            String text = Words.in("The film is there: the main menu has a new row, before «Quit game».");
+            String text = Words.in("The film is there: the main menu has a new row.");
             File to = new File(mFiles, "game/FMV/MAKINGOF.PSS");
             File part = new File(to.getPath() + ".part");
             try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(film, "r", mOpening);
@@ -288,7 +372,18 @@ public class StartActivity extends Activity {
         say(text);
         button(mFirst, Words.in("Play"), v -> play());
         button(mSecond, Words.in("Share the log"), v -> share());
+        extras();
+    }
+
+    /** What the player can add to the game's main menu: a film and the printed manual. */
+    private void extras() {
         button(mThird, Words.in("Add the making of"), v -> pick(PICK_FILM));
+        button(mFourth, Words.in("Add the manual (PDF)"), v -> pick(PICK_MANUAL));
+    }
+
+    private void noExtras() {
+        button(mThird, null, null);
+        button(mFourth, null, null);
     }
 
     private void take(Uri zip) {

@@ -3720,6 +3720,8 @@ namespace nr
             if (((oceanLog > 0 && d.mesh && d.mesh->ocean) || (waterLog > 0 && isWater && d.mesh)) && g_expandTick > 9000u)
             {
                 --(isWater ? waterLog : oceanLog);
+                std::fprintf(stderr, "[native render] (water: set %08x tex1 %llx, context 2 tex1 %llx)\n", d.mesh->source,
+                             static_cast<unsigned long long>(d.tex1), static_cast<unsigned long long>(d.tex12));
                 std::fprintf(stderr, "[native render] (water: set %08x tick %llu, context 2 tex0 %016llx alpha %llx test %llx clamp %llx texture %d)\n", d.mesh->source,
                              static_cast<unsigned long long>(g_expandTick), static_cast<unsigned long long>(d.tex02),
                              static_cast<unsigned long long>(d.alpha2), static_cast<unsigned long long>(d.test2),

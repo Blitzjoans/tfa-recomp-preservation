@@ -19,6 +19,7 @@
 #include "install_layout.h"
 #include "support_report.h"
 #include "photo_mode.h"
+#include "game_manual.h"
 #include "menu_logo.h"
 #include "menu_text.h"
 #include "menu_style.h"
@@ -3823,7 +3824,7 @@ namespace mod_menu
                 return false;
             static int64_t start = 0;
             static size_t logged = 0;
-            if (!g_open)
+            if (!g_open && !game_manual::isOpen())
                 return true; // (nothing pressed until the menu is open)
             if (start == 0)
                 start = navNowMs() + 1000; // (a second for the menu to settle)
@@ -4064,6 +4065,37 @@ namespace mod_menu
                 was = now;
                 std::fprintf(stderr, "[mod menu] pad: %s\n", now);
             }
+        }
+
+        // The same for the manual's pages (game_manual.h).
+        const char *manualKeys()
+        {
+            ps2x::sonypad::InputState s;
+            if (ps2x::sonypad::readHostPad(s))
+                return "LEFT / RIGHT  PAGE     CROSS  ZOOM     CIRCLE  CLOSE";
+            if (IsGamepadAvailable(0))
+                return "LEFT / RIGHT  PAGE     A  ZOOM     B  CLOSE";
+            if (menu_style::touch())
+                return "SWIPE  PAGE     TAP  ZOOM";
+            return "LEFT / RIGHT  PAGE     ENTER  ZOOM     ESC  CLOSE";
+        }
+
+        // The game's manual (game_manual.h), inside ImGui's frame: under this menu when both are open.
+        void manualFrame()
+        {
+            game_manual::Input in;
+            if (!g_open)
+            {
+                const MenuPad pad = readMenuPad();
+                const menu_style::NavInput press = navPresses(pad);
+                in.up = press.up, in.down = press.down, in.left = press.left, in.right = press.right;
+                in.confirm = press.confirm, in.back = press.back;
+                in.heldUp = pad.up, in.heldDown = pad.down, in.heldLeft = pad.left, in.heldRight = pad.right;
+                in.any = pad.any;
+            }
+            in.hint = manualKeys();
+            if (!game_manual::draw(in, !g_open))
+                g_holdBlock = true; // (the button that closed it is still down)
         }
 
         // The keys named in the header: the pad's when one is connected.
@@ -4845,10 +4877,11 @@ namespace mod_menu
         }
         // The game gets no keys, pad or mouse while the menu is open (the cursor is the menu's).
         static bool wasOpen = false;
-        if ((g_open || g_holdBlock) != wasOpen)
+        const bool blocked = g_open || g_holdBlock || game_manual::isOpen();
+        if (blocked != wasOpen)
         {
-            ps2_host_input::setGameInputBlocked(g_open || g_holdBlock);
-            wasOpen = g_open || g_holdBlock;
+            ps2_host_input::setGameInputBlocked(blocked);
+            wasOpen = blocked;
         }
         updates::frame(runtime); // (an update's steps, a resume's outcome: updates.h)
         gpu_recovery::frame(runtime); // (a lost graphics device: the game saved and started again - gpu_recovery.h)
@@ -5062,7 +5095,7 @@ namespace mod_menu
             }
         }
         static bool menuFramed = false; // (TODO 431: the menu's ImGui frame ran last picture)
-        if (!g_open)
+        if (!g_open && !game_manual::isOpen())
         {
             menuFramed = false;
             return;
@@ -5156,6 +5189,9 @@ namespace mod_menu
                 ++step;
             }
         }
+        if (game_manual::isOpen())
+            manualFrame();
+        if (g_open)
         {
             // The menu's own look, put back after it for the runtime's debugger (the same ImGui).
             const ImGuiStyle saved = ImGui::GetStyle();
@@ -5176,7 +5212,7 @@ namespace mod_menu
             ImGui::GetStyle() = saved;
         }
         ps2_overlay::end();
-        // TF_MENU_SHOT=<vblank> (tests): the window's picture with the menu over it, once the menu has been open from
+        // TF_MENU_SHOT=<vblank> (tests): the window's picture with the menu (or the manual) over it, once it has been open from
         // that VBlank for 30 frames, to runs/menu_shot.png (what the overlay looks like, on a machine nobody watches).
         // TF_MENU_SHOT_PAGES=all or <page>,<page>... with it: one picture of each shown page in turn, 30 frames apart, to
         // runs/menu_shot_<page>.png (TF_MENU_ADVANCED=1 opens the fold-outs).
@@ -5199,7 +5235,7 @@ namespace mod_menu
             static int openFrames = 0;
             if (!done && next < pages.size() && openFrames == 0)
                 g_page = pages[next];
-            openFrames = !done && g_open && runtime.eeScheduler().currentVSyncTick() >= shotAt ? openFrames + 1 : 0;
+            openFrames = !done && (g_open || game_manual::isOpen()) && runtime.eeScheduler().currentVSyncTick() >= shotAt ? openFrames + 1 : 0;
             if (openFrames == 30)
             {
                 std::string file = "runs/menu_shot.png";

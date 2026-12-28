@@ -13,6 +13,10 @@ file(GLOB TF_BATCH_SOURCES CONFIGURE_DEPENDS "${TF_BATCH_DIR}/batch_*.cpp")
 set(TF_REGISTER_FUNCTIONS "${TF_GENERATED_DIR}/register_functions.cpp")
 
 file(GLOB TF_GAME_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+# The manual's pages (src/game_manual.h) are photographs as a rule: raylib's reader of them, off in its own config.h.
+if(TARGET raylib)
+    target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
+endif()
 # The decompiled code (decomp/README.md), a folder per part of the game.
 file(GLOB_RECURSE TF_DECOMP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/decomp/*.cpp")
 # The native PC renderer (native_render/README.md): Direct3D 12 in place of the emulated VIF1/VU1/GS.

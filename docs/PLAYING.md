@@ -244,6 +244,31 @@ folder you installed into; `Saves/backups` and `Saves/exports` in the checkout o
 
 Your version, what is new, and updates.
 
+## The main menu's extra rows
+
+Two things that are not on the disc have a row of their own in the main menu, in both play modes, once you bring them:
+
+- **Making of:** the film of the Director's Cut's second disc, at `FMV/MAKINGOF.PSS` in the game folder. It has to be in
+  the game's own film format; an MP4 becomes one with
+
+  ```powershell
+  .\tools\film_to_pss\build.ps1        # once: needs Visual Studio's C++ tools, downloads nothing
+  .\out\film_to_pss\film_to_pss.exe making-of.mp4 game\FMV\MAKINGOF.PSS
+  ```
+
+  About 40 MB a minute. Start or Cross ends it, as the game's own films.
+- **Manual:** the printed manual's pages as pictures, in `MANUAL/<language>/` (`en`, `fr`, `es`, `de`, `it`). From a PDF or
+  a folder of photographs:
+
+  ```powershell
+  .\tools\manual_pages\manual_pages.ps1 manual.pdf -Language es
+  ```
+
+  It opens in the game's language, or in English. Left and Right turn the page, Cross makes it larger, Up and Down change
+  the language (or move a page made larger), Circle closes it; with a finger: swipe, tap, and the cross in the corner.
+
+On Android the app's own page (hold its icon) has a button for each: the `.PSS` film, and the manual as a PDF.
+
 ## Photo mode
 
 Press **F8** (or **F1 > Gameplay > Photo mode**). The game freezes and the HUD hides. Look with the mouse and move

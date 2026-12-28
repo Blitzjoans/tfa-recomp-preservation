@@ -21,4 +21,7 @@ target_link_options(TransformersRecomp PRIVATE -Wl,-u,sceUserMainThreadStackSize
     # (the runtime is optimised as one at the link, with several processes: build_vpk.py names their make)
     -flto=8 -fno-strict-aliasing -fsigned-char -ffp-contract=off)
 target_link_libraries(TransformersRecomp PRIVATE SceKernelModulemgr_stub SceSysmem_stub SceProcessmgr_stub SceLibKernel_stub
-    SceAudio_stub SceCtrl_stub SceDisplay_stub ScePower_stub SceIofilemgr_stub pthread)
+    SceAudio_stub SceCtrl_stub SceDisplay_stub ScePower_stub SceIofilemgr_stub
+    # (whole: the C++ library only knows its functions by weak names, which take nothing out of an archive - it then says the
+    # program has no threads)
+    -Wl,--whole-archive pthread -Wl,--no-whole-archive)

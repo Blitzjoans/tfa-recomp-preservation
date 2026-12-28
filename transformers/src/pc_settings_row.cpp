@@ -4,6 +4,7 @@
 
 #include "game_menu_list.h"
 #include "guest_code.h"
+#include "game_manual.h"
 #include "making_of.h"
 #include "mod_menu.h"
 
@@ -71,6 +72,8 @@ namespace pc_settings_row
         constexpr uint32_t kRows = 4u;           // New Game, Continue, Options, Extras: ours come after
         constexpr uint32_t kIdleTime = 0x850u;   // float: seconds with no input; at 30 the demonstration film's screen comes
         constexpr const char *kMakingOf = "MAKING OF"; // (its row, before QUIT GAME, only with the film there: making_of.h)
+        constexpr const char *kManual = "MANUAL";       // (the same, only with its pages there: game_manual.h)
+        constexpr const char *kQuitGame = "QUIT GAME";
         constexpr uint32_t kMaxRows = 7u, kMaxValues = 4u;
         constexpr uint32_t kInputConfirm = 5u, kInputBack = 6u, kInputRight = 4u; // krInput (1 up, 2 down, 3 left, 4 right)
 
@@ -1728,57 +1731,130 @@ namespace pc_settings_row
             *getMemPtr(rdram, self + kSkipped + row) = 0;
         }
 
-        // The Start menu's rows with ours: MAKING OF when its film is there, then QUIT GAME, always the last.
-        uint32_t startRows() { return kRows + (making_of::available() ? 2u : 1u); }
-
-        bool ensureRow(uint8_t *rdram, uint32_t self, const Host &host)
+        // The Start menu's rows after its own four: MAKING OF when its film is there, MANUAL when its pages are, and with these
+        // pages on, QUIT GAME, always the last. (The PS2 play mode has the first two alone: what the player brought.)
+        struct StartRows
         {
-            if (host.kind == kStartMenu && read32(rdram, self + kState) != kMenuState)
+            const char *names[kMaxRows - kRows] = {};
+            uint32_t count = 0u;
+        };
+        StartRows startRows()
+        {
+            StartRows r;
+            if (making_of::available())
+                r.names[r.count++] = kMakingOf;
+            if (game_manual::available())
+                r.names[r.count++] = kManual;
+            if (g_on)
+                r.names[r.count++] = kQuitGame;
+            return r;
+        }
+
+        // The one of them the Start menu's selection is on (null: one of the game's rows).
+        const char *startRowChosen(const uint8_t *rdram, uint32_t self)
+        {
+            const StartRows ours = startRows();
+            const uint32_t selected = read32(rdram, self + kSelected);
+            return selected >= kRows && selected < kRows + ours.count ? ours.names[selected - kRows] : nullptr;
+        }
+
+        bool ensureStartRows(uint8_t *rdram, uint32_t self, const Host &host)
+        {
+            if (read32(rdram, self + kState) != kMenuState)
                 return false;
+            const StartRows ours = startRows();
             uint32_t count = read32(rdram, self + kCount);
-            const uint32_t total = host.kind == kStartMenu ? startRows() : host.totalRows;
-            if (count == total)
+            bool same = count == kRows + ours.count;
+            for (uint32_t k = 0; same && k < ours.count; ++k)
+            {
+                const std::string *text = ourText(rdram, self + kLabels + (kRows + k) * kStringSize);
+                same = text && *text == ours.names[k];
+            }
+            if (same)
                 return true;
-            // (the film was added or taken away since the rows were put there, or a save state brought the other count)
-            if (host.kind == kStartMenu && count > kRows && count <= kRows + 2u && ourText(rdram, self + kLabels + kRows * kStringSize))
+            // (a film or a manual was added or taken away since the rows were put there, or a save state brought the others)
+            if (count > kRows && count <= kMaxRows && ourText(rdram, self + kLabels + kRows * kStringSize))
             {
                 count = kRows;
                 if (read32(rdram, self + kSelected) >= kRows)
                     write32(rdram, self + kSelected, 0u);
             }
-            // Only the screen's own rows (the Start menu's memory-card questions reuse its screen with other labels).
+            // Only the menu's own rows (its memory-card questions reuse the screen with other labels).
+            if (count != kRows || !textIs(rdram, self + kLabels, host.firstKey, std::strlen(host.firstKey)))
+                return false;
+            for (uint32_t k = 0; k < ours.count; ++k)
+            {
+                putKey(rdram, self + kLabels + (kRows + k) * kStringSize, keyFor(ours.names[k]));
+                plainRow(rdram, self, kRows + k);
+            }
+            write32(rdram, self + kCount, kRows + ours.count);
+            if (trace())
+                std::fprintf(stderr, "[pc settings] the %s at %08x: rows added (%u rows)\n", host.name, self, kRows + ours.count);
+            return true;
+        }
+
+        bool ensureRow(uint8_t *rdram, uint32_t self, const Host &host)
+        {
+            if (host.kind == kStartMenu)
+                return ensureStartRows(rdram, self, host);
+            const uint32_t count = read32(rdram, self + kCount);
+            const uint32_t total = host.totalRows;
+            if (count == total)
+                return true;
+            // Only the screen's own rows.
             if (count != host.baseRows || !textIs(rdram, self + kLabels, host.firstKey, std::strlen(host.firstKey)))
                 return false;
-            if (host.kind == kStartMenu)
+            // The HQ's Options: Audio Settings stays the game's; the game's Controller Settings row (its options are in
+            // Controls now) gives its place to our rows, its string kept in a spare slot (not copied, not leaked).
+            const uint32_t first = host.kind == kHqOptions ? 1u : host.baseRows;
+            if (host.kind == kHqOptions)
             {
-                if (total > kRows + 1u)
-                {
-                    putKey(rdram, self + kLabels + kRows * kStringSize, keyFor(kMakingOf));
-                    plainRow(rdram, self, kRows);
-                }
-                putKey(rdram, self + kLabels + (total - 1u) * kStringSize, keyFor("QUIT GAME"));
-                plainRow(rdram, self, total - 1u);
+                uint8_t *labels = getMemPtr(rdram, self + kLabels);
+                std::memcpy(labels + 6u * kStringSize, labels + 1u * kStringSize, kStringSize);
             }
-            else
+            for (uint32_t k = 0; k < kExtraCount; ++k)
             {
-                // The HQ's Options: Audio Settings stays the game's; the game's Controller Settings row (its options are in
-                // Controls now) gives its place to our rows, its string kept in a spare slot (not copied, not leaked).
-                const uint32_t first = host.kind == kHqOptions ? 1u : host.baseRows;
-                if (host.kind == kHqOptions)
-                {
-                    uint8_t *labels = getMemPtr(rdram, self + kLabels);
-                    std::memcpy(labels + 6u * kStringSize, labels + 1u * kStringSize, kStringSize);
-                }
-                for (uint32_t k = 0; k < kExtraCount; ++k)
-                {
-                    putKey(rdram, self + kLabels + (first + k) * kStringSize, keyFor(kExtras[k].label));
-                    plainRow(rdram, self, first + k);
-                }
+                putKey(rdram, self + kLabels + (first + k) * kStringSize, keyFor(kExtras[k].label));
+                plainRow(rdram, self, first + k);
             }
             write32(rdram, self + kCount, total);
             if (trace())
                 std::fprintf(stderr, "[pc settings] the %s at %08x: rows added (%u rows)\n", host.name, self, total);
             return true;
+        }
+
+        // The Start menu's confirm on one of our rows, before the game's handler has it (`given`: the input it is to have). True
+        // for QUIT GAME, whose question is a page of these; the other two are done here.
+        bool startChoice(Host &host, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t self, uint32_t &given)
+        {
+            const auto idle = [rdram, self](float seconds) { std::memcpy(getMemPtr(rdram, self + kIdleTime), &seconds, sizeof(seconds)); };
+            if (game_manual::isOpen())
+            {
+                idle(0.0f); // (being read: the demonstration film waits)
+                given = 0u;
+                return false;
+            }
+            if (given != kInputConfirm && read32(rdram, self + kPending) != kInputConfirm)
+                return false;
+            const char *row = startRowChosen(rdram, self);
+            if (!row)
+                return false;
+            if (row == kQuitGame)
+                return true;
+            g_host = &host; // (playTone chooses the bank by the screen)
+            playTone(rdram, ctx, runtime, true);
+            write32(rdram, self + kPending, 0u);
+            given = 0u;
+            if (row == kManual)
+                game_manual::open();
+            else
+            {
+                // The menu's own way to a film: its idle time is up, with no input this frame. The screen that comes is the
+                // demonstration film's, and the film opened there ours (making_of::opening).
+                making_of::ask();
+                idle(30.0f);
+            }
+            return false;
         }
 
         // The screen's title is one of our pages' (its key is ours).
@@ -1964,27 +2040,15 @@ namespace pc_settings_row
             int enter = -1;
             uint32_t given = input;
             bool openF1 = false;
-            if (ensureRow(rdram, self, host) && (input == kInputConfirm || (start && read32(rdram, self + kPending) == kInputConfirm)))
+            if (start)
+            {
+                if (ensureRow(rdram, self, host) && startChoice(host, rdram, ctx, runtime, self, given))
+                    enter = kQuitPage;
+            }
+            else if (ensureRow(rdram, self, host) && input == kInputConfirm)
             {
                 const uint32_t selected = read32(rdram, self + kSelected);
-                if (start)
-                {
-                    if (selected == read32(rdram, self + kCount) - 1u)
-                        enter = kQuitPage;
-                    else if (selected == kRows) // (MAKING OF)
-                    {
-                        // The menu's own way to a film: its idle time is up, with no input this frame. The screen that comes is
-                        // the demonstration film's, and the film opened there ours (making_of::opening).
-                        making_of::ask();
-                        g_host = &host;
-                        playTone(rdram, ctx, runtime, true);
-                        write32(rdram, self + kPending, 0u);
-                        const float idle = 30.0f;
-                        std::memcpy(getMemPtr(rdram, self + kIdleTime), &idle, sizeof(idle));
-                        given = 0u;
-                    }
-                }
-                else if (host.kind == kPauseMenu)
+                if (host.kind == kPauseMenu)
                 {
                     if (selected == kPauseOptionsRow && input == kInputConfirm)
                     {
@@ -2058,12 +2122,16 @@ namespace pc_settings_row
                 const bool start = host.kind == kStartMenu;
                 const uint32_t count = std::min(read32(rdram, self + kCount), kMaxRows);
                 bool page = leftoverPage(rdram, self);
-                if (start && !page && count > kRows && count <= kRows + 2u && ourText(rdram, self + kLabels + kRows * kStringSize))
+                if (start && !page)
                 {
-                    write32(rdram, self + kCount, kRows);
-                    if (read32(rdram, self + kSelected) >= kRows)
-                        write32(rdram, self + kSelected, 0u);
-                    std::fprintf(stderr, "[pc settings] the PC mode's row left on the %s by a save state: taken away\n", host.name);
+                    // (QUIT GAME goes; the making of's row and the manual's are there in this mode too)
+                    uint32_t given = getRegU32(ctx, 5);
+                    if (ensureRow(rdram, self, host))
+                        startChoice(host, rdram, ctx, runtime, self, given);
+                    SET_GPR_U32(ctx, 5, given);
+                    host.inputOriginal(rdram, ctx, runtime);
+                    ensureRow(rdram, self, host);
+                    return;
                 }
                 else if (!start)
                     for (uint32_t row = 0; row < count && !page; ++row)
@@ -2761,8 +2829,9 @@ namespace pc_settings_row
         // the hook's frame (lookupHook). With the pages off the hook does that second half and nothing else.
         runtime.registerFunction(kStringLookup, lookupHook);
         // Every text the pages have, registered now: a key in a loaded save state (a row added in another session) has its text.
-        keyFor("QUIT GAME");
+        keyFor(kQuitGame);
         keyFor(kMakingOf);
+        keyFor(kManual);
         keyFor(kNoticeText);
         keyFor(" ");
         for (const Extra &e : kExtras)

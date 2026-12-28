@@ -1977,6 +1977,27 @@ namespace
                      getRegU32(ctx, 31), message.c_str());
 #if defined(_WIN32)
         tfLogCallStack("error screen");
+#elif defined(__vita__)
+        // (the console: the game's own calls, by the return addresses on its stack - the words that follow a jal or a jalr)
+        std::string calls;
+        const uint32_t sp = getRegU32(ctx, 29);
+        for (uint32_t at = sp & ~3u, found = 0u; at < sp + 0x1000u && found < 24u; at += 4u)
+        {
+            uint32_t ra = 0u, call = 0u;
+            if (const uint8_t *w = getConstMemPtr(rdram, at))
+                std::memcpy(&ra, w, 4);
+            if ((ra & 3u) != 0u || ra < 0x00100008u || ra >= 0x00600000u)
+                continue;
+            if (const uint8_t *w = getConstMemPtr(rdram, ra - 8u))
+                std::memcpy(&call, w, 4);
+            if ((call >> 26) != 3u && (call & 0xFC00003Fu) != 0x09u)
+                continue;
+            char s[16];
+            std::snprintf(s, sizeof(s), " %08x", ra);
+            calls += s;
+            ++found;
+        }
+        std::fprintf(stderr, "[tf]   the game's calls:%s\n", calls.c_str());
 #endif
         g_errorScreen(rdram, ctx, runtime);
     }

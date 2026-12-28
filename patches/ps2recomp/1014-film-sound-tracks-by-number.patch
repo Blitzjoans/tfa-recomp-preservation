@@ -1,0 +1,57 @@
+Films: a sound track goes to the callback of its own type and number, and a new player starts with none
+
+The library's table of stream types (0x619D78): PCM is FF A0 00 <track>, ADPCM FF A1 00 <track>, compared whole.
+sceMpegDemuxPss read the second byte as FF A<channel>, and what matched nothing went to an audio callback of either
+type on the track's number. And sceMpegCreate kept the callbacks of the player made before at the same address, where
+the console's begins with none. Transformers asks for PCM on track 0 and ADPCM on the track of the chosen language (46
+of the European disc's 94 .PSS films have five): in every language but English both the English track - by the PCM
+callback, and by the one the film before had left - and the chosen one reached the one player, 4 KB of each in turn:
+noise in place of the film's sound. Now both as the library does; the other forms of audio packet as before.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+@@ -1942,6 +1942,7 @@
+                 uint32_t type = kMpegLibStrM2V;
+                 uint32_t channel = 0u;
+                 bool known = pes.payloadOffset < packetEnd;
++                bool numbered = false; // (an audio packet that says its type and track)
+                 if (isVideoStreamId(streamId))
+                 {
+                     channel = streamId & 0x0Fu;
+@@ -1953,6 +1954,16 @@
+                     const uint8_t subStream = buffer[pes.payloadOffset + 1u];
+                     type = (subStream & 0xF0u) == 0xB0u ? kMpegLibStrADPCM : kMpegLibStrPCM;
+                     channel = subStream & 0x0Fu;
++                    // The library's own table (Transformers' 0x619D78): PCM is FF A0 00 <track>, ADPCM FF A1 00 <track>, all
++                    // compared. The game asks for PCM on track 0 and ADPCM on its language's: by the number alone the English
++                    // track and the chosen one both reached the player, 4 KB of each in turn - noise in every other language.
++                    const uint8_t *const prefix = buffer.data() + pes.payloadOffset;
++                    if (prefix[0] == 0xFFu && (prefix[1] == 0xA0u || prefix[1] == 0xA1u) && prefix[2] == 0u)
++                    {
++                        numbered = true;
++                        type = prefix[1] == 0xA1u ? kMpegLibStrADPCM : kMpegLibStrPCM;
++                        channel = prefix[3];
++                    }
+                 }
+                 else
+                 {
+@@ -1965,7 +1976,7 @@
+                 // ADPCM callbacks both on channel 0 (its films with 16-bit PCM, SShd type 1, are FF A0 00 00):
+                 // read as PCM channel 1 they reached no callback, their sound header never came and the
+                 // player raised its fatal error.
+-                if (!found && known && streamId == kMpegPrivateStream1)
++                if (!found && known && !numbered && streamId == kMpegPrivateStream1)
+                 {
+                     const uint32_t altChannel = buffer[pes.payloadOffset + 3u] & 0x0Fu;
+                     for (uint32_t altType : {kMpegLibStrADPCM, kMpegLibStrPCM})
+@@ -2609,6 +2620,9 @@
+         {
+             std::lock_guard<std::mutex> lock(g_mpeg_stub_mutex);
+             getPlaybackState(param_1) = makeFreshPlaybackState();
++            // (the console's starts with no callbacks: the ones of the player made before at this address - the film before's,
++            // on another sound track - took their packets too)
++            g_mpeg_stub_state.callbacksByMpeg.erase(param_1);
+         }
+ 
+         const uint32_t puVar4 = uVar3 + 0x108u;
