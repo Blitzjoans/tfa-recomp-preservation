@@ -171,6 +171,16 @@ namespace nr
                         break;
                     }
                 }
+            // (Tests: TF_NATIVE_UNKNOWN_LOG=1 - each routine the renderer does not know, once per address and code: an effect of the
+            // game it would draw plainly.)
+            static const bool unknownLog = std::getenv("TF_NATIVE_UNKNOWN_LOG") && *std::getenv("TF_NATIVE_UNKNOWN_LOG") == '1';
+            if (unknownLog && r == Routine::Unknown)
+            {
+                static std::unordered_map<uint64_t, bool> told;
+                const uint64_t image = hashBytes(t.micro, sizeof(t.micro));
+                if (told.emplace(image ^ (static_cast<uint64_t>(address) << 48), true).second)
+                    std::fprintf(stderr, "[native render] a routine not known: %04x of image %016llx\n", address, static_cast<unsigned long long>(image));
+            }
             t.identified[address] = r;
             return r;
         }
