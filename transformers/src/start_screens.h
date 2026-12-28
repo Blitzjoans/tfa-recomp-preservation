@@ -4,7 +4,7 @@
 //   menu  - straight to the main menu (New Game / Continue / Options / Extras), the default: the memory card's
 //           notices ("Load Successful", "No save data present", the autosave notice - TODO 116), the
 //           copyright screen, the Atari and Melbourne House logos, the attract film the first start
-//           plays before the title, the title ("press Start") and the story intro after New Game are
+//           plays before the title, and the title ("press Start") are
 //           all skipped. The card is still read as always, and its errors and questions (a load
 //           error, a corrupt save, no card, no room, autosave disabled) still wait for the player;
 //   title - the movies skipped, the title kept (what the old "Intro screens" switch Off did, TODO 80);

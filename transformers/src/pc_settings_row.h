@@ -51,6 +51,10 @@ namespace pc_settings_row
     void stateLoaded(uint8_t *rdram);
     // The game's own options as they are in memory now, stored in the settings file in use (play_mode.cpp, leaving a mode).
     void keepGameOptions(const uint8_t *rdram);
+    // The game's Invert Y option for F1 (Controls), in every play mode: true = the stick pushed up looks down. What the game has
+    // now, else what is stored. Set: at once in the game, and kept in the settings file. Any thread.
+    bool invertY();
+    void setInvertY(bool on);
     // One of the pages is up on the pause menu's screen (the game thread). The pause screen's own input handler runs for them too,
     // so mod_menu's "the pause screen's top is showing" (Escape resumes there) has to leave them out: in a page Escape is Back.
     bool pausePagesUp();

@@ -118,6 +118,7 @@ namespace pc_settings_row
         bool g_clean = false; // the pages are off: only what a save state made with them on left is taken away (cleanInput)
         bool g_stored = false; // the game's options are kept as settings (with the pages off too)
         PS2Runtime *g_runtime = nullptr; // (for the quit)
+        uint8_t *g_rdram = nullptr;      // (with the pages off too: F1's rows of the game's own options)
 
         bool trace()
         {
@@ -2307,6 +2308,24 @@ namespace pc_settings_row
             }
         }
 
+        // That load function runs once, with the level: a state made in the other play mode (play_mode.h's change starts the game again
+        // from one) keeps the count it was loaded with, and the PS2 mode's pause menu had no Invert Y-axis, Vibration or Look Spring.
+        // Each time the screen is shown (its vfunc_09, 0x385EB0) it gets this mode's rows; their texts are there all along.
+        constexpr uint32_t kAudioShowFn = TF_GA(0x00385EB0u);
+        PS2Runtime::RecompiledFunction g_audioShowOriginal = nullptr;
+
+        void audioShowHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t self = getRegU32(ctx, 4), rows = g_on ? 2u : 5u;
+            if (ctx->pc == kAudioShowFn && inRam(self) && read32(rdram, self + kCount) == 7u - rows &&
+                textIs(rdram, self + kAudioNames, "KEY_INVERTYAXIS", 15u))
+            {
+                write32(rdram, self + kCount, rows);
+                std::fprintf(stderr, "[pc settings] the game's in-game options were loaded in the other play mode: %u rows now\n", rows);
+            }
+            g_audioShowOriginal(rdram, ctx, runtime);
+        }
+
         // The HQ's Options screen comes back by being SHOWN again (taScreenOptions::vfunc_09), not rebuilt: its rows are still ours.
         // After the button layout screen the Controls menu is opened there.
         constexpr uint32_t kHqShowFn = TF_GA(0x00386260u);
@@ -2650,6 +2669,19 @@ namespace pc_settings_row
 
     namespace
     {
+        // One of the stored options into the options the game has now (F1's rows, the window thread: a byte, as the game's own
+        // setter 0x278010 stores it; the cameras read it every frame).
+        void writeNow(const StoredOption &o, const std::string &word)
+        {
+            if (!g_rdram || (word != o.first && word != o.second))
+                return; // (keep)
+            const uint32_t options = read32(g_rdram, kOptionsPtr);
+            if (!inRam(options))
+                return;
+            if (uint8_t *p = getMemPtr(g_rdram, options + o.option))
+                *p = static_cast<uint8_t>(byteFor(o.option, word == o.first ? 0u : 1u));
+        }
+
         // The game's options kept in settings.ini (see kStored): the settings. installLate() has the hooks that apply them.
         void addStoredOptions()
         {
@@ -2657,10 +2689,14 @@ namespace pc_settings_row
             {
                 ps2_settings::Setting setting;
                 setting.key = o.key;
-                setting.section = "Controls";
+                setting.section = "Controls"; // (no tab of F1's: "Show all settings" has them, and Controls the Invert Y row)
                 setting.label = o.label;
                 setting.help = "The game's own option, kept here so a restart does not forget it. keep = what the save has.";
-                setting.apply = [](const std::string &) { return true; }; // (the game's own setters apply it: nothing waits for a restart)
+                setting.apply = [&o](const std::string &word) // (at once; the hooks write it again after a profile's)
+                {
+                    writeNow(o, word);
+                    return true;
+                };
                 setting.choices = {{"keep", "As the save has it"}, {o.first, o.first}, {o.second, o.second}};
                 setting.defaultValue = "keep";
                 ps2_settings::add(setting);
@@ -2710,6 +2746,10 @@ namespace pc_settings_row
                     keyFor(o.label);
             }
         }
+        if (runtime.hasFunction(kAudioShowFn) && (g_audioShowOriginal = runtime.lookupFunction(kAudioShowFn)) != nullptr)
+            runtime.registerFunction(kAudioShowFn, audioShowHook);
+        else
+            std::fprintf(stderr, "[pc settings] the in-game options screen's show function is not in this build\n");
         if (off)
         {
             static const PS2Runtime::RecompiledFunction kCleanHooks[] = {cleanInput<0>, cleanInput<1>, cleanInput<2>, cleanInput<3>};
@@ -2762,6 +2802,7 @@ namespace pc_settings_row
     {
         if (!g_stored)
             return;
+        g_rdram = runtime.memory().getRDRAM();
         if (runtime.hasFunction(kCopyOptionsFn) && (g_copyOptionsOriginal = runtime.lookupFunction(kCopyOptionsFn)) != nullptr)
             runtime.registerFunction(kCopyOptionsFn, copyOptionsHook);
         if (runtime.hasFunction(kApplyProfileOptionsFn) && (g_applyProfileOriginal = runtime.lookupFunction(kApplyProfileOptionsFn)) != nullptr)
@@ -2814,6 +2855,22 @@ namespace pc_settings_row
         for (const StoredOption &o : kStored)
             store(o.key, wordNow(rdram, o), true);
         store("TF_OPT_SOUND_MODE", soundWordNow(rdram), true);
+    }
+
+    bool invertY()
+    {
+        const StoredOption &o = *storedFor(2);
+        const char *now = g_rdram ? wordNow(g_rdram, o) : nullptr;
+        return now ? now == o.second : ps2_settings::value(o.key) == o.second;
+    }
+
+    void setInvertY(bool on)
+    {
+        const StoredOption &o = *storedFor(2);
+        const char *word = on ? o.second : o.first;
+        ps2_settings::noteChanged(o.key, word);
+        writeNow(o, word);
+        std::fprintf(stderr, "[pc settings] F1: %s=%s\n", o.key, word);
     }
 
     bool pausePagesUp() { return g_pc && g_host && g_host->kind == kPauseMenu; }

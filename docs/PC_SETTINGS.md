@@ -17,7 +17,9 @@ choices); `TF_PC_SETTINGS_PROMPT=0` leaves out the restart prompt (the red notic
   screen); its Back returns to the Controls menu.
 - **Pause menu, Options:** an OPTIONS list: Audio Settings (the game's own in-game audio screen), Display, Graphics, Controls,
   Gameplay, More settings. The audio screen's Back comes back to this list (not to the pause menu), and the screen holds the two
-  sound rows only: its Invert Y-axis, Vibration and Look Spring are in Controls > Gamepad. While the pages are up the world
+  sound rows only: its Invert Y-axis, Vibration and Look Spring are in Controls > Gamepad. The screen is loaded once, with the
+  level, so after a change of play mode it gets its rows again each time it is shown (five in the PS2 mode: `audioShowHook`). F1 >
+  Controls has Invert Y axis in every mode, and it acts at once. While the pages are up the world
   music plays (the game lets it play on its audio screen, so the volume can be judged: `PauseMusic`), and the footer says
   "X Select  T Back" (the game's own help-text item, set to the HQ list's text and back).
 

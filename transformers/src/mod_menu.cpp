@@ -2664,7 +2664,7 @@ namespace mod_menu
         }
 
         // The keys the layouts place (the merged rows' too): left out of the leftover rows.
-        const char *const kPlaced[] = {"PS2X_MOUSE_INVERT_Y", "PS2X_PRESENT_SYNC", "TF_SCREEN_SYNC_STATUS", "TF_MENU_TEXT", "TF_NATIVE_BLOOM", "TF_FOG_STRENGTH",
+        const char *const kPlaced[] = {"PS2X_MOUSE_INVERT_Y", "TF_OPT_INVERT_Y", "PS2X_PRESENT_SYNC", "TF_SCREEN_SYNC_STATUS", "TF_MENU_TEXT", "TF_NATIVE_BLOOM", "TF_FOG_STRENGTH",
             "PS2X_FULLSCREEN", "PS2X_MONITOR", "PS2X_WIDESCREEN", "TF_ASPECT", "TF_SCREEN_SHAPE", "TF_FOV", "TF_HQ_FOV", "TF_FPS_CAP", "PS2X_SHOW_FPS",
             "TF_FRAME_RATE", "TF_FPS_LOCK", "TF_FRAME_PACING", "TF_CRISP_TEXT", "TF_BUTTON_SYMBOLS", "TF_KEY_PROMPTS", "TF_PAD_PROMPTS",
             "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_STEADY", "TF_CROSSHAIR_SIZE", "TF_CROSSHAIR_GAP", "TF_CROSSHAIR_DOT", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
@@ -3290,6 +3290,28 @@ namespace mod_menu
             advancedEnd();
         }
 
+        // The game's own Invert Y option (pc_settings_row.h). Its other places are the game's Options screens: with the PS2 mode's
+        // they are the console's - not in the main menu's, and a change left with Cancel is not kept.
+        void invertYRow()
+        {
+            const char *const label = "Invert Y axis";
+            if (g_list)
+            {
+                listItem(std::string(label) + " (TF_OPT_INVERT_Y)");
+                listDefault("TF_OPT_INVERT_Y");
+                return;
+            }
+            const int now = pc_settings_row::invertY() ? 0 : 1;
+            const int chosen = menu_style::choiceRow("TF_OPT_INVERT_Y", label, {"On", "Off"}, now, true, nullptr,
+                                                     "On: pushing the camera stick up looks down, as the PS2 game had it. The same option as "
+                                                     "Invert Y-axis in the game's own Options; changes at once. Each game mode keeps its own.");
+            if (chosen >= 0 && chosen != now)
+            {
+                pc_settings_row::setInvertY(chosen == 0);
+                g_rowsAt = -1.0;
+            }
+        }
+
         void pageControls()
         {
             pageHeading("Mouse");
@@ -3301,6 +3323,7 @@ namespace mod_menu
             // (TODO 343: the still crosshair is the Apex mod's - no row of its own)
             settingRows(Page::Controls, "Mouse");
             pageHeading("Controller");
+            invertYRow();
             keyRow("PS2X_SONYPAD_RUMBLE");
             {
                 // (TODO 286 d) The DualSense / DualShock 4's own rows: shown while one is connected, else with "Show all

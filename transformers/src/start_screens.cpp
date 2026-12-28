@@ -169,9 +169,10 @@ namespace start_screens
                 const char *old = std::getenv("TF_CFG_runUIIntro");
                 return old && std::string(old) == "0" && (key == "NATARI" || key == "NMH_LOGO" || key == "NINTRO");
             }
-            // The logos and the story intro; the attract film only before the first title (the start's
-            // "Attract1stPlay" - the title's own after 30 s idle is the player's to watch).
-            return key == "NATARI" || key == "NMH_LOGO" || key == "NINTRO" || (key == "NATTRACT" && !g_titleSeen);
+            // The logos; the attract film only before the first title (the start's "Attract1stPlay" - the title's own after
+            // 30 s idle is the player's to watch). Never NINTRO: it is no start screen but the story's first film, which the
+            // game plays once a difficulty is chosen for a new game (StartDifficulty -> "%Intro"). The player can skip it.
+            return key == "NATARI" || key == "NMH_LOGO" || (key == "NATTRACT" && !g_titleSeen);
         }
 
         uint64_t tick(PS2Runtime *runtime) { return runtime->eeScheduler().currentVSyncTick(); }
@@ -505,10 +506,9 @@ namespace start_screens
         s.label = "When the game starts";
         s.order = 5;
         s.help = "Straight to the main menu: the memory card's notices (Load Successful, the autosave notice), the copyright "
-                 "screen, the logos, the attract film, the title (\"press Start\") and the story intro after New Game are "
-                 "skipped - you land on New Game / Continue / Options in a second or two, the screen black until then (a card "
-                 "error or question still shows). Title screen: only the movies skipped. Everything: as on the PS2. From the "
-                 "next start.";
+                 "screen, the logos, the attract film and the title (\"press Start\") are skipped - you land on New Game / Continue / Options in a second or two, the screen black until then (a card "
+                 "error or question still shows). Title screen: only the logos and the attract film skipped. Everything: as on the "
+                 "PS2. The story's film after New Game always plays; a button skips it. From the next start.";
         s.choices = {{"menu", "Straight to the main menu"}, {"title", "Title screen (no movies)"}, {"all", "Everything"}};
         s.defaultValue = "menu";
         s.apply = [](const std::string &value)
