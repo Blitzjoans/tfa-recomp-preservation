@@ -34,6 +34,7 @@ namespace setup_screen
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <thread>
@@ -386,7 +387,7 @@ namespace setup_screen
             const auto one = [&](std::initializer_list<const char *> list) { return std::any_of(list.begin(), list.end(), [&](const char *x) { return e == x; }); };
             switch (what)
             {
-            case What::Game: return e == ".iso";
+            case What::Game: return e == ".iso" || e == ".zip";
             case What::Film: return one({".mp4", ".m4v", ".mov", ".mkv", ".avi", ".wmv", ".pss", ".iso"});
             default: return one({".pdf", ".jpg", ".jpeg", ".png"});
             }
@@ -534,11 +535,20 @@ namespace setup_screen
                         if (!suits(what, path) || x == ".jpg" || x == ".jpeg" || x == ".png" || hidden(path))
                             continue;
                         const uint64_t size = i->file_size(f);
-                        if (image && size < (300ull << 20))
+                        const bool zip = x == ".zip";
+                        if ((image || zip) && size < (300ull << 20))
                             continue;
                         Entry entry{Entry::File, path, setup_disc::text(path.filename()), decimal(static_cast<double>(size) / 1e9, 1) + " GB", false};
                         if (what == What::Manual || (!image && size < 100000000ull))
                             entry.note = decimal(static_cast<double>(size) / 1e6, 0) + " MB";
+                        if (zip)
+                        {
+                            setup_work::Pack pack;
+                            if (!setup_work::inZip({path, {}, {}}, {{}, release}, pack, entry.name))
+                                continue;
+                            entry.right = true;
+                            entry.note = std::string("Transformers  ") + release.serial;
+                        }
                         if (image)
                         {
                             setup_disc::Disc disc;
@@ -559,6 +569,33 @@ namespace setup_screen
             }
             mutable std::mutex m_lock;
             std::vector<Entry> m_found;
+            std::atomic<bool> m_stop{false}, m_running{false};
+            std::thread m_thread;
+        };
+
+        // What lies beside the program (setup_work::beside), looked for once at the start and again when a phone lets it look.
+        class Beside
+        {
+        public:
+            ~Beside() { stop(); }
+            void start(const Game &game)
+            {
+                stop();
+                m_stop = false;
+                m_running = true;
+                m_thread = std::thread([this, game] { m_pack = setup_work::beside(game, m_stop); m_running = false; });
+            }
+            void stop()
+            {
+                m_stop = true;
+                if (m_thread.joinable())
+                    m_thread.join();
+            }
+            bool running() const { return m_running; }
+            const setup_work::Pack &pack() const { return m_pack; } // (not while it runs)
+
+        private:
+            setup_work::Pack m_pack;
             std::atomic<bool> m_stop{false}, m_running{false};
             std::thread m_thread;
         };
@@ -776,6 +813,7 @@ namespace setup_screen
                 m_art.load();
                 m_row = setup_work::gameThere(m_game) ? (setup_work::filmThere(m_game) ? (setup_work::manualThere(m_game) ? 3 : 2) : 1) : 0;
                 noteFiles();
+                lookBeside();
                 std::fprintf(stderr, "[setup] open: the game's files %s in %s\n", m_there[0] ? "are" : "are not", setup_disc::text(m_game.folder).c_str());
                 for (bool out = false; !out;)
                 {
@@ -784,7 +822,7 @@ namespace setup_screen
                     pad_look::frame();
                     measure();
                     Hands h = m_reader.read(m_rowHeight);
-                    m_script.play(h, m_work.busy() || m_search.running());
+                    m_script.play(h, m_work.busy() || m_search.running() || m_beside.running());
                     if (m_script.quit)
                         break;
                     out = step(h);
@@ -800,6 +838,7 @@ namespace setup_screen
                         shoot(LoadImageFromScreen()); // (SDL3's window: the last picture shown)
                 }
                 m_search.stop();
+                m_beside.stop();
                 m_work.end();
                 return m_play;
             }
@@ -808,6 +847,7 @@ namespace setup_screen
             enum class Page
             {
                 Main,
+                Ways,
                 Files,
                 Language,
                 Working,
@@ -857,9 +897,131 @@ namespace setup_screen
             }
 
             // ---- what it does ----
+            void lookBeside()
+            {
+                m_looking = true;
+                m_beside.start(m_game);
+            }
+
+            const std::optional<setup_work::Chosen> &foundFor(What what) const { return what == What::Game ? m_pack.disc : what == What::Film ? m_pack.film : m_pack.manual; }
+
+            // A row pressed: what was found beside the program is offered first, and any other file after it.
             void choose(What what)
             {
                 m_what = what;
+                if (m_looking)
+                {
+                    m_wait = what; // (answered as soon as the search ends)
+                    m_status = t("Looking for the files...");
+                    m_good = false;
+                    return;
+                }
+                m_ways.clear();
+                m_shown.clear();
+                m_note.clear();
+                const auto show = [&](What w, const std::string &name, const std::string &note)
+                {
+                    if (const auto &from = foundFor(w))
+                        m_shown.push_back({Entry::File, w == What::Game ? fs::path("disc.iso") : fs::path("a.pdf"), name, note, w == What::Game});
+                };
+                if (foundFor(what))
+                {
+                    if (what == What::Game)
+                        show(What::Game, m_pack.discName, std::string("Transformers  ") + m_game.release.serial);
+                    if (what == What::Manual || (what == What::Game && !m_there[2]))
+                        show(What::Manual, m_pack.manualName, t("MANUAL"));
+                    if (what == What::Film || (what == What::Game && !m_there[1]))
+                        show(What::Film, m_pack.filmName, t("MAKING OF"));
+                    m_ways.push_back({Way::Take, m_shown.size() > 1u ? t("Install all of it") : t("Use this file")});
+                    m_ways.push_back({Way::Browse, t("Choose another file")});
+                }
+#if defined(__ANDROID__)
+                else if (what == What::Game && !androidCanSearch())
+                {
+                    m_note = t("An app cannot see what is beside its .apk: choose the file, or let it look in the Downloads folder.");
+                    m_ways.push_back({Way::Browse, t("Choose the file: the disc's image or the complete .zip")});
+                    m_ways.push_back({Way::Ask, t("Look for it in Downloads (Android asks for permission)")});
+                }
+                else if (what == What::Game && m_asked)
+                {
+                    m_note = t("Nothing was found in the Downloads folder.");
+                    m_ways.push_back({Way::Browse, t("Choose the file: the disc's image or the complete .zip")});
+                }
+#endif
+                if (m_ways.empty())
+                {
+                    browse();
+                    return;
+                }
+                m_way = 0;
+                m_page = Page::Ways;
+            }
+
+            void stepWays(Hands &h)
+            {
+                move(m_way, static_cast<int>(m_ways.size()), h, m_rowAreas);
+                if (h.back)
+                    m_page = Page::Main;
+                else if (h.ok)
+                    switch (m_ways[static_cast<size_t>(m_way)].does)
+                    {
+                    case Way::Take: takeFound(); break;
+                    case Way::Browse:
+#if defined(__ANDROID__)
+                        m_page = Page::Main;
+#endif
+                        browse();
+                        break;
+                    case Way::Ask:
+#if defined(__ANDROID__)
+                        androidAskSearch();
+                        m_asking = true;
+#endif
+                        break;
+                    }
+            }
+
+            // Everything found, one after another: the game and then what is not there yet.
+            void takeFound()
+            {
+                newWork();
+                m_queue.push_back({m_what, *foundFor(m_what)});
+                if (m_what == What::Game)
+                    queueRest(m_pack);
+                next();
+            }
+
+            void queueRest(const setup_work::Pack &pack)
+            {
+                const auto add = [&](What w, const std::optional<setup_work::Chosen> &from)
+                {
+                    if (from && !m_there[static_cast<int>(w)] && std::none_of(m_queue.begin(), m_queue.end(), [&](const Job &j) { return j.what == w; }))
+                        m_queue.push_back({w, *from});
+                };
+                add(What::Manual, pack.manual);
+                add(What::Film, pack.film);
+            }
+
+            void newWork()
+            {
+                m_queue.clear();
+                m_failed.clear();
+                m_added = 0;
+            }
+
+            void next()
+            {
+                m_what = m_queue.front().what;
+                m_from = m_queue.front().from;
+                m_queue.pop_front();
+                m_tongue = static_cast<int>(language::current()) - 1;
+                std::fprintf(stderr, "[setup] found: %s%s%s\n", m_from.address.empty() ? setup_disc::text(m_from.path).c_str() : m_from.address.c_str(), m_from.piece.empty() ? "" : " > ", m_from.piece.c_str());
+                begin();
+            }
+
+            void browse()
+            {
+                const What what = m_what;
 #if defined(__ANDROID__)
                 androidPickFile();
                 m_picking = true;
@@ -879,6 +1041,7 @@ namespace setup_screen
                 m_search.stop();
                 std::fprintf(stderr, "[setup] chosen: %s\n", from.address.empty() ? setup_disc::text(from.path).c_str() : from.address.c_str());
                 m_from = std::move(from);
+                newWork();
                 if (m_what == What::Manual)
                 {
                     m_page = Page::Language;
@@ -893,8 +1056,9 @@ namespace setup_screen
                 static const char *const codes[] = {"en", "fr", "es", "de", "it"};
                 m_page = Page::Working;
                 m_status.clear();
-                m_work.start([game = m_game, from = m_from, what = m_what, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
-                             { return what == What::Game   ? setup_work::installGame(game, from, p, parts)
+                m_more = std::make_shared<setup_work::Pack>();
+                m_work.start([game = m_game, from = m_from, what = m_what, more = m_more, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
+                             { return what == What::Game   ? setup_work::installGame(game, from, p, parts, more.get())
                                       : what == What::Film ? setup_work::addFilm(game, from, p, parts)
                                                            : setup_work::addManual(game, from, code, p, parts); });
             }
@@ -905,9 +1069,27 @@ namespace setup_screen
                 const std::string problem = m_work.finish();
                 noteFiles();
                 std::fprintf(stderr, "[setup] %s: %s\n", m_what == What::Game ? "the game" : m_what == What::Film ? "the film" : "the manual", problem.empty() ? "done" : problem.c_str());
-                m_page = Page::Main;
-                m_good = problem.empty();
                 if (problem.empty())
+                    ++m_added;
+                else if (!stopped && m_failed.empty())
+                    m_failed = problem;
+                if (m_what == What::Game && problem.empty())
+                    queueRest(*m_more); // (a .zip chosen by hand: what else it has goes in too)
+                if (stopped || (m_what == What::Game && !problem.empty()))
+                    m_queue.clear();
+                if (!m_queue.empty())
+                {
+                    next();
+                    return;
+                }
+                m_page = Page::Main;
+                m_good = m_failed.empty() && !stopped;
+                if (m_good && m_added > 1)
+                {
+                    m_status = t("Everything is installed: press PLAY.");
+                    m_row = 3;
+                }
+                else if (m_good)
                 {
                     m_status = m_what == What::Game ? t("The game is installed. You can add the making of and the manual now, later from F1 > About, or not at all.")
                                : m_what == What::Film ? t("The film is there: the main menu has a new row.")
@@ -918,8 +1100,9 @@ namespace setup_screen
                     m_status = m_what == What::Game ? t("Stopped. What is copied already is kept: choosing the same disc goes on from there.") : t("Stopped.");
                 else
                 {
-                    m_message = problem;
+                    m_message = m_failed;
                     m_page = Page::Message;
+                    m_row = m_added > 0 ? 3 : m_row;
                 }
             }
 
@@ -930,12 +1113,36 @@ namespace setup_screen
             {
                 if (m_page == Page::Working && !m_work.running())
                     finished();
+                if (m_looking && !m_beside.running())
+                {
+                    m_looking = false;
+                    m_pack = m_beside.pack();
+                    std::fprintf(stderr, "[setup] beside the program: %s\n", m_pack.names().empty() ? "nothing" : m_pack.names().c_str());
+                    if (m_wait)
+                    {
+                        const What what = *m_wait;
+                        m_wait.reset();
+                        m_status.clear();
+                        choose(what);
+                    }
+                }
 #if defined(__ANDROID__)
+                if (m_asking && androidCanSearch())
+                {
+                    m_asking = false;
+                    m_asked = true;
+                    lookBeside();
+                    if (m_page == Page::Ways)
+                    {
+                        m_page = Page::Main;
+                        choose(What::Game);
+                    }
+                }
                 if (std::string address; m_picking && androidPicked(address))
                 {
                     m_picking = false;
                     if (!address.empty())
-                        chosen({{}, address});
+                        chosen({{}, address, {}});
                 }
                 if (m_picking)
                     return false;
@@ -948,6 +1155,7 @@ namespace setup_screen
                 switch (m_page)
                 {
                 case Page::Main: return stepMain(h);
+                case Page::Ways: stepWays(h); break;
                 case Page::Files: stepFiles(h); break;
                 case Page::Language:
                     move(m_tongue, 5, h, m_rowAreas);
@@ -1068,7 +1276,7 @@ namespace setup_screen
                 else if (e.kind == Entry::Folder)
                     enter(e.path);
                 else
-                    chosen({e.path, {}});
+                    chosen({e.path, {}, {}});
             }
 
             void enter(const fs::path &folder)
@@ -1320,21 +1528,27 @@ namespace setup_screen
                     name = m_there[0] ? t("GAME INSTALLED") : t("INSTALL THE GAME");
 #if defined(__ANDROID__)
                     hint = m_there[0] ? t("Choosing the disc again copies whatever is missing.")
-                                      : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The zip made for the Steam Deck will do too.", {m_game.release.serial});
+                                      : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The complete .zip will do too, as it is.", {m_game.release.serial});
 #else
                     hint = m_there[0] ? t("Choosing the disc again copies whatever is missing.")
                                       : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The disc itself in a drive will do too.", {m_game.release.serial});
 #endif
+                    if (!m_there[0] && m_pack.disc)
+                        hint = menu_text::fill("Found: {0}. Press it to install it.", {m_pack.names()});
                     break;
                 case 1:
                     name = t("MAKING OF");
                     hint = !m_there[0] ? t("Install the game first.") : m_there[1] ? t("The film is there. Choosing another one replaces it.")
                                                                                    : t("Optional: the film of how the game was made, for the main menu. An MP4, or the image (.iso) of the Director's Cut disc.");
+                    if (m_there[0] && !m_there[1] && m_pack.film)
+                        hint = menu_text::fill("Found: {0}. Press it to install it.", {m_pack.filmName});
                     break;
                 case 2:
                     name = t("MANUAL");
                     hint = !m_there[0] ? t("Install the game first.") : m_there[2] ? t("The manual is there. You can add it in another language, or replace it.")
                                                                                    : t("Optional: the game's printed manual, for the main menu. A PDF.");
+                    if (m_there[0] && !m_there[2] && m_pack.manual)
+                        hint = menu_text::fill("Found: {0}. Press it to install it.", {m_pack.manualName});
                     break;
                 case 3:
                     name = t("PLAY");
@@ -1431,6 +1645,38 @@ namespace setup_screen
                     DrawRectangleRounded(Rectangle{x + s * 0.05f, y + s * 0.14f, s * 0.42f, s * 0.3f}, 0.3f, 4, c);
                     DrawRectangleRounded(Rectangle{x + s * 0.05f, y + s * 0.26f, s * 0.9f, s * 0.6f}, 0.15f, 4, c);
                 }
+            }
+
+            void drawWays()
+            {
+                const Rectangle r = drawPanel(!m_shown.empty() ? t("READY TO INSTALL") : t("CHOOSE THE DISC'S IMAGE"), 0.72f);
+                const float high = std::max(m_rowHeight * 0.82f, m_text * 1.7f), s = m_text * 1.15f;
+                float y = r.y;
+                for (const std::string &l : lines(m_note, m_small, r.width))
+                {
+                    write(l, r.x, y, m_small, kSoft);
+                    y += m_note.empty() ? 0.0f : m_small * 1.3f;
+                }
+                for (const Entry &e : m_shown)
+                {
+                    const float note = width(m_art.small, e.note, m_small) + m_u * 0.03f;
+                    icon(e, r.x + m_u * 0.012f, y + (high - s) / 2.0f, s, kGood);
+                    write(fitting(e.name, m_text, r.width - note - s - m_u * 0.05f), r.x + s + m_u * 0.03f, y + (high - m_text) / 2.0f, m_text, kGood);
+                    write(e.note, r.x + r.width - m_u * 0.012f, y + (high - m_small) / 2.0f, m_small, shade(kSoft, 0.85f), 1.0f);
+                    y += high;
+                }
+                y = std::max(y + high * 0.6f, r.y + r.height * 0.5f);
+                m_rowAreas.clear();
+                for (size_t i = 0; i < m_ways.size(); ++i, y += high)
+                {
+                    const Rectangle row{r.x, y, r.width, high};
+                    m_rowAreas.push_back(row);
+                    const bool on = static_cast<int>(i) == m_way;
+                    if (on)
+                        DrawRectangleRounded(Rectangle{row.x, row.y + 1.0f, row.width, row.height - 2.0f}, 0.25f, 6, Color{70, 96, 220, 130});
+                    write(fitting(m_ways[i].text, m_text, r.width - m_u * 0.03f), m_w / 2.0f, row.y + (high - m_text) / 2.0f, m_text, on ? kWhite : kSoft, 0.5f);
+                }
+                drawPrompts("Select", "Back");
             }
 
             void drawFiles()
@@ -1558,6 +1804,7 @@ namespace setup_screen
                 switch (m_page)
                 {
                 case Page::Main: drawMain(); break;
+                case Page::Ways: drawWays(); break;
                 case Page::Files: drawFiles(); break;
                 case Page::Language: drawLanguage(); break;
                 case Page::Working: drawWorking(); break;
@@ -1571,6 +1818,32 @@ namespace setup_screen
             Script m_script;
             Work m_work;
             Search m_search;
+            Beside m_beside;
+            setup_work::Pack m_pack; // (found beside the program)
+            std::shared_ptr<setup_work::Pack> m_more;
+            struct Job
+            {
+                What what;
+                setup_work::Chosen from;
+            };
+            std::deque<Job> m_queue; // (what is done next by itself)
+            std::string m_failed;    // (the first of them that could not be done)
+            int m_added = 0, m_way = 0;
+            struct Way
+            {
+                enum Does
+                {
+                    Take,
+                    Browse,
+                    Ask
+                } does;
+                std::string text;
+            };
+            std::vector<Way> m_ways;
+            std::vector<Entry> m_shown;
+            std::string m_note;
+            bool m_looking = false;
+            std::optional<What> m_wait;
             Page m_page = Page::Main;
             What m_what = What::Game;
             setup_work::Chosen m_from;
@@ -1586,7 +1859,7 @@ namespace setup_screen
             Rectangle m_backArea{};
             float m_w = 1.0f, m_h = 1.0f, m_u = 1.0f, m_text = 12.0f, m_small = 10.0f, m_rowHeight = 1.0f;
 #if defined(__ANDROID__)
-            bool m_picking = false;
+            bool m_picking = false, m_asking = false, m_asked = false;
 #endif
         };
 

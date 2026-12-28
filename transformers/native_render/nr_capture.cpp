@@ -26,6 +26,7 @@
 #include "nr_gif.h"
 #include "nr_vif.h"
 #include "nr_occlusion.h"
+#include "lod_dither.h"
 #include "occlusion_cull.h"
 #include "screen_blur.h"
 #include "nr_particles.h"
@@ -4132,6 +4133,7 @@ namespace nr
                 // draws to the list or leaves this without its draw).
                 Draw &d = g_frame.draws.emplace_back();
                 d.forest = forestDrawing();
+                d.lodSide = static_cast<uint8_t>(lodShare(d.lodShare));
                 d.opaqueEnd = occlusion_cull::takeOpaqueEnd();
                 // The target and screen as the game set them up (func_00225D60's GS register
                 // shadow: FRAME_1; XYOFFSET_1, 12.4 fixed point; SCISSOR_1, inclusive pixels).
@@ -4641,6 +4643,7 @@ namespace nr
                 d.mesh = std::move(piece.mesh);
                 d.fromList = true;
                 d.forest = forestDrawing();
+                d.lodSide = static_cast<uint8_t>(lodShare(d.lodShare));
                 if (framesDeferred() || !fieldAMatrix(d.matrix))
                     std::memcpy(d.matrix, g_matrix, sizeof(g_matrix));
                 d.camera = view_turn::cameraIndex();
@@ -5369,6 +5372,7 @@ namespace nr
             g_endFrame(rdram, ctx, runtime);
             // (N9: the frame's camera, for the camera's turn of each of its pictures - view_turn.h)
             g_frame.turnCamera = view_turn::endFrame(rdram, runtime ? runtime->eeScheduler().currentVSyncTick() : 0u);
+            lod_dither::endFrame(rdram);
             g_frame.occlusion = occlusion_cull::endFrame(); // (its scene's camera: the depth wanted back - occlusion_cull.h)
             {
                 // (TODO 108 S2, a measuring aid: TF_NATIVE_SUNLOG=<ticks> - every that many VBlanks the direction to the sun as the
@@ -7636,6 +7640,7 @@ namespace nr
         }
         occlusion::install(runtime); // (the sun's visibility test, roadmap N3a: nr_occlusion.cpp)
         screen_blur::install(runtime);
+        lod_dither::install(runtime); // (the level's pieces changing their detail pixel by pixel: lod_dither.h)
         occlusion_cull::install(runtime); // (what is hidden behind the scenery left out, and tiny far things: occlusion_cull.h)
         particles::install(runtime, runtime.memory().getRDRAM()); // (the particle pipelines, TODO 144: nr_particles.cpp)
         rain::install(runtime.memory().getRDRAM()); // (the rain's batches, TODO 146: nr_rain.cpp)

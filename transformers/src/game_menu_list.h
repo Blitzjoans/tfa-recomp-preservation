@@ -110,6 +110,7 @@ namespace game_menu_list
         {Page::F1Only, "TF_CROSSHAIR_DOT", "Crosshair dot", kNone, nullptr},               // (the same)
         {Page::F1Only, "TF_FOG_STRENGTH", "Distance haze", kNone, nullptr},                // the Graphics pages are full (preset members)
         {Page::F1Only, "TF_TREE_DITHER", "Tree change", kNone, nullptr},                   // the tree rows follow "Trees" (above)
+        {Page::F1Only, "TF_LOD_DITHER", "Scenery change", kNone, nullptr},                 // (the same, for the level's own pieces)
         {Page::F1Only, "TF_FOREST_TRUNK_PICTURES", "Trunk-only trees: picture to 3D", kNone, nullptr}, // the tree rows follow "Trees" (above)
         {Page::F1Only, "TF_TRUNK_SOFT", "Soft trunk-only trees", kNone, nullptr},          // (the same)
         {Page::F1Only, "TF_FOREST_TRUNK_LEAVES", "Leaves on trunk-only trees", kNone, nullptr}, // (the same)

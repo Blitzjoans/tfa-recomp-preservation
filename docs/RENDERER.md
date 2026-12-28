@@ -1074,3 +1074,26 @@ Stage 4, as of 2026-10-08, night: done - moment pictures behind the Frame rate s
 moments as without, the default pictures the golden sets. The user played them at 144 (FreeSync
 off) with 4x multisampling and said to make them the default: the screen's refresh, the texture
 cache and 4x multisampling are the defaults since (test runs keep 120 without the two).
+
+## The level's detail changes, dithered
+
+`transformers/src/lod_dither.cpp`, `TF_LOD_DITHER` (F1 > Graphics > Scenery change; on in the PC mode, off in the PS2 mode).
+
+The game changes the detail of its level pieces from one frame to the next:
+
+- **Switchers** (`vlLODSwitcher`, its `Cull` at 0x26B260): children made for one or more of six levels, a byte of levels a child
+  at node+0x60. The level is the highest whose distance (0x61A960, six floats, set by each level) lies beyond the piece's depth.
+  Bridges, temples, the ruins, the ship, the buildings of the Antarctic and Pacific bases. A level whose distances are all without
+  limit (Mid-Atlantic) never changes any.
+- **Loose objects** (`taIncidentalObjectStreamlined`, its cull at 0x33FEE0 / PAL 0x33FED0): one model, or a switcher, left out from
+  a distance on: the lesser of their level's (+0x16C, when +0x174 is set) and 750 over the view's factor (0x2B2130).
+
+Over the last 15% of that distance both levels are put on the game's draw lists, each entry noted with its share of the pixels,
+and the renderer draws the nearer level under the share and the next one over it, in the pattern the trees use: no gap, nothing
+see-through. An object with nothing beyond its distance thins out the same way.
+
+One trap: the game's scheduler may stop a recompiled function part-way and finish it past the wrapper, which then never sees it
+return. What a wrapper opens is closed by whoever comes next (its stack pointer tells) and at the frame's end; without that, a
+piece kept an old share and flickered between its two models in about one run of five.
+
+`TF_LOD_DITHER_LOG=1` tells what changes; `TF_LOD_DITHER_HOLD=<share>` and `TF_LOD_DITHER_BAND=<share>` hold it for a picture.

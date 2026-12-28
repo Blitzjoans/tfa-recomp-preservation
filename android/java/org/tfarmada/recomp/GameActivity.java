@@ -1,11 +1,15 @@
 package org.tfarmada.recomp;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
 import android.os.Process;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 import android.view.InputDevice;
@@ -117,6 +121,26 @@ public class GameActivity extends SDLActivity {
     // ---- for the setup screen (android/setup_android.cpp, from a thread of its own): SetupFiles does the work ----
     public static int setupOpen(String address) {
         return SetupFiles.open(getContext(), address);
+    }
+
+    /** Whether the player lets the app read the phone's files (Downloads, for the setup screen). */
+    public static boolean setupCanSearch() {
+        return Environment.isExternalStorageManager();
+    }
+
+    /** The phone's own page where that is allowed. */
+    public static void setupAskSearch() {
+        final Activity a = (Activity) getContext();
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    a.startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", a.getPackageName(), null)));
+                } catch (ActivityNotFoundException x) {
+                    a.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                }
+            }
+        });
     }
 
     public static String setupZip(String address, String folder) {

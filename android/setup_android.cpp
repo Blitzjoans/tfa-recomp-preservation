@@ -132,6 +132,34 @@ int androidOpenFile(const std::string &address)
     return j.failed() ? -1 : descriptor;
 }
 
+bool androidCanSearch()
+{
+    // (asked now and then: the screen looks at it while the phone's page is open)
+    static std::mutex lock;
+    static bool can = false;
+    static Uint64 next = 0;
+    std::lock_guard held(lock);
+    if (const Uint64 now = SDL_GetTicks(); now >= next)
+    {
+        next = now + 300u;
+        Java j;
+        const jmethodID m = j.type ? j.env->GetStaticMethodID(j.type, "setupCanSearch", "()Z") : nullptr;
+        can = m && j.env->CallStaticBooleanMethod(j.type, m) == JNI_TRUE;
+        if (j.type && j.failed())
+            can = false;
+    }
+    return can;
+}
+
+void androidAskSearch()
+{
+    Java j;
+    if (const jmethodID m = j.type ? j.env->GetStaticMethodID(j.type, "setupAskSearch", "()V") : nullptr)
+        j.env->CallStaticVoidMethod(j.type, m);
+    if (j.type)
+        j.failed();
+}
+
 std::string androidZip(const std::string &address, const std::string &gameFolder, setup_disc::Progress &progress)
 {
     Watched w(progress);

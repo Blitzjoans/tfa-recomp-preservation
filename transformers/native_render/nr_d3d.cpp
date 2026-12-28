@@ -114,7 +114,7 @@ cbuffer Draw : register(b0)
     float4 lightsB[3];             // (N9 stage 3) p[8..10] of 0x21f0 (the lights, the eye in the mesh's space) in the frame before's pose
     float4 clipRowsM[4];           // (TODO 101 a) clipRows halfway between the two poses, along the turn (nr_passes.cpp midPose)
     float4 fogx;                   // (TODO 399) x: a 3D tree takes the depth fog in its own shader (t1 = the fog's palette); y: the fog's strength, used when w is set
-    float4 dither;                 // a forest tree changing between its flat picture and its 3D model: x 0 not, 1 the picture (y its share),
+    float4 dither;                 // a forest tree changing between its flat picture and its 3D model (3: a level piece's next detail, over the share): x 0 not, 1 the picture (y its share),
                                    // 2 the 3D tree (its strength the vertex's alpha); zw where the pattern lies (it moves under FSR 3 / 4)
 };
 // (N9 stage 3) The picture: one frame's recording drawn once for each picture between frames, these its own - where it lies
@@ -930,7 +930,12 @@ float4 psColour(VsOut i)
         // share, the 3D tree the ones over it, each drawn whole. The two meet without a gap (a hair more than their sum,
         // for the strength's rounding) and nothing is see-through, so no sorting and no thin double image.
         const float th = frac(52.9829189 * frac(dot(floor(i.pos.xy) + dither.zw, float2(0.06711056, 0.00583715))));
-        if (dither.x > 1.5)
+        if (dither.x > 2.5) // (a piece of the level: its next detail level, what the nearer one leaves)
+        {
+            if (th < dither.y)
+                discard;
+        }
+        else if (dither.x > 1.5)
         {
             if (1.0 - th > v.a + 0.012)
                 discard;

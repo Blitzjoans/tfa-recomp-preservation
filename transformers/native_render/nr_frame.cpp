@@ -49,6 +49,11 @@ namespace nr
     void setTreeDither(bool on) { g_treeDither.store(on, std::memory_order_relaxed); }
     void setForestDrawing(bool on) { g_forestDrawing.store(on, std::memory_order_relaxed); }
     bool forestDrawing() { return g_forestDrawing.load(std::memory_order_relaxed); }
+    // (the game's thread alone: set as it draws, read as its draws are taken)
+    static int g_lodSide = 0;
+    static float g_lodShare = 0.0f;
+    void setLodShare(int side, float share) { g_lodSide = side, g_lodShare = share; }
+    int lodShare(float &share) { return share = g_lodShare, g_lodSide; }
     // A tree that may be fading because it is close to the camera, between it and the player (the game's own fade: from 9 units
     // on, 0x6CDF64), not because it changes: what its see-through pixels leave to be seen - the crosshair among it - stays so.
     static bool treeByCamera(const Draw &d)
@@ -4011,7 +4016,7 @@ namespace nr::frame
             const bool ditherOn = g_treeDither.load(std::memory_order_relaxed); // (the trees by the camera apart: ditherTree)
             auto keyOf = [&](const Draw &d) -> uint64_t {
                 const Qword *block = d.shader.blockOf(Routine::Instances);
-                if (instOff || !block || !d.mesh || d.cloud || d.meshB || layersoft::isLayer(d) || d.mesh->immediate || d.mesh->sprites ||
+                if (instOff || !block || !d.mesh || d.lodSide || d.cloud || d.meshB || layersoft::isLayer(d) || d.mesh->immediate || d.mesh->sprites ||
                     block - d.shader.data.data() + 13 > static_cast<std::ptrdiff_t>(d.shader.data.size()))
                     return 0u;
                 if (glow.found && glow.role[static_cast<size_t>(&d - input.draws.data())] != 0u)
@@ -4244,6 +4249,12 @@ namespace nr::frame
                     }
                 }
             }
+            if (draw.lodSide)
+                for (Pass &p : g.passes)
+                {
+                    p.dither[0] = draw.lodSide == 1u ? 1.0f : 3.0f;
+                    p.dither[1] = draw.lodShare;
+                }
             if (draw.forest && g_treeDither.load(std::memory_order_relaxed))
             {
                 const bool byCamera = treeByCamera(draw);

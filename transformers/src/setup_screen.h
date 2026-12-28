@@ -9,14 +9,21 @@
 // any other start. Its pictures are in setup_screen\ beside settings.example.ini: made from the disc of who built the program
 // (tools/setup_screen/make_setup_screen.py), never in the repository. Without them it is a plain screen that does the same.
 //
+// What it needs is looked for by itself (setup_beside.cpp): the image, the film and the manual beside the program or in a
+// folder there named "Para instalar" / "To install", so that one press installs all of it. A phone does not tell an app where
+// its .apk was: there it is the Downloads folder, once the player allows it, or the package's .zip chosen as it is. A file in a
+// folder of its own counts by its kind; beside the program its name must say what it is, and in Downloads name the game too.
+//
 // TF_SETUP=1 opens it with the game installed too (F1 > About: "Add the making of or the manual"); TF_SETUP=0 never.
-// Tests: TF_SETUP_PLACES=<folder>;<folder>: the file list looks there and nowhere else. TF_SETUP_SCRIPT=<step>,<step>...:
+// Tests: TF_SETUP_BESIDE=<folder>;?<folder>: beside the program is there (? as a phone's Downloads). TF_SETUP_PLACES=<folder>;<folder>: the file list looks there and nowhere else. TF_SETUP_SCRIPT=<step>,<step>...:
 // up down left right ok back, wait:<seconds>, done (waits for the work), shot:<file.png>, click:<x>:<y> (0 to 1), quit.
 
 #include "setup_disc.h"
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,15 +46,32 @@ namespace setup_screen
 // that `parts` fills in.
 namespace setup_work
 {
-    // A file chosen: its path, or on Android the address its picker gives.
+    // A file chosen: its path, or on Android the address its picker gives. `piece`: what is meant is in that file, a .zip, under
+    // this name (with a / at its end: a folder of it).
     struct Chosen
     {
         std::filesystem::path path;
         std::string address;
+        std::string piece;
     };
+    FILE *openChosen(const Chosen &from); // (the file itself, not the piece)
+
+    // What was found to install from.
+    struct Pack
+    {
+        std::optional<Chosen> disc, film, manual;
+        std::string discName, filmName, manualName;
+        bool manualPages = false; // (a folder of pictures: Manual/es/01.jpg)
+        std::string names() const;
+    };
+    Pack beside(const setup_screen::Game &game, const std::atomic<bool> &stop);
+    // A .zip with the disc's image in it, and what else it has for this. False: not one.
+    bool inZip(const Chosen &zip, const setup_screen::Game &game, Pack &pack, const std::string &zipName);
+
     using Parts = std::vector<std::string>;
 
-    std::string installGame(const setup_screen::Game &game, const Chosen &from, setup_disc::Progress &progress, Parts &parts);
+    // `more`: what a .zip chosen by hand has besides the game.
+    std::string installGame(const setup_screen::Game &game, const Chosen &from, setup_disc::Progress &progress, Parts &parts, Pack *more = nullptr);
     std::string addFilm(const setup_screen::Game &game, const Chosen &from, setup_disc::Progress &progress, Parts &parts);
     std::string addManual(const setup_screen::Game &game, const Chosen &from, const std::string &language, setup_disc::Progress &progress, Parts &parts);
 
@@ -69,4 +93,7 @@ int androidOpenFile(const std::string &address); // a descriptor, or -1
 std::string androidZip(const std::string &address, const std::string &gameFolder, setup_disc::Progress &progress);
 std::string androidManual(const std::string &address, const std::string &folder, setup_disc::Progress &progress);
 std::string androidFilm(const std::string &address, const std::string &file, setup_disc::Progress &progress);
+// Whether the player lets the app see the phone's files, and the system's page where that is asked (the answer: the first one).
+bool androidCanSearch();
+void androidAskSearch();
 #endif

@@ -67,6 +67,12 @@ image of your European disc (`.iso`, or the disc in a drive) and it copies the d
 It says so when the image is another game's, another region's, cut short, compressed or changed; a copy that is stopped goes on
 where it was. The making of and the manual can be added there too. Keyboard, mouse, pad or finger.
 
+What it needs is looked for first beside the program (`transformers/src/setup_beside.cpp`): the disc's image, an MP4 of the making
+of, the manual (a PDF, or its pages as pictures), or a `.zip` that holds them - in the program's folder, the one above it, and a
+folder named `Para instalar` or `To install` in either. Found, INSTALL EVERYTHING puts all of it in at once and nothing has to be
+chosen. An image inside a `.zip` is read where it is, without unpacking it first (stored or deflated). On Android, where an app
+cannot see what is beside its APK, the same looking is done in Downloads once you allow it; or choose the `.zip` itself.
+
 ## Starting the game
 
 Start the game with the desktop shortcut, or with **`Transformers Armada.exe`** in the folder you installed into.
@@ -161,6 +167,7 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 
 | Setting | What it does |
 |---|---|
+| When the game starts | Main menu: straight to New Game / Continue in a second or two. As on the PS2: everything, from the beginning. PS2, no Hz menu (European disc): the same without the question about 50 or 60 Hz. Each game mode keeps its own choice. |
 | Display mode | A window, or full screen. F11 switches too. |
 | Screen | Which monitor the game uses. |
 | Aspect ratio | 4:3, 16:9, 21:9, Match screen, or Ultrawide 2.4:1. Wider shows more at the sides. |
@@ -187,6 +194,7 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Draw distance | How far you see detail. Under Advanced: scenery, forest, far trees, grass and ground detail separately. |
 | Trees | Every tree as a full 3D model at any distance. Looks best, costs the most. |
 | Tree change: picture to 3D | How a far tree's flat picture turns into its 3D model as you come nearer. Dithered: pixel by pixel over a longer stretch, as newer games do it (the PC mode's). See-through (PS2): the console's own short fade. |
+| Scenery change: plain to detailed | How a bridge, a temple or a building turns from its plain far-away model into the detailed one, and how barrels, huts and pillars appear. Dithered: pixel by pixel over a longer stretch (the PC mode's). At once (PS2): as on the console. |
 | Hidden objects | Skipped: what walls and hills hide from the camera is not drawn (tested against the picture of a few frames before). Less work for the processor, most in closed places. |
 | Tiny distant objects | Drops scenery a few pixels tall sooner than the console did. |
 | Beyond the picture's edges | How much is drawn just outside the view. None is the console's; a little more hides objects appearing at the edges when you turn fast. |
@@ -240,7 +248,6 @@ Volume, from Off to full.
 
 - **Camera:** third person, first person, or first person with the game's aiming view on foot.
 - **Photo mode** (also F8).
-- **Start-up:** what shows when the game starts. You can skip the logos and the intro movies.
 
 ### Saves
 

@@ -28,7 +28,13 @@ activity for the window, the sound and the pads, and the Vulkan renderer. Nothin
 Or send the APK to the phone and open it there. The first time it shows the setup screen (`transformers/src/setup_screen.h`),
 the same as the PC's: INSTALL THE GAME opens the phone's file picker for the image of your European disc (`.iso`, about 4 GB).
 The screen can add the making of (an MP4, made into the game's format with the phone's own codecs) and the manual (a PDF) too, or
-later from the port's menu > About. A copy cut short goes on where it was. Two other ways in:
+later from the port's menu > About. A copy cut short goes on where it was.
+
+Android does not let an app see the files beside its APK. So the screen offers to look in Downloads (it asks for the permission
+to see all files, only for that, and can be told no): a disc image, a film, a manual or a `.zip` with them that names the game is
+found there and installed in one go. Without the permission, choose the `.zip` in the picker: the image inside is read as it is.
+
+Two other ways in:
 
 - **A .zip** with the `game` folder in it, wherever in the zip, chosen in the same place. The phone's saved games are never replaced.
 - **From the PC**, once the app has been opened:

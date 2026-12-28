@@ -2079,7 +2079,10 @@ namespace mod_menu
             {"PS2X_STICK_VEHICLE_RESPONSE", "Car stick curve", "With Tuned car steering only. Higher: gentler near the centre."},
             {"TF_CAR_KEYS", "Drive with movement keys", "W and S drive the car."},
             {"TF_CFG_showHUD", "HUD", "Show the in-game HUD."},
-            {"TF_START_SCREENS", "Start-up", "What shows when the game starts."},
+            {"TF_START_SCREENS", "When the game starts", "Main menu: straight to New Game / Continue in a second or two, everything before it skipped (a memory "
+                "card error or question still shows). As on the PS2: everything, from the beginning. PS2, no Hz menu: the "
+                "same without the question about 50 or 60 Hz. The story's film after New Game always plays. Each game "
+                "mode keeps its own choice. From the next start."},
             {"TF_OBJECTIVE_GUIDE", "Objective guide", "An arrow at the bottom of the screen to the level's next story place, with its name and distance."},
             {"PS2X_THREAD_PLACEMENT", "CPU thread placement", "Auto: the busiest threads each get a core, the ones that share work on cores that share a cache. Can steady the frame rate on 6+ core CPUs, Ryzen especially. Off: Windows decides. Takes a restart."},
         };
@@ -2099,8 +2102,8 @@ namespace mod_menu
             {"PS2X_GAMEPAD_BACKEND=glfw", "Others only"},
             {"PS2X_STICK_RESPONSE=on", "Modern"}, {"PS2X_STICK_RESPONSE=off", "Off"},
             {"PS2X_STICK_VEHICLE_MODE=original", "Original"}, {"PS2X_STICK_VEHICLE_MODE=tuned", "Tuned"},
-            {"TF_START_SCREENS=menu", "Main menu"}, {"TF_START_SCREENS=title", "Title screen"},
-            {"TF_START_SCREENS=all", "Everything (PS2)"},
+            {"TF_START_SCREENS=menu", "Main menu"}, {"TF_START_SCREENS=all", "As on the PS2"},
+            {"TF_START_SCREENS=nohz", "PS2, no Hz menu"},
             {"TF_RENDERER=native", "Native (DX12)"}, {"TF_RENDERER=emulated", "Emulated (PS2)"},
             {"TF_SMALL_CROSSHAIR=1", "Small cross"}, {"TF_SMALL_CROSSHAIR=0", "Game's ring"}, // (TODO 358: beside Original / Fixed)
         };
@@ -2331,6 +2334,7 @@ namespace mod_menu
                     o.pairs.push_back({"TF_NATIVE_UPSCALER", "auto", {"fsr1", "fsr"}});
                 o.pairs.push_back({"TF_EXACT_SCALE", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_TREE_DITHER", low ? "0" : "1", {}});
+                o.pairs.push_back({"TF_LOD_DITHER", "1", {}});
                 o.pairs.push_back({"TF_OCCLUSION_CULL", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_SMALL_OBJECTS", low ? "2" : "1", {}});
                 o.pairs.push_back({"TF_CULL_MARGIN", low ? "1" : "1.15", {}});
@@ -2672,7 +2676,7 @@ namespace mod_menu
             "TF_SMALL_CROSSHAIR", "TF_CROSSHAIR", "TF_CROSSHAIR_STEADY", "TF_CROSSHAIR_SIZE", "TF_CROSSHAIR_GAP", "TF_CROSSHAIR_DOT", "TF_HQ_PANELS", "TF_DISTANCE_METER", "TF_SPEEDRUN_TIMER", "TF_RENDERER", "PS2X_GPU_SCALE",
             "TF_DRAW_DISTANCE", "TF_SCENERY_DISTANCE", "TF_FOREST_DISTANCE", "TF_FOREST_SPRITES", "TF_GRASS_DISTANCE",
             "TF_TERRAIN_DETAIL", "TF_FOREST_ADAPTIVE", "TF_FOREST_FULL_DETAIL", "TF_ENEMY_DETAIL", "TF_NATIVE_AA", "PS2X_GPU_AA", "PS2X_GPU_MSAA",
-            "TF_TREE_DITHER", "TF_FOREST_TRUNK_PICTURES", "TF_TRUNK_SOFT", "TF_FOREST_TRUNK_LEAVES", // (TODO 376 / 398)
+            "TF_TREE_DITHER", "TF_LOD_DITHER", "TF_FOREST_TRUNK_PICTURES", "TF_TRUNK_SOFT", "TF_FOREST_TRUNK_LEAVES", // (TODO 376 / 398)
             "TF_NATIVE_SSAA", "TF_NATIVE_QUALITY", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES", "PS2X_TEXTURE_PACK", "PS2X_GPU_ANISOTROPY", "TF_HIRES",
             "TF_MOUSE", "PS2X_MOUSE_SENSITIVITY", "TF_MENU_MOUSE", "TF_RIGHT_AIM", "TF_FP_STEADY_EYE", "PS2X_SONYPAD_RUMBLE", "PS2X_SONYPAD_LIGHTBAR", "TF_LIGHTBAR_ALERTS", "TF_ADAPTIVE_TRIGGERS", "TF_TRIGGER_STRENGTH", "TF_PAD_SPEAKER", "TF_PAD_SPEAKER_VOLUME", "TF_PAD_SPEAKER_DELAY", "PS2X_GAMEPAD_BACKEND",
             "PS2X_STICK_LEFT_DEADZONE", "PS2X_STICK_RIGHT_DEADZONE",
@@ -2748,6 +2752,8 @@ namespace mod_menu
 
         void pageDisplay()
         {
+            pageHeading("Start-up");
+            keyRow("TF_START_SCREENS"); // (on the first page, by the game's mode: each mode has its own)
             pageHeading("Screen");
             if (play_mode::ownScreen())
                 deckScreen();
@@ -3057,6 +3063,7 @@ namespace mod_menu
                       "than Near 3D, Very far 3D and Full 3D up to half as many.",
                       trees(), true);
             keyRow("TF_TREE_DITHER");
+            keyRow("TF_LOD_DITHER");
             // (TODO 376 / 398: the bare-trunk rows)
             keyRow("TF_FOREST_TRUNK_PICTURES");
             if (ps2_settings::value("TF_TREE_DITHER") == "0") // (dithered, these trees change with all the others)
@@ -3438,7 +3445,6 @@ namespace mod_menu
             keyRow("TF_SMALL_CROSSHAIR");
             keyRow("TF_CROSSHAIR_GAP"); // (the small cross's own, under its look)
             keyRow("TF_CROSSHAIR_DOT");
-            keyRow("TF_START_SCREENS");
             keyRow("TF_MENU_FADE_SPEED"); // (TODO 386: Menu speed, menu_fade_speed.h)
             keyRow("TF_SCOPE_SENSITIVITY"); // (TODO 396: Scope sensitivity, view_turn.h)
             keyRow("TF_OBJECTIVE_GUIDE"); // (TODO 315: objective_guide.h)

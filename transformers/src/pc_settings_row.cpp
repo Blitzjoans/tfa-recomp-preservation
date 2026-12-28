@@ -558,7 +558,7 @@ namespace pc_settings_row
             } kNames[] = {{"PS2X_FULLSCREEN", "1", "Borderless"},   {"PS2X_FULLSCREEN", "2", "Exclusive"},   {"PS2X_GPU_SCALE", "auto", "Auto"},
                           {"PS2X_STICK_RESPONSE", "off", "Off"},    {"PS2X_STICK_VEHICLE_MODE", "original", "Original"},
                           {"TF_DRAW_DISTANCE", "1", "1x (console)"}, {"TF_START_SCREENS", "menu", "Main menu"},
-                          {"TF_START_SCREENS", "title", "Title screen"}, {"TF_START_SCREENS", "all", "Everything"}};
+                          {"TF_START_SCREENS", "all", "As on the PS2"}, {"TF_START_SCREENS", "nohz", "PS2, no Hz menu"}};
             for (const auto &n : kNames)
                 if (key == n.key && value == n.value)
                     return n.label;

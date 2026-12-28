@@ -32,45 +32,7 @@ namespace setup_disc
             return s;
         }
 
-        uint32_t crc32(uint32_t crc, const uint8_t *data, size_t bytes)
-        {
-            static const auto table = []
-            {
-                std::unique_ptr<uint32_t[]> t(new uint32_t[256]);
-                for (uint32_t i = 0; i < 256; ++i)
-                {
-                    uint32_t c = i;
-                    for (int k = 0; k < 8; ++k)
-                        c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-                    t[i] = c;
-                }
-                return t;
-            }();
-            crc = ~crc;
-            for (size_t i = 0; i < bytes; ++i)
-                crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
-            return ~crc;
-        }
-
         uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
-
-        bool seekTo(FILE *f, uint64_t at)
-        {
-#if defined(_WIN32)
-            return _fseeki64(f, static_cast<long long>(at), SEEK_SET) == 0;
-#else
-            return fseeko(f, static_cast<off_t>(at), SEEK_SET) == 0;
-#endif
-        }
-
-        uint64_t sizeOf(FILE *f)
-        {
-#if defined(_WIN32)
-            return _fseeki64(f, 0, SEEK_END) == 0 ? static_cast<uint64_t>(std::max(0ll, _ftelli64(f))) : 0u;
-#else
-            return fseeko(f, 0, SEEK_END) == 0 ? static_cast<uint64_t>(std::max<off_t>(0, ftello(f))) : 0u;
-#endif
-        }
 
         // A name on the disc that can be a file's here (an image is somebody's file: nothing in it may point elsewhere).
         bool plain(const std::string &name)
@@ -80,6 +42,44 @@ namespace setup_disc
             return std::all_of(name.begin(), name.end(), [](unsigned char c)
                                { return c > 0x20 && c < 0x7F && !std::strchr("/\\:*?\"<>|", c); });
         }
+    }
+
+    uint32_t crc32(uint32_t crc, const uint8_t *data, size_t bytes)
+    {
+        static const auto table = []
+        {
+            std::unique_ptr<uint32_t[]> t(new uint32_t[256]);
+            for (uint32_t i = 0; i < 256; ++i)
+            {
+                uint32_t c = i;
+                for (int k = 0; k < 8; ++k)
+                    c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+                t[i] = c;
+            }
+            return t;
+        }();
+        crc = ~crc;
+        for (size_t i = 0; i < bytes; ++i)
+            crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+        return ~crc;
+    }
+
+    bool seekTo(FILE *f, uint64_t at)
+    {
+#if defined(_WIN32)
+        return _fseeki64(f, static_cast<long long>(at), SEEK_SET) == 0;
+#else
+        return fseeko(f, static_cast<off_t>(at), SEEK_SET) == 0;
+#endif
+    }
+
+    uint64_t sizeOf(FILE *f)
+    {
+#if defined(_WIN32)
+        return _fseeki64(f, 0, SEEK_END) == 0 ? static_cast<uint64_t>(std::max(0ll, _ftelli64(f))) : 0u;
+#else
+        return fseeko(f, 0, SEEK_END) == 0 ? static_cast<uint64_t>(std::max<off_t>(0, ftello(f))) : 0u;
+#endif
     }
 
     void Progress::file(const std::string &name)
@@ -137,7 +137,7 @@ namespace setup_disc
         if (!fs::is_directory(path, e))
         {
             m_image = openFile(path, "rb");
-            return openImage(problem);
+            return openImage(problem, 0u);
         }
         m_folder = path;
         for (fs::recursive_directory_iterator i(path, fs::directory_options::skip_permission_denied, e), last; !e && i != last; i.increment(e))
@@ -170,15 +170,22 @@ namespace setup_disc
         if (!m_image && descriptor >= 0)
             ::close(descriptor);
 #endif
-        return openImage(problem);
+        return openImage(problem, 0u);
+    }
+
+    bool Disc::openPart(FILE *file, uint64_t at, uint64_t size, std::string &problem)
+    {
+        m_image = file;
+        m_base = at;
+        return openImage(problem, size);
     }
 
     bool Disc::readAt(uint64_t at, void *into, size_t bytes)
     {
-        return m_image && at + bytes <= m_size && seekTo(m_image, at) && std::fread(into, 1, bytes, m_image) == bytes;
+        return m_image && at + bytes <= m_size && seekTo(m_image, m_base + at) && std::fread(into, 1, bytes, m_image) == bytes;
     }
 
-    bool Disc::openImage(std::string &problem)
+    bool Disc::openImage(std::string &problem, uint64_t size)
     {
         if (!m_image)
         {
@@ -186,7 +193,7 @@ namespace setup_disc
             return false;
         }
         std::setvbuf(m_image, nullptr, _IONBF, 0); // (read in large pieces)
-        m_size = sizeOf(m_image);
+        m_size = size > 0u ? size : sizeOf(m_image);
         uint8_t first[16] = {}, volume[kSector] = {};
         readAt(0, first, sizeof(first));
         const auto starts = [&](const char *with, size_t n) { return std::memcmp(first, with, n) == 0; };
@@ -332,7 +339,7 @@ namespace setup_disc
         part += ".part";
         FILE *from = m_folder.empty() ? m_image : openFile(m_folder / fs::path(file.name), "rb");
         FILE *out = openFile(part, "wb");
-        const char *failure = !from || (m_folder.empty() && !seekTo(from, file.at)) ? kUnreadable : !out ? "The game's folder cannot be written to." : nullptr;
+        const char *failure = !from || (m_folder.empty() && !seekTo(from, m_base + file.at)) ? kUnreadable : !out ? "The game's folder cannot be written to." : nullptr;
         if (from && !m_folder.empty())
             std::setvbuf(from, nullptr, _IONBF, 0);
         if (out)

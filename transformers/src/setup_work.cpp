@@ -2,6 +2,7 @@
 #if !defined(__vita__)
 
 #include "setup_screen.h"
+#include "setup_zip.h"
 
 #include <algorithm>
 #include <cctype>
@@ -48,16 +49,7 @@ namespace setup_work
         std::vector<uint8_t> beginning(const Chosen &from, size_t bytes)
         {
             std::vector<uint8_t> data(bytes);
-            FILE *f = nullptr;
-#if defined(__ANDROID__)
-            if (!from.address.empty())
-            {
-                const int descriptor = androidOpenFile(from.address);
-                f = descriptor >= 0 ? fdopen(descriptor, "rb") : nullptr;
-            }
-            else
-#endif
-                f = setup_disc::openFile(from.path, "rb");
+            FILE *f = openChosen(from);
             data.resize(f ? std::fread(data.data(), 1, bytes, f) : 0u);
             if (f)
                 std::fclose(f);
@@ -80,6 +72,69 @@ namespace setup_work
             }
 #endif
             return disc.open(from.path, problem);
+        }
+
+#if defined(__ANDROID__)
+        // (Java's side takes either: SetupFiles.java)
+        std::string addressOf(const Chosen &from) { return !from.address.empty() ? from.address : setup_disc::text(from.path); }
+#endif
+
+        // Where a piece of a .zip is written out to be worked with; emptied before and after.
+        fs::path scratch()
+        {
+            std::error_code e;
+            return fs::current_path(e) / "runs" / "temp" / "setup";
+        }
+
+        // The piece as a file of its own, or its folder's files in one.
+        std::string writtenOut(const Chosen &from, Chosen &to, Progress &progress)
+        {
+            setup_zip::Zip zip;
+            std::string problem;
+            std::error_code e;
+            if (!zip.open(openChosen(from), problem))
+                return problem;
+            const fs::path folder = scratch();
+            fs::remove_all(folder, e);
+            const bool all = from.piece.back() == '/';
+            std::vector<const setup_zip::Item *> items;
+            for (const setup_zip::Item &i : zip.items())
+                if (all ? i.name.rfind(from.piece, 0) == 0 && i.name.back() != '/' : i.name == from.piece)
+                    items.push_back(&i);
+            progress.done = 0;
+            uint64_t total = 0;
+            for (const setup_zip::Item *i : items)
+                total += i->size;
+            progress.total = total;
+            if (items.empty())
+                return kUnreadable;
+            if (const uint64_t room = setup_disc::freeAt(folder); room > 0u && room < total + (64ull << 20))
+                return "The game's folder cannot be written to: is there room left?";
+            for (const setup_zip::Item *i : items)
+            {
+                const size_t slash = i->name.find_last_of('/');
+                const std::string name = all ? i->name.substr(from.piece.size()) : i->name.substr(slash == std::string::npos ? 0u : slash + 1u);
+                fs::path file = folder;
+                bool good = !name.empty();
+                std::string part;
+                for (const char c : name + '/') // (a zip is somebody's file: nothing in it may point elsewhere)
+                    if (c != '/')
+                        part += c;
+                    else
+                    {
+                        good = good && !part.empty() && part != "." && part != ".." && part.find(':') == std::string::npos;
+                        file /= fs::path(std::u8string(part.begin(), part.end()));
+                        part.clear();
+                    }
+                if (!good)
+                    return kUnreadable;
+                if (!zip.extract(*i, file, progress, problem))
+                    return problem;
+                to = {all ? folder : file, {}, {}};
+            }
+            progress.done = 0;
+            progress.total = 0;
+            return {};
         }
 
         // Whether the game's player shows a film of its own format: only pictures of its films' size (by the first sequence header).
@@ -205,7 +260,7 @@ namespace setup_work
         {
 #if defined(__ANDROID__)
             (void)parts;
-            return androidFilm(from.address, setup_disc::text(part), progress);
+            return androidFilm(addressOf(from), setup_disc::text(part), progress);
 #elif defined(_WIN32)
             std::error_code e;
             fs::path tool = besideProgram(L"film_to_pss.exe");
@@ -238,6 +293,18 @@ namespace setup_work
             return "Only a film in the game's format (.PSS) can be added here.";
 #endif
         }
+    }
+
+    FILE *openChosen(const Chosen &from)
+    {
+#if defined(__ANDROID__)
+        if (!from.address.empty())
+        {
+            const int descriptor = androidOpenFile(from.address);
+            return descriptor >= 0 ? fdopen(descriptor, "rb") : nullptr;
+        }
+#endif
+        return setup_disc::openFile(from.path, "rb");
     }
 
     fs::path ofProgram(const fs::path &name)
@@ -288,15 +355,57 @@ namespace setup_work
         return false;
     }
 
-    std::string installGame(const setup_screen::Game &game, const Chosen &from, Progress &progress, Parts &parts)
+    std::string installGame(const setup_screen::Game &game, const Chosen &from, Progress &progress, Parts &parts, Pack *more)
     {
         std::string problem;
-#if defined(__ANDROID__)
-        if (has(beginning(from, 4), 0, "PK\x03\x04")) // (the Steam Deck's package: the disc's files are in it already)
-            return androidZip(from.address, setup_disc::text(game.folder), progress);
-#endif
         Disc disc;
-        if (open(disc, from, problem) && disc.check(game.release, progress, problem) && disc.copyAll(game.release, game.folder, progress, problem))
+        bool there = false; // (the disc open)
+        std::error_code e;
+        if (has(beginning(from, 4), 0, "PK\x03\x04"))
+        {
+            setup_zip::Zip zip;
+            if (!zip.open(openChosen(from), problem))
+                return problem;
+            Pack pack;
+            if (from.piece.empty() && !inZip(from, game, pack, ""))
+                return "There is no image of the European disc (.iso) in that zip.";
+            const std::string piece = from.piece.empty() ? pack.disc->piece : from.piece;
+            if (more)
+                *more = pack;
+#if defined(__ANDROID__)
+            if (piece.empty()) // (the Steam Deck's package: the disc's files are in it already)
+                return androidZip(addressOf(from), setup_disc::text(game.folder), progress);
+#endif
+            const setup_zip::Item *item = zip.find(piece);
+            if (!item)
+                return kUnreadable;
+            if (item->method == 0 && !item->locked)
+            {
+                const uint64_t at = zip.dataAt(*item);
+                disc.named(piece + " " + std::to_string(item->size) + " " + std::to_string(item->crc));
+                there = at != 0u && disc.openPart(openChosen(from), at, item->size, problem);
+                if (at == 0u)
+                    problem = "The zip is damaged or incomplete. Download it or copy it again.";
+            }
+            else
+            {
+                Chosen image; // (compressed in it: written out first, which takes its room twice)
+                problem = writtenOut({from.path, from.address, piece}, image, progress);
+                there = problem.empty() && disc.open(image.path, problem);
+                disc.named(piece + " " + std::to_string(item->size) + " " + std::to_string(item->crc));
+            }
+        }
+        else
+            there = open(disc, from, problem);
+        struct Emptied
+        {
+            ~Emptied()
+            {
+                std::error_code x;
+                fs::remove_all(scratch(), x);
+            }
+        } emptied;
+        if (there && disc.check(game.release, progress, problem) && disc.copyAll(game.release, game.folder, progress, problem))
             return {};
         parts = {game.release.serial, number(static_cast<double>(progress.total) / 1e9 + 0.05, 1)};
         return problem.empty() ? kUnreadable : problem;
@@ -304,6 +413,16 @@ namespace setup_work
 
     std::string addFilm(const setup_screen::Game &game, const Chosen &from, Progress &progress, Parts &parts)
     {
+        if (!from.piece.empty())
+        {
+            Chosen file;
+            std::string bad = writtenOut(from, file, progress);
+            if (bad.empty())
+                bad = addFilm(game, file, progress, parts);
+            std::error_code x;
+            fs::remove_all(scratch(), x);
+            return bad;
+        }
         const fs::path to = filmFile(game);
         fs::path part = to;
         part += ".new";
@@ -353,15 +472,14 @@ namespace setup_work
             if (!playable(start, parts))
                 return kOtherSize;
             FILE *in = nullptr;
-#if defined(__ANDROID__)
-            const int descriptor = androidOpenFile(from.address);
-            in = descriptor >= 0 ? fdopen(descriptor, "rb") : nullptr;
-#else
-            if (fs::equivalent(from.path, to, e))
-                return {};
-            progress.total = fs::file_size(from.path, e);
-            in = setup_disc::openFile(from.path, "rb");
-#endif
+            if (from.address.empty())
+            {
+                if (fs::equivalent(from.path, to, e))
+                    return {};
+                const uint64_t size = fs::file_size(from.path, e);
+                progress.total = e ? 0u : size;
+            }
+            in = openChosen(from);
             FILE *out = in ? setup_disc::openFile(part, "wb") : nullptr;
             std::vector<uint8_t> block(1u << 20);
             problem = !in ? kUnreadable : !out ? kCannotWrite : "";
@@ -393,16 +511,80 @@ namespace setup_work
     std::string addManual(const setup_screen::Game &game, const Chosen &from, const std::string &language, Progress &progress, Parts &parts)
     {
         std::error_code e;
+        if (!from.piece.empty())
+        {
+            Chosen file;
+            std::string bad = writtenOut(from, file, progress);
+            if (bad.empty())
+                bad = addManual(game, file, language, progress, parts);
+            fs::remove_all(scratch(), e);
+            return bad;
+        }
         const fs::path to = game.folder / "MANUAL" / language;
         const fs::path work = fs::current_path(e) / "runs" / "temp" / "manual"; // (whole, or not there)
         const fs::path pages = work / "MANUAL" / language;
         fs::remove_all(work, e);
         std::string problem;
+        // The pictures of a folder, in the order of their names, as pages.
+        const auto picturesOf = [&](const fs::path &folder)
+        {
+            std::vector<fs::path> all;
+            std::error_code x;
+            for (fs::directory_iterator i(folder, x), last; !x && i != last; i.increment(x))
+                if (picture(i->path()))
+                    all.push_back(i->path());
+            std::sort(all.begin(), all.end(), [](const fs::path &a, const fs::path &b) { return orderOf(a) < orderOf(b); });
+            return all;
+        };
+        const auto copied = [&](const std::vector<fs::path> &all, const fs::path &into)
+        {
+            fs::create_directories(into, e);
+            for (size_t i = 0; i < all.size() && problem.empty(); ++i)
+            {
+                char name[16];
+                std::snprintf(name, sizeof(name), "%03u", static_cast<unsigned>(i + 1));
+                if (progress.stop)
+                    problem = kStopped;
+                else if (!fs::copy_file(all[i], into / (name + lower(setup_disc::text(all[i].extension()))), e))
+                    problem = kCannotWrite;
+                ++progress.done;
+            }
+        };
+        if (from.address.empty() && fs::is_directory(from.path, e))
+        {
+            // A folder of pages: one language's, or one in it for each (Manual/es/01.jpg).
+            std::vector<std::pair<std::string, std::vector<fs::path>>> each;
+            for (fs::directory_iterator i(from.path, e), last; !e && i != last; i.increment(e))
+            {
+                const std::string name = lower(setup_disc::text(i->path().filename()));
+                std::error_code x;
+                if ((name == "en" || name == "fr" || name == "es" || name == "de" || name == "it") && i->is_directory(x))
+                    if (std::vector<fs::path> all = picturesOf(i->path()); !all.empty())
+                        each.emplace_back(name, std::move(all));
+            }
+            if (each.empty())
+                each.emplace_back(language, picturesOf(from.path));
+            uint64_t total = 0;
+            for (const auto &[name, all] : each)
+                total += all.size();
+            progress.total = total;
+            if (total == 0u)
+                return kUnreadable;
+            for (const auto &[name, all] : each)
+            {
+                if (problem.empty())
+                    copied(all, work / "MANUAL" / name);
+                if (problem.empty() && !inPlace(work / "MANUAL" / name, game.folder / "MANUAL" / name))
+                    problem = kCannotWrite;
+            }
+            fs::remove_all(work, e);
+            return problem;
+        }
         if (has(beginning(from, 1024), 0, "%PDF"))
         {
 #if defined(__ANDROID__)
             fs::create_directories(pages, e);
-            problem = androidManual(from.address, setup_disc::text(pages), progress);
+            problem = androidManual(addressOf(from), setup_disc::text(pages), progress);
 #elif defined(_WIN32)
             const fs::path tool = fs::absolute(ofProgram(fs::path("tools") / "manual_pages" / "manual_pages.ps1"), e);
             if (underWine())
@@ -442,23 +624,9 @@ namespace setup_work
         }
         else if (picture(from.path))
         {
-            std::vector<fs::path> all;
-            for (fs::directory_iterator i(from.path.parent_path(), e), last; !e && i != last; i.increment(e))
-                if (picture(i->path()))
-                    all.push_back(i->path());
-            std::sort(all.begin(), all.end(), [](const fs::path &a, const fs::path &b) { return orderOf(a) < orderOf(b); });
-            fs::create_directories(pages, e);
+            const std::vector<fs::path> all = picturesOf(from.path.parent_path());
             progress.total = all.size();
-            for (size_t i = 0; i < all.size() && problem.empty(); ++i)
-            {
-                char name[16];
-                std::snprintf(name, sizeof(name), "%03u", static_cast<unsigned>(i + 1));
-                if (progress.stop)
-                    problem = kStopped;
-                else if (!fs::copy_file(all[i], pages / (name + lower(setup_disc::text(all[i].extension()))), e))
-                    problem = kCannotWrite;
-                ++progress.done;
-            }
+            copied(all, pages);
         }
         else
             problem = "That file is not a PDF.";

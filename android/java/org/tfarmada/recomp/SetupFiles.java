@@ -54,10 +54,16 @@ final class SetupFiles {
         return x.getMessage() != null ? x.getMessage() : x.toString();
     }
 
+    /** The file: what the phone's picker gave, or a path (one found in Downloads, or written out of a .zip). */
+    private static ParcelFileDescriptor descriptor(Context c, String address) throws IOException {
+        return address.startsWith("/") ? ParcelFileDescriptor.open(new File(address), ParcelFileDescriptor.MODE_READ_ONLY)
+            : c.getContentResolver().openFileDescriptor(Uri.parse(address), "r");
+    }
+
     /** A descriptor of the file, the caller's to close; -1: it cannot be read. */
     static int open(Context c, String address) {
         try {
-            ParcelFileDescriptor fd = c.getContentResolver().openFileDescriptor(Uri.parse(address), "r");
+            ParcelFileDescriptor fd = descriptor(c, address);
             return fd == null ? -1 : fd.detachFd();
         } catch (Exception x) {
             Log.e(TAG, "the file", x);
@@ -66,7 +72,7 @@ final class SetupFiles {
     }
 
     static String zip(Context c, String address, String folder) {
-        try (ParcelFileDescriptor fd = c.getContentResolver().openFileDescriptor(Uri.parse(address), "r");
+        try (ParcelFileDescriptor fd = descriptor(c, address);
              FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
             new GameZip(in.getChannel(), c.getString(R.string.elf_name)).extract(new File(folder), SetupFiles::told);
             return "";
@@ -78,7 +84,7 @@ final class SetupFiles {
     }
 
     static String manual(Context c, String address, String folder) {
-        try (ParcelFileDescriptor fd = c.getContentResolver().openFileDescriptor(Uri.parse(address), "r");
+        try (ParcelFileDescriptor fd = descriptor(c, address);
              PdfRenderer pdf = new PdfRenderer(fd)) {
             int pages = pdf.getPageCount();
             for (int i = 0; i < pages; ++i) {
@@ -109,7 +115,7 @@ final class SetupFiles {
     /** Any film the phone plays, made into the game's own format (tools/film_to_pss/film_encoder.h). */
     static String film(Context c, String address, String file) {
         boolean begun = false;
-        try (ParcelFileDescriptor fd = c.getContentResolver().openFileDescriptor(Uri.parse(address), "r")) {
+        try (ParcelFileDescriptor fd = descriptor(c, address)) {
             MediaExtractor sound = open(fd, "audio/"), picture = open(fd, "video/");
             try {
                 if (picture == null) {

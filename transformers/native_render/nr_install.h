@@ -47,6 +47,10 @@ namespace nr
     // Whether what the game draws now is the forest's trees (0x429510, overrides.cpp). From the game's thread.
     void setForestDrawing(bool on);
     bool forestDrawing();
+    // What the game draws now is a piece of the level changing between two detail levels (lod_dither.cpp): side 1 its nearer
+    // level (the pixels under `share`), 2 the next one (the others), 0 neither. From the game's thread.
+    void setLodShare(int side, float share);
+    int lodShare(float &share);
     // The texture names (comma-separated) the HD set leaves as the game holds them, in place of TF_HIRES_SKIP from now
     // on (nr_hires.cpp): a custom skin switched while the game runs (the mod loader). Textures converted again after
     // this - a skin's, whose texels change - are matched with the new list. From any thread.

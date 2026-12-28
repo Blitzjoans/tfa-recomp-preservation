@@ -2,6 +2,7 @@
 
 #include "start_screens.h"
 #include "making_of.h"
+#include "play_mode.h"
 #include "port_ext.h" // (ext::skipMovie)
 
 #include "ps2_runtime.h"
@@ -56,7 +57,7 @@ namespace start_screens
         enum Mode : int
         {
             kMenu = 0,  // straight to the main menu (the default)
-            kTitle = 1, // the movies skipped, the title kept
+            kNoHz = 1,  // everything shown but the PAL release's 50/60 Hz menu
             kAll = 2,   // everything shown
             kScripted = 3, // a scripted test run without the setting: as before it came (below)
         };
@@ -110,13 +111,13 @@ namespace start_screens
 
         int modeOf(const std::string &value)
         {
-            if (value == "title")
-                return kTitle;
+            if (value == "nohz")
+                return kNoHz;
             if (value == "all")
                 return kAll;
             if (value == "scripted")
                 return kScripted; // (TODO 150: a play recording of a scripted run says so - noteScriptedRun)
-            return kMenu; // ("menu", empty, anything unknown)
+            return kMenu; // ("menu", empty, anything unknown - "title", a choice until 0.14, among them)
         }
 
         uint32_t read32(const uint8_t *rdram, uint32_t address)
@@ -163,7 +164,7 @@ namespace start_screens
         bool skipsKey(const std::string &key)
         {
             const int mode = g_mode.load(std::memory_order_relaxed);
-            if (mode == kAll)
+            if (mode == kAll || mode == kNoHz)
                 return false;
             if (mode == kScripted) // (the old "Intro screens" switch Off: its three movies, by the FMV skip's presses)
             {
@@ -213,14 +214,14 @@ namespace start_screens
         // mode, else to "%Legal" (0x552350). The port times the game as in its 60 Hz mode in both (rates.cpp): the
         // choice only picks the picture's mode. "Straight to the main menu" leaves the question out - the card check
         // asked it is answered "not 50 Hz" and goes on to the copyright screen (itself left out), the game in its 50 Hz
-        // mode as it starts; "Everything" keeps it.
+        // mode as it starts. So does "PS2, no Hz menu", with all the rest shown; "As on the PS2" keeps it.
         constexpr uint32_t kIsPal50Hz = 0x0032E5C0u;
         constexpr uint32_t kCardCheckAsks = TF_VA(0u, 0x00552424u); // (PAL only: the USA release has no such screen)
         PS2Runtime::RecompiledFunction g_isPal50Hz = nullptr;
 
         void isPal50Hz(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (getRegU32(ctx, 31) == kCardCheckAsks && skipNotices())
+            if (getRegU32(ctx, 31) == kCardCheckAsks && (skipNotices() || g_mode.load(std::memory_order_relaxed) == kNoHz))
             {
                 std::fprintf(stderr, "[tf] start screens: the PAL 50/60 Hz menu left out (the game's speed is the same in both)\n");
                 setReturnU32(ctx, 0u);
@@ -280,8 +281,6 @@ namespace start_screens
                 if (trace())
                     std::fprintf(stderr, "[tf] start screens: the title (vblank %llu, %.2f s)\n", static_cast<unsigned long long>(tick(runtime)),
                                  secondsSinceStart());
-                if (g_mode.load(std::memory_order_relaxed) == kTitle)
-                    releaseTurbo("the title");
             }
             // Before its update runs: the update itself goes to the main menu once the screen is shown (its
             // state 2) and Start was pressed - this is that press, kept until it acts.
@@ -433,7 +432,7 @@ namespace start_screens
     // A scripted test run (TF_INPUT, docs/DEBUGGING.md) with the setting given neither in settings.ini nor the
     // environment starts as before the setting came (the old switch's movies skipped by the FMV skip's presses, the
     // title kept): its presses are timed for that route, and runs stay comparable with older builds'.
-    // TF_START_SCREENS=menu|title|all in its environment tests the setting itself. Said in the environment
+    // TF_START_SCREENS=menu|nohz|all in its environment tests the setting itself. Said in the environment
     // (TF_START_SCREENS=scripted) before a play recording takes its settings (TODO 150): the replay has no TF_INPUT
     // (its presses are the recording's), and without it went straight to the main menu - the movies and the title
     // skipped where the recording had them, the random seed apart at VBlank 752.
@@ -508,11 +507,14 @@ namespace start_screens
         s.section = "Gameplay";
         s.label = "When the game starts";
         s.order = 5;
-        s.help = "Straight to the main menu: the memory card's notices (Load Successful, the autosave notice), the copyright "
-                 "screen, the logos, the attract film and the title (\"press Start\") are skipped - you land on New Game / Continue / Options in a second or two, the screen black until then (a card "
-                 "error or question still shows). Title screen: only the logos and the attract film skipped. Everything: as on the "
-                 "PS2. The story's film after New Game always plays; a button skips it. From the next start.";
-        s.choices = {{"menu", "Straight to the main menu"}, {"title", "Title screen (no movies)"}, {"all", "Everything"}};
+        s.help = "Main menu: straight to New Game / Continue in a second or two, everything before it skipped (a memory "
+                 "card error or question still shows). As on the PS2: everything, from the beginning. PS2, no Hz menu: the "
+                 "same without the question about 50 or 60 Hz. The story's film after New Game always plays. Each game "
+                 "mode keeps its own choice. From the next start.";
+        s.choices = {{"menu", "Main menu"}, {"all", "As on the PS2"}};
+#if defined(TF_GAME_PAL)
+        s.choices.push_back({"nohz", "PS2, no Hz menu"});
+#endif
         s.defaultValue = "menu";
         s.apply = [](const std::string &value)
         {
@@ -520,13 +522,15 @@ namespace start_screens
             return true;
         };
         ps2_settings::add(s);
+        if (const char *old = std::getenv("TF_START_SCREENS"); old && std::strcmp(old, "title") == 0) // (a choice until 0.14: the title without the movies)
+            ps2_settings::noteChanged("TF_START_SCREENS", "menu");
         g_mode.store(modeOf(ps2_settings::value("TF_START_SCREENS")));
         if (const char *e = std::getenv("TF_START_SCREENS"); e && std::strcmp(e, "scripted") == 0)
             g_mode.store(kScripted); // (a scripted run, or its play recording's replay: noteScriptedRun above)
-        static const char *const kModes[] = {"straight to the main menu", "the title, no movies", "everything",
+        static const char *const kModes[] = {"straight to the main menu", "everything but the 50/60 Hz menu", "everything",
                                              "as before the setting (a scripted run without it)"};
         std::fprintf(stderr, "[tf] start screens: %s\n", kModes[g_mode.load()]);
-        if (g_mode.load() != kMenu && g_mode.load() != kTitle)
+        if (g_mode.load() != kMenu)
             releaseTurbo("the setting shows the start");
     }
 
@@ -547,7 +551,7 @@ namespace start_screens
         if (!g_turbo.load(std::memory_order_relaxed))
             return;
         const int mode = g_mode.load(std::memory_order_relaxed);
-        if (mode != kMenu && mode != kTitle)
+        if (mode != kMenu)
             releaseTurbo("the setting shows the start");
         else if (inGame)
             releaseTurbo("a level or the HQ runs");
@@ -586,8 +590,9 @@ namespace start_screens
         const char *env = std::getenv("TF_START_SCREENS");
         const char *off = std::getenv("TF_START_TURBO");
         const char *state = std::getenv("PS2X_LOAD_STATE");
-        if (g_startMenuUpdate && !(off && *off == '0') && !(state && *state) &&
-            !(env && (std::strcmp(env, "all") == 0 || std::strcmp(env, "scripted") == 0)))
+        // (a PS2 mode's file made before 0.14 has TF_START_TURBO=0 of its own, there with the whole start shown)
+        if (g_startMenuUpdate && (!(off && *off == '0') || play_mode::ps2()) && !(state && *state) &&
+            !(env && (std::strcmp(env, "all") == 0 || std::strcmp(env, "nohz") == 0 || std::strcmp(env, "scripted") == 0)))
         {
             g_turbo.store(true);
             runtime.eeScheduler().setTurboHeld(true);

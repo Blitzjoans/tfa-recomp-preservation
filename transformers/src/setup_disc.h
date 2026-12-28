@@ -58,6 +58,8 @@ namespace setup_disc
         bool open(const std::filesystem::path &path, std::string &problem);
         // The same with a file already open (Android: what its picker gives), closed with this.
         bool openDescriptor(int descriptor, std::string &problem);
+        // An image inside another file (a .zip that has it as it is), closed with this. `size` 0: the whole file.
+        bool openPart(FILE *file, uint64_t at, uint64_t size, std::string &problem);
 
         const std::vector<File> &files() const { return m_files; }
         const File *find(const std::string &name) const; // (capitals or not)
@@ -74,10 +76,10 @@ namespace setup_disc
         bool read(const File &file, uint64_t from, void *into, size_t bytes);
 
     private:
-        bool openImage(std::string &problem);
+        bool openImage(std::string &problem, uint64_t size);
         bool readAt(uint64_t at, void *into, size_t bytes);
         FILE *m_image = nullptr;
-        uint64_t m_size = 0;
+        uint64_t m_size = 0, m_base = 0; // (the image's bytes, and where they begin in the file)
         std::filesystem::path m_folder; // (its files as files; empty: an image)
         std::vector<File> m_files;
         bool m_video = false;
@@ -86,6 +88,9 @@ namespace setup_disc
 
     // `path` opened for reading (its name in any script).
     FILE *openFile(const std::filesystem::path &path, const char *mode);
+    bool seekTo(FILE *f, uint64_t at);
+    uint64_t sizeOf(FILE *f);
+    uint32_t crc32(uint32_t crc, const uint8_t *data, size_t bytes);
     // A path's text in UTF-8.
     std::string text(const std::filesystem::path &path);
     // The bytes free where `folder` is or will be (0: not known).

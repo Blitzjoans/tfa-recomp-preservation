@@ -1,14 +1,14 @@
 #pragma once
 // The start-up screens (TODO 110): what the game shows from boot to its main menu, a setting of the
-// F1 overlay's Gameplay page (`TF_START_SCREENS` in settings.ini):
+// F1 overlay's first page (`TF_START_SCREENS` in settings.ini; each play mode has its own, PS2 mode's first is `all`):
 //   menu  - straight to the main menu (New Game / Continue / Options / Extras), the default: the memory card's
 //           notices ("Load Successful", "No save data present", the autosave notice - TODO 116), the
 //           copyright screen, the Atari and Melbourne House logos, the attract film the first start
 //           plays before the title, and the title ("press Start") are
 //           all skipped. The card is still read as always, and its errors and questions (a load
 //           error, a corrupt save, no card, no room, autosave disabled) still wait for the player;
-//   title - the movies skipped, the title kept (what the old "Intro screens" switch Off did, TODO 80);
-//   all   - everything, as on the PS2.
+//   all   - everything, as on the PS2;
+//   nohz  - the same, but the PAL release's question about 50 or 60 Hz (the port's speed is the same in both).
 //
 // Done through the game's own front end, never with timed key presses and never with the
 // developers' runUIIntro (it skips the title's whole flow - the profile is never set up and the first
@@ -32,7 +32,7 @@
 // scheduler's turbo, as the fast load's: its own time goes on VBlank by VBlank, no waiting for the host's
 // clock) with its sound muted and the window black - the boot's 12.6 s of console time were the screens'
 // fades and the movies' openings at the console's pace, the PC's work a fraction of it. Released at the
-// main menu (the title in "title" mode), at a card question or error (the player's to answer at the
+// main menu, at a card question or error (the player's to answer at the
 // game's pace), when a level or the HQ runs (a start-up state) or after 3000 VBlanks whatever happens.
 // TF_START_TURBO=0: the console's pace, as before.
 
