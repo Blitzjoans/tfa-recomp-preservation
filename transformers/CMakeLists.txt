@@ -153,6 +153,8 @@ if(ANDROID)
         COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/android/function_table.py" "${TF_REGISTER_FUNCTIONS}" "${_tf_function_table}"
         DEPENDS "${TF_REGISTER_FUNCTIONS}" "${CMAKE_SOURCE_DIR}/android/function_table.py" VERBATIM)
     set(TF_REGISTER_FUNCTIONS "${_tf_function_table}")
+elseif(VITA)
+    include("${CMAKE_SOURCE_DIR}/vita/program.cmake")
 else()
     add_executable(TransformersRecomp)
 endif()
@@ -259,7 +261,7 @@ endif()
 # that build's libavcodec ABI. The libraries travel beside the executable and it looks there first, so a build made in
 # a distribution container (a Steam Deck's tfa-build: Ubuntu 24.04, libavcodec.so.60) runs on SteamOS, which has no
 # FFmpeg or another ABI. Nothing is copied when FFmpeg is linked statically. (Android: libmain.so holds everything.)
-if(NOT WIN32 AND NOT ANDROID)
+if(NOT WIN32 AND NOT ANDROID AND NOT VITA)
     set_target_properties(TransformersRecomp PROPERTIES BUILD_RPATH "\$ORIGIN")
     # DT_RPATH, not DT_RUNPATH: the loader then searches the game's own folder for the dependencies of the bundled
     # libraries too - libavcodec asks for libswresample and the like, and a RUNPATH is used only for the executable's

@@ -1,0 +1,489 @@
+Subject: [PATCH] A console with 32 MB of guest RAM, and the PS Vita's build under SDL3
+
+PS2X_RAM_32MB: main RAM is the PS2's 32 MB in the build itself (PS2_RAM_SIZE), the scratchpad in the same block behind it
+(PS2_SCRATCHPAD_AFTER_RAM), the guest layout the 32 MB one, and a game's own hook before the guest's first instruction
+(EeScheduler::s_runBegin). On a 32-bit ARM the checkpoint is also there in two parts, the first without floating point
+registers (checkpointGeneralFast / Slow). The variables a call reads are plain ones there: the guest runs on one thread.
+
+PS2X_VITA_SDL3 (CMakeLists.txt): the runtime under SDL3 on the PS Vita, as on Android; raylib without a sound device - the
+console's own output takes the stream (ps2_audio_stream.cpp). Nothing changes in the other builds.
+
+PS2X_GS_SKIP_FRAMES=<n>: while the GS thread is behind, up to n frames in a row are not drawn and the picture before stays
+(gs_threaded_backend.cpp frameSkip; default none). Smaller caches of decoded textures and a smaller GS queue on the Vita;
+no restart of the program by itself there (ps2_settings.cpp).
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -41,6 +41,14 @@
+     set(PS2X_IS_VITA ON)
+ endif()
+ 
++# (Vita under SDL3's window, PS2X_SDL3: built as Android is under it - the caller's SDL3::SDL3-static, raylib for its images
++# and types alone - and not on raylib's own Vita port with PowerVR's OpenGL.)
++set(PS2X_VITA_SDL3 OFF)
++if(PS2X_IS_VITA AND PS2X_SDL3)
++    set(PS2X_IS_VITA OFF)
++    set(PS2X_VITA_SDL3 ON)
++endif()
++
+ set(PS2X_IS_ANDROID OFF)
+ 
+ if(ANDROID)
+@@ -78,7 +86,7 @@
+     # (Android under SDL3's window, PS2X_SDL3: raylib's sources in a library of this file's, below - its Android platform
+     # wants to be the application itself. Without PS2X_SDL3: raylib's Android platform, as before.)
+     set(PS2X_ANDROID_SDL3 OFF)
+-    if(PS2X_IS_ANDROID AND PS2X_SDL3)
++    if((PS2X_IS_ANDROID OR PS2X_VITA_SDL3) AND PS2X_SDL3)
+         set(PS2X_ANDROID_SDL3 ON)
+     endif()
+ 
+@@ -317,6 +325,11 @@
+                 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/android" "${raylib_SOURCE_DIR}/src/external/glfw/include")
+             target_compile_definitions(raylib PRIVATE PLATFORM_DESKTOP_SDL GRAPHICS_API_OPENGL_33)
+             target_link_libraries(raylib PUBLIC SDL3::SDL3-static)
++            if(PS2X_VITA_SDL3) # (GLFW's header asks for a system it knows; nothing of it is called)
++                target_compile_definitions(raylib PRIVATE _GLFW_NULL=1)
++                # (miniaudio has no Vita device: its null one; the sound goes out through SDL3)
++                target_compile_definitions(raylib PRIVATE MA_NO_RUNTIME_LINKING MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_NULL)
++            endif()
+         endif()
+         set(_ps2x_raylib_calls "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/ps2_raylib_calls.h")
+         set(_ps2x_raylib_dir "${raylib_SOURCE_DIR}/src")
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -281,7 +281,13 @@
+     uint32_t level;
+     bool resumedByDispatcher[kLevels];
+ };
+-extern thread_local Ps2DispatchLevels g_ps2DispatchLevels;
++// (PS2X_RAM_32MB's consoles: the guest's code runs on the EE's one thread, and a thread's own variable costs a call there.)
++#if defined(PS2X_RAM_32MB)
++#define PS2X_EE_THREAD_LOCAL
++#else
++#define PS2X_EE_THREAD_LOCAL thread_local
++#endif
++extern PS2X_EE_THREAD_LOCAL Ps2DispatchLevels g_ps2DispatchLevels;
+ 
+ class PS2Runtime
+ {
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -346,6 +346,11 @@
+ 
+     void reset(uint8_t *rdram, const R5900Context &mainContext);
+     void run();
++#if defined(PS2X_RAM_32MB)
++    // A game's own short ways into the runtime made ready before its first instruction (null: none).
++    using RunBegin = void (*)(PS2Runtime &runtime, uint8_t *rdram);
++    static inline RunBegin s_runBegin = nullptr;
++#endif
+     void requestStop();
+     void postEvent(EeEvent event);
+     // A checkpoint of the generated code (every call and loop back edge): the cycles it is
+@@ -407,6 +412,37 @@
+             return false;
+         return checkpointDeadlineOrSlice();
+     }
++#if defined(PS2X_RAM_32MB) && defined(__arm__)
++    // (A 32-bit ARM console's lean code.) checkpointDue in two parts, the first one with no floating point register: 0 = go
++    // on, else what checkpointGeneralSlow has to be given.
++    [[nodiscard]] __attribute__((target("general-regs-only"), noinline)) uint32_t checkpointGeneralFast(uint32_t cycles) noexcept
++    {
++        if (!g_ps2LeanCheckpoint) [[unlikely]]
++            return 3u;
++        const uint32_t scale = __atomic_load_n(reinterpret_cast<const uint32_t *>(&m_scaleNow), __ATOMIC_RELAXED);
++        if (scale < 256u)
++        {
++            const uint32_t scaled = cycles * scale + m_cycleRemainder;
++            m_cycleRemainder = scaled & 255u;
++            cycles = scaled >> 8;
++        }
++        if (cycles != 0u)
++        {
++            m_eeCycle += cycles;
++            if (m_countContext)
++                m_countContext->cop0_count = static_cast<uint32_t>(m_eeCycle);
++        }
++        if (m_eeCycle >= __atomic_load_n(reinterpret_cast<const uint64_t *>(&m_stopAtCycle), __ATOMIC_RELAXED)) [[unlikely]]
++            return cycles != 0u ? 2u : 1u;
++        return 0u;
++    }
++    [[nodiscard]] bool checkpointGeneralSlow(uint32_t fast, uint32_t cycles) noexcept
++    {
++        return fast == 3u ? checkpointDueOld(cycles) : checkpointLeanSlow(fast == 2u);
++    }
++    // The context of the guest code running now (null outside it).
++    [[nodiscard]] R5900Context *runningContext() const noexcept { return m_countContext; }
++#endif
+     // True while generated code is unwinding to the dispatcher because a
+     // checkpoint fired. A callee that yields this way can leave ctx->pc at its
+     // own entry (a loop back to its first instruction), which must not be
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -26,7 +26,14 @@
+ // (N7) 256 MB: the most the EE's address map allows (the I/O space at 0x10000000; the uncached-accelerated
+ // mirror 0x30000000 needs bit 28 free; DMA tags reach 28 bits). How much of it a game gets is the guest
+ // layout's (PS2Runtime::guestLayout: PS2X_GUEST_RAM_MB=32 gives the PS2's 32 MB layout with the same build).
++// PS2X_RAM_32MB (a console with little memory, as the PS Vita): the PS2's 32 MB and no more, its scratchpad in the same
++// block behind it (PS2_SCRATCHPAD_AFTER_RAM), so that generated code finds both from one pointer.
++#if defined(PS2X_RAM_32MB)
++constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u;
++constexpr uint32_t PS2_SCRATCHPAD_AFTER_RAM = PS2_RAM_SIZE + 0x10000u;
++#else
+ constexpr uint32_t PS2_RAM_SIZE = 256u * 1024u * 1024u; // 256MB
++#endif
+ constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for the RAM size's alignment
+ constexpr uint32_t PS2_RAM_BASE = 0x00000000;          // Physical base of RDRAM
+ constexpr uint32_t PS2_SCRATCHPAD_BASE = 0x70000000;
+@@ -345,6 +352,9 @@
+     // Memory access methods
+     uint8_t *getRDRAM() { return m_rdram; }
+     uint8_t *getScratchpad() { return m_scratchpad; }
++#if defined(PS2X_RAM_32MB)
++    const std::atomic<bool> &completedDmacPending() const { return m_completedDmacPending; }
++#endif
+     uint8_t *getIOPRAM() { return iop_ram; }
+     uint64_t dmaStartCount() const { return m_dmaStartCount.load(std::memory_order_relaxed); }
+     uint64_t gifCopyCount() const { return m_gifCopyCount.load(std::memory_order_relaxed); }
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -337,6 +337,10 @@
+ {
+     assertExecutor();
+     m_running.store(true, std::memory_order_release);
++#if defined(PS2X_RAM_32MB)
++    if (s_runBegin)
++        s_runBegin(m_runtime, m_rdram);
++#endif
+ 
+     while (!m_stopRequested.load(std::memory_order_acquire))
+     {
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -1558,6 +1558,14 @@
+     std::vector<std::vector<uint32_t>> freeRgba;
+     std::vector<std::vector<uint8_t>> freeIndex;
+     size_t deferredBytes = 0u;
++    // How much the decoded textures may take, and those set aside until the queued primitives are drawn.
++#if defined(__vita__)
++    static constexpr size_t kMaxTextureBytes = 16u * 1024u * 1024u;
++    static constexpr size_t kMaxDeferredBytes = 8u * 1024u * 1024u;
++#else
++    static constexpr size_t kMaxTextureBytes = 96u * 1024u * 1024u;
++    static constexpr size_t kMaxDeferredBytes = 256u * 1024u * 1024u;
++#endif
+ 
+     template <typename T, typename Release>
+     static void reclaim(std::vector<Deferred<T>> &queue, uint64_t completed, Release &&release)
+@@ -4322,7 +4330,7 @@
+     if (!entry)
+     {
+         constexpr size_t kMaxTextures = 256u;
+-        constexpr size_t kMaxBytes = 96u * 1024u * 1024u;
++        constexpr size_t kMaxBytes = FastState::kMaxTextureBytes;
+         const size_t texels = static_cast<size_t>(width) * static_cast<size_t>(height);
+         const size_t bytes = texels * (indexed ? 1u : 4u);
+         while (!fs.textures.empty() && (fs.textures.size() >= kMaxTextures || fs.textureBytes + bytes > kMaxBytes))
+@@ -4337,9 +4345,9 @@
+             fs.retireTexture(std::move(*oldest)); // queued primitives may still sample it
+             fs.textures.erase(oldest);
+         }
+-        if (fs.deferredBytes > 256u * 1024u * 1024u)
++        if (fs.deferredBytes > FastState::kMaxDeferredBytes)
+             fs.reclaimFinished(fs.completedJobs());
+-        if (fs.deferredBytes > 256u * 1024u * 1024u)
++        if (fs.deferredBytes > FastState::kMaxDeferredBytes)
+             FinishRaster();
+ 
+         auto created = std::make_unique<FastState::Texture>();
+@@ -4619,9 +4627,9 @@
+                 // Queued primitives may still read tiles dropped as stale, which this decode
+                 // could write again: it goes into other buffers instead (bounded; past that,
+                 // wait for the workers). A decode queued for the old buffers writes there.
+-                if (fs.deferredBytes > 256u * 1024u * 1024u)
++                if (fs.deferredBytes > FastState::kMaxDeferredBytes)
+                     fs.reclaimFinished(fs.completedJobs());
+-                if (fs.deferredBytes > 256u * 1024u * 1024u)
++                if (fs.deferredBytes > FastState::kMaxDeferredBytes)
+                 {
+                     FinishRaster();
+                 }
+diff --git a/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp b/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
+@@ -34,7 +34,11 @@
+ 
+ namespace
+ {
++#if defined(__vita__)
++    constexpr size_t kRingBytes = 8u * 1024u * 1024u; // (the whole program has 208 MB there)
++#else
+     constexpr size_t kRingBytes = 32u * 1024u * 1024u;
++#endif
+     constexpr uint32_t kUploadChunk = 256u * 1024u;
+     // (about 30 us of pauses before the GS thread sleeps, as the VIF1 thread waits; 20,000 kept
+     // it spinning a third of its time in a level, a core's worth of nothing)
+@@ -932,9 +936,42 @@
+     m_presentSink = std::move(sink);
+ }
+ 
++namespace
++{
++    // PS2X_GS_SKIP_FRAMES=<n> (default 0: none; for hosts whose processor draws the picture far slower than the game makes
++    // it): while the GS thread is behind, up to n frames in a row are not drawn - their primitives are left out; local
++    // memory, palettes and state stay exact - and the picture before them stays on the screen, so the game keeps its pace.
++    // A frame is what is drawn between two changes of the buffer shown (DISPFB). One is left out only when the frame
++    // after it is complete in the queue too: the last one - a still screen's - is always drawn.
++    uint32_t frameSkip()
++    {
++        static const uint32_t most = []()
++        {
++            const char *env = std::getenv("PS2X_GS_SKIP_FRAMES");
++            return env ? static_cast<uint32_t>(std::clamp(std::atoi(env), 0, 1000)) : 0u;
++        }();
++        return most;
++    }
++    struct FlipWatch
++    {
++        uint64_t dispfb1 = ~0ull, dispfb2 = ~0ull;
++        bool flipped(const GSPresentationRequest &request)
++        {
++            const bool changed = request.dispfb1 != dispfb1 || request.dispfb2 != dispfb2;
++            dispfb1 = request.dispfb1;
++            dispfb2 = request.dispfb2;
++            return changed;
++        }
++    };
++    FlipWatch g_queuedFlips;                 // (under the producer's lock)
++    std::atomic<uint64_t> g_flipsQueued{0u}; // changes of the buffer shown put in the queue so far
++}
++
+ void GSThreadedBackend::QueuePresent(const GSPresentationRequest &request)
+ {
+     Producer lock(*this);
++    if (frameSkip() != 0u && g_queuedFlips.flipped(request))
++        g_flipsQueued.fetch_add(1u, std::memory_order_release); // (before its record: the GS thread never counts past it)
+     captureIfSettled();
+     std::memcpy(reserve(Op::Present, sizeof(request)), &request, sizeof(request));
+     publish();
+@@ -1224,6 +1261,13 @@
+     static const bool aloneLog = std::getenv("PS2X_GS_NATIVE_LOG") && *std::getenv("PS2X_GS_NATIVE_LOG") != '0';
+     uint64_t aloneCounts[16] = {};
+     auto aloneSince = std::chrono::steady_clock::now();
++    // (PS2X_GS_SKIP_FRAMES, frameSkip)
++    FlipWatch takenFlips;
++    uint64_t flipsTaken = 0u, framesDrawn = 0u, framesLeftOut = 0u;
++    uint32_t leftOutInARow = 0u;
++    bool leaveOut = false;  // the frame now in the queue is not drawn
++    bool shownDrawn = true; // the buffer shown holds a frame that was
++    auto skipSince = std::chrono::steady_clock::now();
+     for (;;)
+     {
+         uint64_t published = m_published.load();
+@@ -1384,6 +1428,31 @@
+             if (gpuOnly && !m_meshesReady.load(std::memory_order_relaxed))
+                 m_meshesReady.store(true, std::memory_order_relaxed);
+             const auto recordStart = stallMs > 0.0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
++            if (record->op == Op::Present && frameSkip() != 0u)
++            {
++                if (takenFlips.flipped(*static_cast<const GSPresentationRequest *>(payload)))
++                {
++                    ++flipsTaken;
++                    shownDrawn = !leaveOut;
++                    leaveOut = g_flipsQueued.load(std::memory_order_acquire) >= flipsTaken + 2u && leftOutInARow < frameSkip();
++                    leftOutInARow = leaveOut ? leftOutInARow + 1u : 0u;
++                    ++(leaveOut ? framesLeftOut : framesDrawn);
++                }
++                if (const auto now = std::chrono::steady_clock::now(); now - skipSince >= std::chrono::seconds(10))
++                {
++                    std::fprintf(stderr, "[gs] 10 s: %llu frames drawn, %llu left out\n", static_cast<unsigned long long>(framesDrawn),
++                                 static_cast<unsigned long long>(framesLeftOut));
++                    framesDrawn = framesLeftOut = 0u;
++                    skipSince = now;
++                }
++            }
++            if ((leaveOut && (record->op == Op::Submit || record->op == Op::Prims || record->op == Op::Mesh)) ||
++                (!shownDrawn && record->op == Op::Present))
++            {
++                readPos += record->bytes;
++                m_consumed.store(readPos, std::memory_order_release);
++                continue;
++            }
+             switch (record->op)
+             {
+             case Op::Submit:
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -9,6 +9,10 @@
+ #include <mutex>
+ #include <thread>
+ #include <vector>
++
++#if defined(__vita__) && !defined(PLATFORM_VITA)
++#include <psp2/audioout.h>
++#endif
+ 
+ namespace
+ {
+@@ -257,6 +261,27 @@
+         if (s.deviceStarted || !s.enabled || !IsAudioDeviceReady())
+             return;
+         s.deviceStarted = true;
++#if defined(__vita__)
++        // The console's own output (raylib has none there): a thread hands it a block and waits until it is taken.
++        std::thread([]()
++                    {
++            constexpr unsigned kFrames = 1024u;
++            const int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, kFrames, kSampleRate, SCE_AUDIO_OUT_MODE_STEREO);
++            std::fprintf(stderr, "[audio] the console's sound output: %s (0x%08x)\n", port >= 0 ? "open" : "not available", static_cast<unsigned>(port));
++            if (port < 0)
++                return;
++            std::vector<int16_t> block[2] = {std::vector<int16_t>(kFrames * 2u), std::vector<int16_t>(kFrames * 2u)};
++            for (unsigned n = 0u;; n ^= 1u)
++            {
++                deviceCallback(block[n].data(), kFrames);
++                if (const float volume = stream().volume; volume < 1.0f)
++                    for (int16_t &sample : block[n])
++                        sample = static_cast<int16_t>(sample * volume);
++                sceAudioOutOutput(port, block[n].data());
++            } })
++            .detach();
++        return;
++#endif
+         s.device = LoadAudioStream(kSampleRate, 16u, 2u);
+         SetAudioStreamCallback(s.device, deviceCallback);
+         SetAudioStreamVolume(s.device, s.volume);
+@@ -394,7 +419,11 @@
+             started = s.deviceStarted;
+         }
+ #if !defined(PLATFORM_VITA)
++#if !defined(__vita__) // (there each block takes it)
+         if (started)
++#else
++        if (false)
++#endif
+             SetAudioStreamVolume(s.device, volume); // (raylib's mixer takes it under its own lock)
+ #endif
+     }
+@@ -403,8 +432,10 @@
+     {
+         Stream &s = stream();
+ #if !defined(PLATFORM_VITA)
++#if !defined(__vita__)
+         if (s.deviceStarted && IsAudioDeviceReady())
+             StopAudioStream(s.device);
++#endif
+ #endif
+         std::lock_guard<std::mutex> lock(s.mutex);
+         if (s.dump)
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -338,7 +338,9 @@
+     if (m_scratchpad)
+     {
+         ps2SetScratchpadHostPtr(nullptr);
++#if !defined(PS2X_RAM_32MB) // (there it is the end of m_rdram's block)
+         delete[] m_scratchpad;
++#endif
+         m_scratchpad = nullptr;
+     }
+ 
+@@ -385,7 +387,9 @@
+     auto cleanup = [this]()
+     {
+         delete[] m_rdram;
++#if !defined(PS2X_RAM_32MB)
+         delete[] m_scratchpad;
++#endif
+         delete[] iop_ram;
+         delete[] m_gsVRAM;
+         delete[] m_vu0Code;
+@@ -424,6 +428,15 @@
+ 
+     try
+     {
++#if defined(PS2X_RAM_32MB)
++        // Main RAM and the scratchpad behind it, in one block (generated code reaches both from RAM's pointer).
++        if (ramSize != PS2_RAM_SIZE)
++            throw std::runtime_error("this build's main RAM is 32 MB");
++        constexpr size_t kBlock = PS2_SCRATCHPAD_AFTER_RAM + PS2_SCRATCHPAD_SIZE + 64u;
++        m_rdram = new uint8_t[kBlock];
++        std::memset(m_rdram, 0, kBlock);
++        m_scratchpad = m_rdram + PS2_SCRATCHPAD_AFTER_RAM;
++#else
+         // Allocate main RAM
+         m_rdram = new uint8_t[ramSize];
+         std::memset(m_rdram, 0, ramSize);
+@@ -431,6 +444,7 @@
+         // Allocate scratchpad
+         m_scratchpad = new uint8_t[PS2_SCRATCHPAD_SIZE];
+         std::memset(m_scratchpad, 0, PS2_SCRATCHPAD_SIZE);
++#endif
+         ps2SetScratchpadHostPtr(m_scratchpad);
+ 
+         // Initialize EE TLB entries (R5900 has 48 entries).
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -2087,7 +2087,7 @@
+     // loop the dispatcher runs as it runs any other (kSelfJumpGuard jumps in one go: logged once, then left to it).
+     // PS2X_SELF_JUMP=0: the old rule (A/B). PS2X_SELF_JUMP_LOG=1: each such jump counted by function, a line at
+     // 1, 2, 4, 8 ... (`[runtime] self jump`), honoured or cut short.
+-    thread_local uint32_t t_jumpTarget = 0u, t_jumpLevel = 0u;
++    PS2X_EE_THREAD_LOCAL uint32_t t_jumpTarget = 0u, t_jumpLevel = 0u;
+     const bool g_selfJump = !envOff("PS2X_SELF_JUMP");
+     const bool g_selfJumpLog = envOn("PS2X_SELF_JUMP_LOG");
+     constexpr uint32_t kSelfJumpGuard = 1u << 20;
+@@ -2169,7 +2169,7 @@
+     return enterCall(rdram, ctx, targetFn, targetPc, sourcePc, fallthroughPc, kind, debugName);
+ }
+ 
+-thread_local Ps2DispatchLevels g_ps2DispatchLevels;
++PS2X_EE_THREAD_LOCAL Ps2DispatchLevels g_ps2DispatchLevels;
+ 
+ // PS2X_INLINE_LEAVES=0: the inline leaf sites (the recompiler's inline_leaves) take dispatchGuestCall (A/B).
+ extern const bool g_ps2InlineLeaves = []()
+@@ -2844,7 +2844,7 @@
+     static const GuestLayout layout = []()
+     {
+         const char *env = std::getenv("PS2X_GUEST_RAM_MB");
+-        if (env && std::atoi(env) == 32)
++        if (PS2_RAM_SIZE == 32u * 1024u * 1024u || (env && std::atoi(env) == 32))
+             return GuestLayout{32u, 0x01FA8000u, 0u, 0u, 0x01FA8000u, 0x01FE0000u};
+         // (the main thread's stack at 0x01FE0000-0x02000000, where the game's crt0 puts it; the added data's 1 MB
+         // at the top of RAM)
+@@ -3739,6 +3739,11 @@
+     UnloadImage(blank);
+ 
+     std::atomic<bool> gameThreadFinished{false};
++#if defined(__vita__)
++    // (the guest's calls nest on this thread's stack: more of it than the program's other threads get - vita_main.cpp)
++    extern unsigned int g_ps2xNextThreadStack;
++    g_ps2xNextThreadStack = 4u * 1024u * 1024u;
++#endif
+ 
+     std::thread gameThread([&]()
+                            {
+diff --git a/ps2xRuntime/src/lib/ps2_settings.cpp b/ps2xRuntime/src/lib/ps2_settings.cpp
+--- a/ps2xRuntime/src/lib/ps2_settings.cpp
++++ b/ps2xRuntime/src/lib/ps2_settings.cpp
+@@ -596,6 +596,10 @@
+             CloseHandle(process.hThread);
+             CloseHandle(process.hProcess);
+             return true;
++#elif defined(__vita__)
++            (void)state;
++            error = "the program cannot start itself again here yet: close it and open it";
++            return false;
+ #else
+             // (Linux: the same - this process's environment but for the settings, its command line - started anew; this
+             // one then ends as on Windows. Under Steam the new one stays the game's: Steam waits for all its processes.)

@@ -642,7 +642,12 @@ namespace native_sound::mixer
         // (tests): every row copied from memory is compared with the file's bytes, read as before.
         namespace reader
         {
+#if defined(__vita__)
+            // (the PS Vita: 208 MB for the whole program)
+            constexpr uint64_t kHead = 512ull << 10, kAhead = 1ull << 20, kBehind = 256ull << 10, kChunk = 128ull << 10;
+#else
             constexpr uint64_t kHead = 4ull << 20, kAhead = 6ull << 20, kBehind = 1ull << 20, kChunk = 512ull << 10;
+#endif
 
             // How much it keeps, by the PC's memory: 12 GB and more 256 MB in all, files up to 16 MB whole; 6 GB and more
             // 128 MB, up to 8 MB whole; less 48 MB, up to 2 MB whole (the rest as head + window only). In-use files are

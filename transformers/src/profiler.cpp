@@ -1618,7 +1618,10 @@ bool tfRaiseThreadPriority()
 // test window) stay Windows' alone.
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#if __has_include(<execinfo.h>) // (not on the PS Vita)
 #include <execinfo.h>
+#define TF_HAS_BACKTRACE 1
+#endif
 #include <unistd.h>
 
 #include <atomic>
@@ -1834,11 +1837,15 @@ bool tfWindowAway()
 // The host stack (glibc's backtrace: function names where the executable exports them).
 void tfLogCallStack(const char *label)
 {
+#if defined(TF_HAS_BACKTRACE)
     void *frames[48];
     const int count = backtrace(frames, 48);
     std::fprintf(stderr, "[tf] %s: host stack (%d frames)\n", label, count);
     std::fflush(stderr);
     backtrace_symbols_fd(frames, count, STDERR_FILENO);
+#else
+    std::fprintf(stderr, "[tf] %s\n", label);
+#endif
 }
 
 void tfPostTestClick(int, int, bool) {}

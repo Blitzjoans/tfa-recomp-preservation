@@ -81,6 +81,13 @@ namespace nr
     }
 }
 
+#if !defined(__linux__)
+namespace nr::d3d
+{
+    bool windowBehind() { return false; } // (nr_thread.cpp asks it of the host; no picture is ever handed over here)
+}
+#endif
+
 namespace nr::gfx
 {
     namespace

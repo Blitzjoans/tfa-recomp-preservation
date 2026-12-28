@@ -23,6 +23,11 @@ if(ANDROID)
     include("${CMAKE_CURRENT_SOURCE_DIR}/android/android.cmake")
 endif()
 
+# PS Vita: the same for its 32-bit ARM, and SDL3 from VitaSDK's packages (vita/vita.cmake).
+if(VITA)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/vita/vita.cmake")
+endif()
+
 set(PS2RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/PS2Recomp")
 if(NOT EXISTS "${PS2RECOMP_DIR}/ps2xRuntime/CMakeLists.txt")
     message(FATAL_ERROR "PS2Recomp submodule is missing. Run: git submodule update --init --recursive")

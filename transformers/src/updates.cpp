@@ -1014,6 +1014,9 @@ namespace updates
             g_updateLog = updateLogPath(repo).string();
             std::fprintf(stderr, "[updates] the updater started: %ls\n", command.c_str());
             return true;
+#elif defined(__vita__)
+            error = "this build is not updated by itself";
+            return false;
 #else
             const fs::path port = portRoot();
             const fs::path updater = port / "update.sh";
