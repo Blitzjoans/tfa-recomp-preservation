@@ -121,6 +121,8 @@ namespace game_menu_list
         {Page::F1Only, "TF_CRT", "CRT filter", kNone, nullptr},
         {Page::F1Only, "TF_CRT_STRENGTH", "CRT filter strength", kNone, nullptr},
         {Page::F1Only, "TF_CRT_CURVE", "CRT glass", kNone, nullptr},
+        {Page::F1Only, "TF_IMAGE_BLUR", "Motion blur", kNone, nullptr},
+        {Page::F1Only, "TF_TRANSFORM_BLUR", "Blur when transforming", kNone, nullptr},
         {Page::F1Only, "TF_OCCLUSION_CULL", "Hidden objects", kNone, nullptr},
         {Page::F1Only, "TF_SMALL_OBJECTS", "Tiny distant objects", kNone, nullptr},
         {Page::F1Only, "TF_CULL_MARGIN", "Beyond the picture's edges", kNone, nullptr},

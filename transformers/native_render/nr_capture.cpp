@@ -27,6 +27,7 @@
 #include "nr_vif.h"
 #include "nr_occlusion.h"
 #include "occlusion_cull.h"
+#include "screen_blur.h"
 #include "nr_particles.h"
 #include "nr_movie.h"
 #include "nr_rain.h"
@@ -5458,6 +5459,11 @@ namespace nr
                 const uint32_t n = g_frameBuffersNext.fetch_add(1u, std::memory_order_relaxed);
                 g_frameBuffers[n % 4u].store(gs.dispfb1 & 0x7FFFu, std::memory_order_relaxed);
             }
+            {
+                const screen_blur::Blur blur = screen_blur::take(tick); // (the motion blur of the frame just ended)
+                g_frame.echo = blur.weight, g_frame.echoZoom = blur.zoom, g_frame.echoX = blur.x, g_frame.echoY = blur.y;
+                g_frame.echoKeep = blur.keep;
+            }
             takeInUpscaled();
             takeConverted(rdram);
             {
@@ -7122,6 +7128,7 @@ namespace nr
             s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
             ps2_settings::add(s);
         }
+        screen_blur::addSettings(); // (the motion blur: TF_IMAGE_BLUR, TF_TRANSFORM_BLUR)
         // (TODO 108) The modern bloom's strength (the F1 slider; 100% the game's glow matched).
         {
             ps2_settings::Setting s;
@@ -7626,6 +7633,7 @@ namespace nr
             ps2_settings::add(s);
         }
         occlusion::install(runtime); // (the sun's visibility test, roadmap N3a: nr_occlusion.cpp)
+        screen_blur::install(runtime);
         occlusion_cull::install(runtime); // (what is hidden behind the scenery left out, and tiny far things: occlusion_cull.h)
         particles::install(runtime, runtime.memory().getRDRAM()); // (the particle pipelines, TODO 144: nr_particles.cpp)
         rain::install(runtime.memory().getRDRAM()); // (the rain's batches, TODO 146: nr_rain.cpp)

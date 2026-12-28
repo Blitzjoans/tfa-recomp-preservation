@@ -804,6 +804,8 @@ namespace camera_mode
     }
 
     bool firstPerson() { return g_firstPerson.load(); }
+    uint32_t stateId() { return g_stateId.load(std::memory_order_relaxed); }
+    uint32_t stateActor() { return g_stateActor.load(std::memory_order_relaxed); }
 
     uint16_t padButtons()
     {

@@ -1249,6 +1249,35 @@ float4 clarityPs(float4 pos : SV_Position) : SV_Target
 }
 )";
 
+        // The motion blur (nr_frame.cpp runEcho): a picture mixed into another by a weight, its alpha kept; with steps, t0 is the
+        // mean of itself drawn outwards from a point little by little.
+        const char kEchoShader[] = R"(
+cbuffer Echo : register(b0)
+{
+    float4 echoParam; // xy 1 / the target's width, height; z the weight; w the steps
+    float4 echoPoint; // xy the point (0..1); z how far at the last step
+};
+Texture2D<float4> echoIn : register(t0);
+SamplerState echoLinear : register(s4);
+
+float4 echoVs(uint id : SV_VertexID) : SV_Position
+{
+    float2 t = float2((id << 1) & 2, id & 2);
+    return float4(t * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+float4 echoPs(float4 pos : SV_Position) : SV_Target
+{
+    if (echoParam.w < 1.5)
+        return float4(echoIn.Load(int3(pos.xy, 0)).rgb, echoParam.z);
+    const float2 uv = pos.xy * echoParam.xy, move = (echoPoint.xy - uv) * echoPoint.z;
+    float3 sum = 0.0;
+    [loop] for (float i = 0.5; i < echoParam.w; i += 1.0)
+        sum += echoIn.SampleLevel(echoLinear, uv + move * (i / echoParam.w), 0).rgb;
+    return float4(sum / echoParam.w, echoParam.z);
+}
+)";
+
         const char kAaShader[] = R"(
 cbuffer Aa : register(b0)
 {
@@ -1737,6 +1766,7 @@ float4 smaaBlendPs(SmaaBlendOut i) : SV_Target
             ID3D12PipelineState *bloomDownPipeline = nullptr, *bloomUpPipeline = nullptr; // (TODO 108: the modern bloom's)
             ID3D12PipelineState *tonePipeline = nullptr;                                 // (TODO 108: the tone mapping's)
             ID3D12PipelineState *clarityPipeline = nullptr;                              // (TODO 108: the local contrast's)
+        ID3D12PipelineState *echoPipeline = nullptr;                                 // (the motion blur's)
             UINT64 timestampHz = 0;
             // (P3 S3) The device's time stamps (gfx timestamp(): kTimestampsPerFrame a slot, resolved at closeFrame) and
             // statistics (pipelineStats(): made on the first ask, kStatEntriesPerFrame a slot), each with its readback.
@@ -5759,6 +5789,39 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                 if (!g.clarityPipeline)
                     std::fprintf(stderr, "[native render] the local contrast could not be made: the picture is drawn as it is\n");
             }
+            // The motion blur's pipeline: mixed into the target by the shader's alpha, the target's alpha kept.
+            {
+                ID3DBlob *ev = compile("echoVs", "vs_5_1", kEchoShader, sizeof(kEchoShader) - 1),
+                         *ep = compile("echoPs", "ps_5_1", kEchoShader, sizeof(kEchoShader) - 1);
+                if (ev && ep)
+                {
+                    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+                    pd.pRootSignature = g.root;
+                    pd.VS = {ev->GetBufferPointer(), ev->GetBufferSize()};
+                    pd.PS = {ep->GetBufferPointer(), ep->GetBufferSize()};
+                    D3D12_RENDER_TARGET_BLEND_DESC &rt = pd.BlendState.RenderTarget[0];
+                    rt.BlendEnable = TRUE;
+                    rt.SrcBlend = rt.SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
+                    rt.DestBlend = rt.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+                    rt.BlendOp = rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                    rt.LogicOp = D3D12_LOGIC_OP_NOOP;
+                    rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+                    pd.SampleMask = 0xFFFFFFFFu;
+                    pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                    pd.RasterizerState.DepthClipEnable = TRUE;
+                    pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                    pd.NumRenderTargets = 1;
+                    pd.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    pd.SampleDesc.Count = 1;
+                    if (FAILED(g.device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g.echoPipeline))))
+                        g.echoPipeline = nullptr;
+                }
+                release(ev);
+                release(ep);
+                if (!g.echoPipeline)
+                    std::fprintf(stderr, "[native render] the motion blur could not be made: every picture is drawn sharp\n");
+            }
             // (TODO 108) The tone mapping's pipeline: written, the picture's alpha kept (none: the picture as drawn, told once).
             {
                 ID3DBlob *tv = compile("toneVs", "vs_5_1", kToneShader, sizeof(kToneShader) - 1),
@@ -7211,6 +7274,7 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                 case gfx::Effect::BloomUp: return g.bloomUpPipeline != nullptr;
                 case gfx::Effect::ToneMap: return g.tonePipeline != nullptr;
                 case gfx::Effect::LocalContrast: return g.clarityPipeline != nullptr;
+            case gfx::Effect::Echo: return g.echoPipeline != nullptr;
                 case gfx::Effect::ChannelCopy: return g.channelCopyPipeline != nullptr;
                 }
                 return false;
@@ -7356,6 +7420,7 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                     case gfx::Effect::BloomUp: pso = g.bloomUpPipeline; break;
                     case gfx::Effect::ToneMap: pso = g.tonePipeline; break;
                     case gfx::Effect::LocalContrast: pso = g.clarityPipeline; break;
+            case gfx::Effect::Echo: pso = g.echoPipeline; break;
                     case gfx::Effect::ChannelCopy: pso = g.channelCopyPipeline; break;
                     default: break;
                     }
@@ -8462,6 +8527,8 @@ namespace nr::d3d
         take(compile("bloomUpPs", "ps_5_1", kBloomShader, sizeof(kBloomShader) - 1));
         take(compile("toneVs", "vs_5_1", kToneShader, sizeof(kToneShader) - 1));
         take(compile("tonePs", "ps_5_1", kToneShader, sizeof(kToneShader) - 1));
+        take(compile("echoVs", "vs_5_1", kEchoShader, sizeof(kEchoShader) - 1));
+        take(compile("echoPs", "ps_5_1", kEchoShader, sizeof(kEchoShader) - 1));
         {
             std::string src(kSmaaPrelude, sizeof(kSmaaPrelude) - 1);
             for (const char *piece : kSmaaSource)

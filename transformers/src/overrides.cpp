@@ -13,6 +13,7 @@
 #include "boss_cheat.h"
 #include "distance_meter.h"
 #include "hd_movies.h"
+#include "making_of.h"
 #include "nr_movie.h"
 #include "nr_backend.h" // (the native renderer's backend in use: its slot waits for the slow-frame report)
 #include "phone.h"
@@ -985,6 +986,13 @@ namespace
         }
         if (const uint32_t path = ext::moviePath(rdram, movie)) // (an extension's movie in its place: port_ext.h)
             SET_GPR_U32(ctx, 4, path);
+        else if (const uint8_t *s = getConstMemPtr(rdram, getRegU32(ctx, 4)); s && !movie.empty())
+        {
+            uint32_t chars = getRegU32(ctx, 4) + 1u;
+            if ((s[0] & 1u) != 0u)
+                std::memcpy(&chars, s + 8, sizeof(chars));
+            making_of::opening(rdram, chars, movie); // (the main menu's extra film, on the demonstration film's screen)
+        }
         g_createFmvStream(rdram, ctx, runtime);
         // The level previews (FMV/LEVELS/N01AMA and the others: the HQ's Drop Zones) play inside
         // the 3D scene, on a screen of the HQ, not as a movie of the window's own. They keep the
@@ -1059,6 +1067,7 @@ namespace
         if (object && g_liveFmvStreams > 0 && --g_liveFmvStreams == 0)
         {
             hd_movies::movieEnded();
+            making_of::ended();
             ps2_host_display::setPictureBand(0.0f, 1.0f); // (TODO 255: the whole picture again)
             ps2_stubs::clearPadOverrideState();
             updateDisplayAspect(rdram);

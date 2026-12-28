@@ -245,6 +245,7 @@ namespace nr::vk::window
             void *shotMapped[kInFlight] = {};
             VkExtent2D shotExtent[kInFlight] = {};
             bool shotTaken[kInFlight] = {}, shotBgra[kInFlight] = {};
+            int64_t shotNs[kInFlight] = {}; // (when it was drawn: TF_PICTURE_LOG)
             std::vector<uint8_t> last;
             int lastW = 0, lastH = 0;
             Fsr fsr;
@@ -616,6 +617,34 @@ namespace nr::vk::window
             return true;
         }
 
+        // TF_PICTURE_LOG=<file> (tests, with PS2X_SHOT_KEEP=1): every picture of the window, small - 128 x 72 means of its
+        // blocks, 3 bytes each, after the moment it was drawn (ns, 8 bytes) - to find a thing gone for a picture or two.
+        void logPicture(const uint8_t *rgba, uint32_t w, uint32_t h, int64_t ns)
+        {
+            static std::FILE *out = [] {
+                const char *name = std::getenv("TF_PICTURE_LOG");
+                return name && *name ? std::fopen(name, "wb") : nullptr;
+            }();
+            constexpr uint32_t kW = 128u, kH = 72u;
+            if (!out || w < kW || h < kH)
+                return;
+            uint8_t small[8u + kW * kH * 3u];
+            std::memcpy(small, &ns, 8u);
+            for (uint32_t y = 0; y < kH; ++y)
+                for (uint32_t x = 0; x < kW; ++x)
+                {
+                    uint32_t sum[3] = {}, n = 0u;
+                    for (uint32_t py = y * h / kH; py < (y + 1u) * h / kH; ++py)
+                        for (uint32_t px = x * w / kW; px < (x + 1u) * w / kW; ++px, ++n)
+                            for (int c = 0; c < 3; ++c)
+                                sum[c] += rgba[(static_cast<size_t>(py) * w + px) * 4u + c];
+                    for (int c = 0; c < 3; ++c)
+                        small[8u + (y * kW + x) * 3u + c] = static_cast<uint8_t>(sum[c] / std::max(n, 1u));
+                }
+            std::fwrite(small, 1, sizeof(small), out);
+            std::fflush(out);
+        }
+
         // A frame's objects free again: its fence passed - what it drew may be written, what it let go of goes.
         void frameDone(int f)
         {
@@ -684,6 +713,7 @@ namespace nr::vk::window
                     s.last[i] = 255u;
                 s.lastW = static_cast<int>(w);
                 s.lastH = static_cast<int>(h);
+                logPicture(s.last.data(), w, h, s.shotNs[f]);
             }
         }
 
@@ -1383,6 +1413,7 @@ namespace nr::vk::window
                         barrier(c, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                                 VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
                     s.shotTaken[f] = true;
+                    s.shotNs[f] = nowNs();
                     s.shotBgra[f] = s.format == VK_FORMAT_B8G8R8A8_UNORM;
                 }
                 else if (acquired)

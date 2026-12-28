@@ -10,7 +10,7 @@ set(out "// Generated at build time by native_render/vulkan/extract_hlsl.cmake f
 string(APPEND out "// The Direct3D 12 backend's HLSL, the same text for the Vulkan backend (compiled to SPIR-V with DXC).\n")
 string(APPEND out "#pragma once\n\nnamespace nr::vulkan::hlsl\n{\n")
 # (SMAA's own source, SMAA.hlsl's pieces, is ext/smaa/smaa_hlsl.inc, which the backend includes as D3D12's does)
-foreach(name kShader kProbeShader kCloudShader kBloomShader kToneShader kClarityShader kAaShader kSmaaPrelude kSmaaEntries
+foreach(name kShader kProbeShader kCloudShader kBloomShader kToneShader kClarityShader kEchoShader kAaShader kSmaaPrelude kSmaaEntries
         kPresentShader kGrassShader)
     if(name STREQUAL "kPresentShader")
         set(from "${PRESENT}")

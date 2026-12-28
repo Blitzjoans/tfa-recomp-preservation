@@ -2388,7 +2388,8 @@ namespace mod_menu
                     port("TF_NATIVE_BLOOM_STRENGTH", "1.5"), port("TF_FOG_STRENGTH", "1"), port("TF_MOTION_TRAILS", "smooth"),
                     port("TF_SOFT_PARTICLES", "20000"), port("TF_SOFT_SHOTS", "0"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
                     port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0"),
-                    port("TF_CRT", "0"), port("TF_CRT_STRENGTH", "100"), port("TF_CRT_CURVE", "1")};
+                    port("TF_CRT", "0"), port("TF_CRT_STRENGTH", "100"), port("TF_CRT_CURVE", "1"),
+                    port("TF_IMAGE_BLUR", "off"), port("TF_TRANSFORM_BLUR", "soft")};
             }();
             return list;
         }
@@ -2682,7 +2683,7 @@ namespace mod_menu
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
             "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
             "TF_DECK_UPSCALE", "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
-            "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE", "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE", "TF_IMAGE_BLUR", "TF_TRANSFORM_BLUR", "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
             "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
@@ -3265,6 +3266,8 @@ namespace mod_menu
             pageHeading("Effects");
             keyRow("TF_NATIVE_BLOOM"); // (Glow)
             keyRow("TF_FOG_STRENGTH"); // (TODO 399: Distance haze - a main row, the user 2026-11-16: not advanced)
+            keyRow("TF_IMAGE_BLUR");
+            keyRow("TF_TRANSFORM_BLUR");
             if (advanced("graphics-effects"))
             {
                 keyRow("TF_NATIVE_BLOOM_STRENGTH");

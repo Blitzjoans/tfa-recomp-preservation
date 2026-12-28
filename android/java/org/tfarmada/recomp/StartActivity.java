@@ -26,6 +26,7 @@ import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +42,7 @@ public class StartActivity extends Activity {
     private static final String TAG = "TransformersArmada";
     private static final String SHOW = "org.tfarmada.recomp.SHOW";
     private static final int PICK = 1;
+    private static final int PICK_FILM = 2;
 
     private File mFiles;
     private String mElf;
@@ -49,6 +51,7 @@ public class StartActivity extends Activity {
     private ProgressBar mBar;
     private Button mFirst;
     private Button mSecond;
+    private Button mThird;
     private String mGpu = "";
     private volatile boolean mImporting;
     private volatile boolean mStop;
@@ -79,6 +82,7 @@ public class StartActivity extends Activity {
                 : Words.in("The game is installed. From here you can share the log of the last game."));
             button(mFirst, Words.in("Play"), v -> play());
             button(mSecond, Words.in("Share the log"), v -> share());
+            button(mThird, Words.in("Add the making of"), v -> pick(PICK_FILM));
         }
         readGpu();
     }
@@ -145,6 +149,9 @@ public class StartActivity extends Activity {
         row.addView(mFirst);
         row.addView(mSecond);
         column.addView(row);
+        mThird = new Button(this);
+        mThird.setVisibility(View.GONE);
+        column.addView(mThird, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         mSmall = new TextView(this);
         mSmall.setTextColor(0xFF8A94A0);
@@ -192,17 +199,22 @@ public class StartActivity extends Activity {
             + Words.in("The game's files are missing. Choose a zip that has them: the one made for the Steam Deck will do, "
                 + "or one with the PC's «game» folder.\n\nSave it on the phone first, in Downloads for example."));
         mBar.setVisibility(View.GONE);
-        button(mFirst, Words.in("Choose the zip"), v -> pick());
+        button(mFirst, Words.in("Choose the zip"), v -> pick(PICK));
         button(mSecond, null, null);
+        button(mThird, null, null);
     }
 
-    private void pick() {
+    private void pick(int what) {
         // (every file: a downloaded zip does not always come with a zip's type)
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         try {
-            startActivityForResult(i, PICK);
+            startActivityForResult(i, what);
         } catch (ActivityNotFoundException x) {
-            askForZip(Words.in("This phone has no file picker."));
+            if (what == PICK_FILM) {
+                say(Words.in("This phone has no file picker."));
+            } else {
+                askForZip(Words.in("This phone has no file picker."));
+            }
         }
     }
 
@@ -211,7 +223,72 @@ public class StartActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == PICK && result == RESULT_OK && data != null && data.getData() != null && mText != null && !mImporting) {
             take(data.getData());
+        } else if (request == PICK_FILM && result == RESULT_OK && data != null && data.getData() != null && mText != null && !mImporting) {
+            takeFilm(data.getData());
         }
+    }
+
+    // ---- the making of's film, beside the game's own: the main menu has a row for it when it is there (making_of.h) ----
+    private void takeFilm(Uri film) {
+        mImporting = true;
+        mStop = false;
+        mOpening = new CancellationSignal();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        say(Words.in("Copying the film…"));
+        mBar.setIndeterminate(true);
+        mBar.setVisibility(View.VISIBLE);
+        button(mFirst, Words.in("Cancel"), v -> stop());
+        button(mSecond, null, null);
+        button(mThird, null, null);
+        new Thread(() -> {
+            String text = Words.in("The film is there: the main menu has a new row, before «Quit game».");
+            File to = new File(mFiles, "game/FMV/MAKINGOF.PSS");
+            File part = new File(to.getPath() + ".part");
+            try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(film, "r", mOpening);
+                 FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
+                to.getParentFile().mkdirs();
+                byte[] block = new byte[256 * 1024];
+                int n = in.read(block);
+                // (the game's own films' format, a program stream: its first four bytes)
+                if (n < 4 || block[0] != 0 || block[1] != 0 || block[2] != 1 || (block[3] & 0xFF) != 0xBA) {
+                    throw new GameZip.Problem(Words.in("That file is not a film in the game's format (.PSS)."));
+                }
+                try (FileOutputStream out = new FileOutputStream(part)) {
+                    for (; n > 0; n = in.read(block)) {
+                        if (mStop) {
+                            throw new GameZip.Stopped();
+                        }
+                        out.write(block, 0, n);
+                    }
+                }
+                if (to.exists() && !to.delete() || !part.renameTo(to)) {
+                    throw new IOException(Words.in("Cannot be written:") + " " + to.getName());
+                }
+            } catch (GameZip.Stopped | OperationCanceledException x) {
+                text = Words.in("The film was not copied.");
+            } catch (GameZip.Problem x) {
+                text = x.getMessage();
+            } catch (Exception x) {
+                Log.e(TAG, "the film", x);
+                text = Words.in("It could not be imported:") + " " + (x.getMessage() != null ? x.getMessage() : x.toString());
+            }
+            part.delete();
+            String result = text;
+            runOnUiThread(() -> filmTaken(result));
+        }, "film").start();
+    }
+
+    private void filmTaken(String text) {
+        mImporting = false;
+        if (isDestroyed()) {
+            return;
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        mBar.setVisibility(View.GONE);
+        say(text);
+        button(mFirst, Words.in("Play"), v -> play());
+        button(mSecond, Words.in("Share the log"), v -> share());
+        button(mThird, Words.in("Add the making of"), v -> pick(PICK_FILM));
     }
 
     private void take(Uri zip) {

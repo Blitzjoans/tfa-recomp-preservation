@@ -78,6 +78,8 @@ namespace play_mode
                   {"TF_SOFT_PARTICLES", "0"},
                   {"TF_SOFT_SHOTS", "0"},
                   {"TF_MOTION_TRAILS", "original"},
+                  {"TF_IMAGE_BLUR", "original"},
+                  {"TF_TRANSFORM_BLUR", "off"},
                   {"TF_SUN_SAMPLES", "0"},
                   {"TF_POOL_GROW", "1"},
                   {"TF_HD_MOVIES", "0"},
@@ -152,7 +154,7 @@ namespace play_mode
             "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN", "TF_FPS_CAP", "TF_FRAME_RATE", "TF_FPS_LOCK",
             "TF_FRAME_PACING", "TF_NATIVE_BLOOM", "TF_NATIVE_BLOOM_STRENGTH", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS",
-            "TF_FOG_STRENGTH", "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE"};
+            "TF_IMAGE_BLUR", "TF_TRANSFORM_BLUR", "TF_FOG_STRENGTH", "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE"};
 
         // The Steam Machine mode's graphics: F1's High preset (mod_menu.cpp's presets(): what is not here is the port's own
         // value). With a 4K screen, or when it is not known, kMachine4K too.

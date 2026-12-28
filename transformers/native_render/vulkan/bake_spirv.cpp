@@ -125,6 +125,8 @@ int main(int argc, char **argv)
     b.add(kToneShader, sizeof(kToneShader) - 1u, "tonePs", "ps_6_0");
     b.add(kClarityShader, sizeof(kClarityShader) - 1u, "clarityVs", "vs_6_0");
     b.add(kClarityShader, sizeof(kClarityShader) - 1u, "clarityPs", "ps_6_0");
+    b.add(kEchoShader, sizeof(kEchoShader) - 1u, "echoVs", "vs_6_0");
+    b.add(kEchoShader, sizeof(kEchoShader) - 1u, "echoPs", "ps_6_0");
     {
         // (SMAA 1x: its prelude - our porting macros, the "high" preset - SMAA.hlsl, its entries: D3D12's text)
         std::string smaa(kSmaaPrelude, sizeof(kSmaaPrelude) - 1u);

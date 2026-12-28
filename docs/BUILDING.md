@@ -67,6 +67,11 @@ cd transformers-armada-recomp
 `./build.sh --skip-recompile` rebuilds only the executable. Start the game with
 `out/build/transformers/TransformersRecomp`.
 
+The European disc (`SLES-52388`) is told by its executable, as `build.ps1` does; `TF_GAME_VERSION` names a release
+outright. `./build.sh --vulkan` adds the Vulkan renderer the Android version uses (SDL3's window; about 310 MB of
+sources more): start it with `TF_GFX_API=vulkan PS2X_PLATFORM=sdl3`. With `--no-vkd3d` too it is the only native
+renderer, and vkd3d is not built. `--build-dir <name>` keeps such a build in a folder of its own in `out/`.
+
 The build copies the FFmpeg shared libraries it found beside the executable
 (`tools/bundle_libraries.cmake`) and the executable looks in its own folder first (`$ORIGIN`), so the build carries
 its movie decoding with it: a build made in a distribution's container runs on SteamOS, which has no FFmpeg or

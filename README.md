@@ -293,7 +293,7 @@ Vulkan) and "Emulated (PS2)". HD textures and sharp fonts work too: make them wi
 **On a Linux PC:**
 
 1. Get the code: `git clone --recursive https://github.com/kayliox/transformers-armada-recomp`
-2. In that folder run `./setup.sh --iso "/path/to/Transformers (USA).iso"`. If tools are missing, it lists them with
+2. In that folder run `./setup.sh --iso "/path/to/Transformers (USA).iso"` (or the European disc's image). If tools are missing, it lists them with
    the command that installs them on your distribution; install them and run it again. The first build takes about
    15 to 25 minutes.
 3. Play with `./play.sh`. Update with `./update.sh`, or in the game with **F1 > About > Update now**.

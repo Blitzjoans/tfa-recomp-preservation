@@ -16,6 +16,9 @@ namespace camera_mode
     void setFirstPerson(bool on);
     // The game's view is the car's (the Autobot is in vehicle mode), first person or not. Any thread.
     bool inVehicle();
+    // The player's state (SetState's id: 8 the vehicle, 12 turning into the robot, 13 into the vehicle; ~0 none yet) and its actor.
+    uint32_t stateId();
+    uint32_t stateActor();
     // (TODO 396) The player is in the game's aiming view (state 9: R3's zoom steps, the sniper Mini-Con's scope), as of the last frame.
     bool lookState();
     // First person on foot as the game's own aiming view (R3: strafing, R3 zooms): the button it

@@ -11,15 +11,18 @@
 # packages for X11/OpenGL (raylib's GLFW) and FFmpeg (libavcodec, libavformat, libavutil, libswresample, libswscale).
 # The native renderer also needs curl, bison, flex, Perl's JSON module and the Vulkan and SPIR-V headers.
 #
-#   ./build.sh --iso "Transformers (USA).iso"
+#   ./build.sh --iso "Transformers (USA).iso"     # or the European disc, SLES-52388: found by its executable
 #   ./build.sh --skip-recompile      # only rebuild the executable after runtime or port changes
 #   ./build.sh --patches-only        # only apply the PS2Recomp patch series (CI: no disc)
 #   ./build.sh --no-vkd3d            # the emulated renderer only (no vkd3d build)
+#   ./build.sh --vulkan              # the Vulkan renderer as well (TF_GFX_API=vulkan PS2X_PLATFORM=sdl3 at run time), as
+#                                    # build.ps1 -Vulkan; with --no-vkd3d it is the only native one, and vkd3d is not built
+#   ./build.sh --build-dir build-vk  # another build folder in out/ (default: build)
 #   ./build.sh --gentle              # (TODO 310) easy on the PC: half the processor threads, at a lower priority
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-iso="" config=RelWithDebInfo skip_recompile=0 no_patches=0 patches_only=0 no_vkd3d=0 gentle=0
+iso="" config=RelWithDebInfo skip_recompile=0 no_patches=0 patches_only=0 no_vkd3d=0 gentle=0 vulkan=0 build_dir=build
 while [ $# -gt 0 ]; do
     case "$1" in
     --iso) iso=$2; shift 2 ;;
@@ -29,7 +32,9 @@ while [ $# -gt 0 ]; do
     --patches-only) patches_only=1; shift ;;
     --no-vkd3d) no_vkd3d=1; shift ;;
     --gentle) gentle=1; shift ;;
-    -h | --help) sed -n '2,19p' "$0"; exit 0 ;;
+    --vulkan) vulkan=1; shift ;;
+    --build-dir) build_dir=$2; shift 2 ;;
+    -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -38,8 +43,8 @@ done
 if [ -f "$root/tools/clean_env.sh" ]; then . "$root/tools/clean_env.sh"; tfa_clean_env build; fi
 # (TODO 279) The disc's files: game/ here, or the install's data/game once its folders were moved (tools/install_layout.sh)
 . "$root/tools/install_layout.sh"
-game=$(tfa_game_data_dir "$root") work=$root/work build=$root/out/build tools_build=$root/out/tools tools=$root/transformers/tools
-ps2recomp=$root/PS2Recomp elf=SLUS_206.68
+game=$(tfa_game_data_dir "$root") work=$root/work build=$root/out/$build_dir tools_build=$root/out/tools tools=$root/transformers/tools
+ps2recomp=$root/PS2Recomp
 python=${PYTHON:-python3}
 # (cpucheck) The processor first: the game needs SSE4.1 (2008 or newer) - said now, not after the long build.
 cpu=0; "$python" "$tools/cpu_check.py" || cpu=$?
@@ -120,11 +125,31 @@ if [ "$no_patches" = 0 ]; then
 fi
 [ "$patches_only" = 1 ] && exit 0
 
+# The release: the USA disc (transformers/config/game.json) or another one with a config of its own
+# (transformers/config/versions/<serial>). TF_GAME_VERSION when set; else the release whose executable is in game/; else
+# the disc image's. Exported: the Python tools read it for the config they use (build.ps1's rule).
+elf_of() { "$python" -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["elf_name"])' "$1"; }
+config_of() { if [ "$1" = SLUS-20668 ]; then echo "$root/transformers/config/game.json"; else echo "$root/transformers/config/versions/$1/game.json"; fi; }
+version=${TF_GAME_VERSION:-}
+if [ -z "$version" ]; then
+    for v in SLUS-20668 $(cd "$root/transformers/config/versions" 2>/dev/null && ls -d */ 2>/dev/null | tr -d /); do
+        if [ -f "$(config_of "$v")" ] && [ -f "$game/$(elf_of "$(config_of "$v")")" ]; then version=$v; break; fi
+    done
+fi
+[ -n "$iso" ] || iso=$(find "$root" -maxdepth 1 -iname '*.iso' | head -n 1)
+if [ -z "$version" ] && [ -n "$iso" ]; then version=$("$python" "$tools/extract_iso.py" --detect "$iso"); fi
+[ -n "$version" ] || version=SLUS-20668
+[ -f "$(config_of "$version")" ] || { echo "No config for the release $version (transformers/config/versions/$version)." >&2; exit 1; }
+export TF_GAME_VERSION=$version
+elf=$(elf_of "$(config_of "$version")")
+# Another release runs the USA hooks at its own addresses (transformers/src/game_version.h, TF_GA): every code address the
+# C++ uses must be written with TF_GA, or that build would hook the wrong place.
+if [ "$version" != SLUS-20668 ]; then "$python" "$tools/check_pal_addresses.py"; fi
+
 # 1. Game data
 if [ ! -f "$game/$elf" ]; then
     if [ -z "$iso" ]; then
-        iso=$(find "$root" -maxdepth 1 -iname '*.iso' | head -n 1)
-        [ -n "$iso" ] || { echo "No game data. Pass your disc image: ./build.sh --iso \"Transformers (USA).iso\"" >&2; exit 1; }
+        echo "No game data. Pass your disc image: ./build.sh --iso \"Transformers (USA).iso\"" >&2; exit 1
     fi
     step "Extracting $iso"
     "$python" "$tools/extract_iso.py" "$iso" "$game"
@@ -194,7 +219,10 @@ step "Configuring game build"
 # step and the icon read them)
 # shellcheck disable=SC2086
 mapfile -t game_deps < <(dep_defines game "$build")
-cmake -S "$root" -B "$build" "${generator[@]}" ${game_deps[@]+"${game_deps[@]}"} "$vkd3d_arg" "-DTF_GAME_DIR=$game" ${TF_CMAKE_ARGS:-} >/dev/null
+vulkan_args=()
+if [ "$vulkan" = 1 ]; then vulkan_args=(-DTF_VULKAN=ON -DPS2X_SDL3=ON); fi # (SDL3's window: Vulkan presents it)
+cmake -S "$root" -B "$build" "${generator[@]}" ${game_deps[@]+"${game_deps[@]}"} "$vkd3d_arg" "-DTF_GAME_VERSION=$version" \
+    ${vulkan_args[@]+"${vulkan_args[@]}"} "-DTF_GAME_DIR=$game" ${TF_CMAKE_ARGS:-} >/dev/null
 step "Building TransformersRecomp ($config) - the first build compiles ~22,000 generated functions"
 cmake --build "$build" ${parallel[@]+"${parallel[@]}"} --target TransformersRecomp
 step "Built $build/transformers/TransformersRecomp"

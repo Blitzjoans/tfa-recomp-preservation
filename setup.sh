@@ -5,7 +5,7 @@
 #   3. Remembers your disc path in .setup.json (git-ignored) for update.sh.
 # Everything made from your disc stays in this folder and is git-ignored. Never commit or share it.
 #
-#   ./setup.sh --iso "/path/to/Transformers (USA).iso"
+#   ./setup.sh --iso "/path/to/Transformers (USA).iso"   # or the European disc, SLES-52388 (experimental)
 #   ./setup.sh            # again later: reuses the path it remembered
 #   ./setup.sh --gentle on   # (TODO 310) easy on the PC: the build on half the processor threads at a lower priority
 #                            # (kept in hd_textures/hd_options.json, so update.sh goes easy too; --gentle off undoes it)
@@ -56,7 +56,9 @@ steplog() { if [ -n "${TF_STEP_LOG:-}" ]; then printf '%s  %s\n' "$(date '+%Y-%m
 step() { printf '\n==> %s\n' "$*"; steplog "setup: $*"; }
 if [ -z "${TF_STEP_LOG:-}" ]; then export TF_STEP_LOG="$root/setup_steps.log"; : >"$TF_STEP_LOG"; fi
 fail() { printf '\nsetup: %s\n' "$*" >&2; exit 1; }
-usa_size=2900951040 # Transformers (USA), SLUS-20668: the only disc the build accepts (it checks the executable inside)
+usa_size=2900951040 pal_size=4546691072 # Transformers (USA), SLUS-20668, and the European disc, SLES-52388: the discs the build
+# accepts (it checks the executable inside)
+have_game() { [ -f "$game_dir/SLUS_206.68" ] || [ -f "$game_dir/SLES_523.88" ]; }
 # (build robustness) Another project's CMake toolchain / generator or another Python's PYTHONPATH left out (tools/clean_env.sh)
 if [ -f "$root/tools/clean_env.sh" ]; then . "$root/tools/clean_env.sh"; tfa_clean_env setup; fi
 # (TODO 279) The disc's files: game/ here, or the install's data/game once its folders were moved (tools/install_layout.sh)
@@ -86,11 +88,15 @@ if [ -n "$iso" ]; then
     json "Iso=$(readlink -f "$iso")"
 fi
 iso=$(json)
-if [ ! -f "$game_dir/SLUS_206.68" ]; then
+if ! have_game; then
     [ -n "$iso" ] || fail "first setup: give your disc image, e.g.  ./setup.sh --iso \"/path/to/Transformers (USA).iso\""
     [ -f "$iso" ] || fail "the disc image is gone: $iso (give it again with --iso)"
     size=$(stat -c %s "$iso")
-    [ "$size" = "$usa_size" ] || echo "warning: $iso is not the size of the USA release (SLUS-20668, $usa_size bytes); the build checks the disc's executable."
+    if [ "$size" = "$pal_size" ]; then
+        echo "The European disc (SLES-52388, PAL): support for it is experimental - it is played less than the USA disc."
+    elif [ "$size" != "$usa_size" ]; then
+        echo "warning: $iso is not the size of the USA release (SLUS-20668, $usa_size bytes) or of the European one (SLES-52388); the build checks the disc's executable."
+    fi
 fi
 
 # (TODO 439) The plan, before anything is built: what it makes, how big, how long (the disc's size as measured on a
@@ -106,12 +112,12 @@ EOF
 # files when not extracted yet, the build, the HD textures' room), and the disc image a release this project knows
 # (extract_iso.py --check reads only its executable: a wrong disc or a bad copy is found now, not after the build).
 need_mb=$(( 2300 + 1000 + 2000 ))
-[ -f "$game_dir/SLUS_206.68" ] || need_mb=$(( need_mb + 2700 ))
+if ! have_game; then if [ "${size:-}" = "$pal_size" ]; then need_mb=$(( need_mb + 4400 )); else need_mb=$(( need_mb + 2700 )); fi; fi
 free_mb=$(df -Pm "$root" 2>/dev/null | awk 'NR==2 {print $4}')
 if [ -n "$free_mb" ] && [ "$free_mb" -lt "$need_mb" ]; then
     fail "not enough free space for the install: $(( free_mb / 1024 )) GB free here, about $(( (need_mb + 1023) / 1024 )) GB needed. Free some space (or set up in a folder on another drive), then run the setup again."
 fi
-if [ ! -f "$game_dir/SLUS_206.68" ] && [ -n "$iso" ] && command -v python3 >/dev/null; then
+if ! have_game && [ -n "$iso" ] && command -v python3 >/dev/null; then
     check=$(python3 "$root/transformers/tools/extract_iso.py" --check "$iso" 2>&1) && code=0 || code=$?
     [ "$code" = 2 ] && fail "$check"
     [ "$code" = 0 ] && echo "The disc: $check"
@@ -176,7 +182,7 @@ EOF
 build_args=()
 [ "$gentle_on" = 1 ] && build_args+=(--gentle)
 step "Building the game (build.sh)"
-if [ -f "$game_dir/SLUS_206.68" ]; then "$root/build.sh" ${build_args[@]+"${build_args[@]}"}; else "$root/build.sh" --iso "$iso" ${build_args[@]+"${build_args[@]}"}; fi
+if have_game; then "$root/build.sh" ${build_args[@]+"${build_args[@]}"}; else "$root/build.sh" --iso "$iso" ${build_args[@]+"${build_args[@]}"}; fi
 
 # (TODO 279: with the install's folders moved - by the build, in an install - its settings.ini is the one in use: none
 # made here)

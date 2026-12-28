@@ -368,6 +368,11 @@ namespace nr
         // texture the next frames read and do not draw again - still drawn (nr_thread.cpp, nr_d3d.cpp).
         bool dropped = false;
         std::vector<uint32_t> superseded;
+        // (screen_blur.h: the motion blur) How much of the picture before stays in this one once its 3D is drawn (0: none),
+        // for the whole frame - shared out among its pictures - and how far it is drawn outwards from a point of the picture.
+        // echoKeep: this picture kept for the next one even when nothing is mixed into it.
+        float echo = 0.0f, echoZoom = 0.0f, echoX = 0.5f, echoY = 0.6f;
+        bool echoKeep = false;
         bool droppedDrawn = false; // (TF_DROP_KEEP=all, a checking aid: a frame left out drawn in full all the same, only not shown)
         float originX = 2048.0f - 256.0f, originY = 2048.0f - 224.0f; // GS coordinates of the top-left pixel (XYOFFSET)
         float width = 512.0f, height = 448.0f;                          // the frame's size in GS pixels (SCISSOR; shown 4:3)

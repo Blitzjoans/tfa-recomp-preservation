@@ -379,10 +379,15 @@ namespace nr::frame
                 if (const uint64_t content = contentOf(*texture))
                     g_madeByContent[content] = texture->id;
         }
-        const double kTexBudgetMs = [] {
-            const char *e = std::getenv("TF_NATIVE_TEXBUDGET");
-            return e && *e ? std::atof(e) : 3.0;
-        }();
+        // (By default only where the uploader works beside the drawing - Direct3D 12's copy queue. Vulkan uploads at the next
+        // frame's start: a stand-in saved nothing there and showed whole models and holograms as flat colours for a frame -
+        // the HQ's, at each change of its screens, on a phone.)
+        double texBudgetMs()
+        {
+            static const char *e = std::getenv("TF_NATIVE_TEXBUDGET");
+            static const double asked = e && *e ? std::atof(e) : -1.0;
+            return asked >= 0.0 ? asked : gfx::device().uploadsAside() ? 3.0 : 0.0;
+        }
         const std::pair<uint64_t, uint64_t> kTexCap = [] {
             const char *e = std::getenv("TF_NATIVE_TEXCAP");
             char *end = nullptr;
@@ -810,6 +815,13 @@ namespace nr::frame
             }
             std::memcpy(g_standInColour, it->second.data(), sizeof(g_standInColour));
             ++g_frameStandIns;
+            // (TF_STANDIN_LOG=1, a test aid: each texture stood in for - its size, average colour and moment)
+            static const bool standLog = std::getenv("TF_STANDIN_LOG") != nullptr;
+            if (standLog)
+                std::fprintf(stderr, "[standin] ns %lld texture %llu %ux%u average %.2f %.2f %.2f alpha %.2f\n",
+                             static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()),
+                             static_cast<unsigned long long>(texture.id), texture.width, texture.height, g_standInColour[0], g_standInColour[1],
+                             g_standInColour[2], g_standInColour[3]);
             return &g_standIn;
         }
 
@@ -869,10 +881,10 @@ namespace nr::frame
             // budget not spent, made here after all: a stand-in lasts a frame or two, not the uploader's queue.
             // The uploader's copy, when it comes, is let go of - takeUploaded.)
             if (standInOk && !texture->upscaled && g_laterAsked.count(texture->id) && !texture->pixels.empty() && !noStandIn(*texture) &&
-                !(kTexBudgetMs > 0.0 && g_frameMakeMs < kTexBudgetMs))
+                !(texBudgetMs() > 0.0 && g_frameMakeMs < texBudgetMs()))
                 return standInFor(*texture);
             // (Over the frame's creation budget: to the uploader, the stand-in drawn meanwhile.)
-            if (standInOk && !texture->upscaled && kTexBudgetMs > 0.0 && g_frameMakeMs >= kTexBudgetMs &&
+            if (standInOk && !texture->upscaled && texBudgetMs() > 0.0 && g_frameMakeMs >= texBudgetMs() &&
                 texture->pixels.size() == static_cast<size_t>(texture->width) * texture->height && !texture->pixels.empty() && !noStandIn(*texture) &&
                 askLater(texture, true))
                 return standInFor(*texture);
@@ -1711,6 +1723,65 @@ namespace nr::frame
             dev.bindTextures(copy, 0u, 0u);
             dev.draw(3u, 0u);
             dev.bindTextures(0u, 0u, 0u);
+            return true;
+        }
+
+        // The motion blur (screen_blur.h) over the picture as it is (the 3D in, the HUD not yet): the picture before, kept as it
+        // was here, mixed into this one by the frame's weight, and the result kept for the next. A frame of several pictures
+        // runs this in each: its weight and its move are shared out among them, so the trail lasts the same at any rate. With no
+        // picture before (the first one, after a menu, another size) it is only kept. Leaves the picture bound as the
+        // render target, without its depth: the caller binds its own again. False: not run.
+        namespace echo
+        {
+            gfx::TargetId last = 0;
+            uint32_t w = 0, h = 0;
+            uint64_t tick = 0;
+            bool kept = false;
+        }
+        bool runEcho(State::Target &picture, const Frame &frame)
+        {
+            gfx::Device &dev = gfx::device();
+            if (!dev.effect(gfx::Effect::Echo) || !picture.id)
+                return false;
+            if (frame.tick > echo::tick + 30u || frame.tick < echo::tick)
+                echo::kept = false;
+            if (!echo::last || echo::w != g.pictureW || echo::h != g.pictureH)
+            {
+                echo::kept = false; // (made again: empty)
+                echo::w = echo::h = 0;
+                if (!aa::ensure(echo::last, g.pictureW, g.pictureH, gfx::Format::RGBA8))
+                    return false;
+                echo::w = g.pictureW, echo::h = g.pictureH;
+            }
+            echo::tick = frame.tick;
+            const auto pass = [&](gfx::TargetId into, gfx::TargetId from, float weight, float zoom) {
+                gfx::RingSpan cs;
+                if (!dev.ringAlloc(gfx::RingKind::Constants, kConstantStride, 256u, cs))
+                    return false;
+                const float k[8] = {1.0f / static_cast<float>(g.pictureW), 1.0f / static_cast<float>(g.pictureH), weight, zoom > 0.0f ? 8.0f : 1.0f,
+                                    frame.echoX, frame.echoY, zoom, 0.0f};
+                std::memcpy(cs.cpu, k, sizeof(k));
+                dev.use(from, gfx::UseFor::Sample);
+                dev.use(into, gfx::UseFor::Draw);
+                dev.setTarget(into, false);
+                dev.setViewport(0.0f, 0.0f, static_cast<float>(g.pictureW), static_cast<float>(g.pictureH));
+                dev.setScissor(gfx::Rect{0, 0, static_cast<int32_t>(g.pictureW), static_cast<int32_t>(g.pictureH)});
+                gfx::PipelineDesc pd;
+                pd.effect = gfx::Effect::Echo;
+                if (!dev.setPipeline(pd))
+                    return false;
+                dev.bindDrawConstants(cs);
+                dev.bindTextures(dev.view(from), 0u, 0u);
+                dev.draw(3u, 0u);
+                dev.bindTextures(0u, 0u, 0u);
+                return true;
+            };
+            const float share = 1.0f / static_cast<float>(std::clamp<size_t>(frame.pictures.size(), 1u, kMaxPictures));
+            if (echo::kept && frame.echo > 0.0f)
+                pass(picture.id, echo::last, std::pow(std::clamp(frame.echo, 0.0f, 0.97f), share), frame.echoZoom * share);
+            echo::kept = pass(echo::last, picture.id, 1.0f, 0.0f);
+            dev.use(picture.id, gfx::UseFor::Draw);
+            dev.setTarget(picture.id, false);
             return true;
         }
 
@@ -2788,9 +2859,17 @@ namespace nr::frame
                     std::fprintf(stderr, "[native render] order: draw %zu (3D) vertex 0 at gs %g,%g w %g; scissor %g..%g, origin %g\n", k, sc[0] / sc[3],
                                  sc[1] / sc[3], sc[3], d.scissor[1], d.scissor[3], d.originY);
                 }
-                if (d.mesh && d.mesh->immediate && d.mesh->prim == 0x14u)
-                    std::fprintf(stderr, "[native render] order: draw %zu is a copy (tex0 %016llx scanmsk %u, %zu vertices) into %04x\n", k,
-                                 static_cast<unsigned long long>(d.tex0), d.scanmsk, d.mesh->vertices.size(), key);
+                static const bool all2D = std::getenv("TF_NATIVE_ORDER") && *std::getenv("TF_NATIVE_ORDER") == '2'; // (=2: every 2D draw)
+                if (all2D && d.mesh && d.mesh->immediate && !d.mesh->vertices.empty())
+                    std::fprintf(stderr, "[native render] order: 2D %zu prim %x tex0 %016llx alpha %llx test %llx scanmsk %u fbmsk %x into %04x, %zu vertices (%g,%g)..(%g,%g) uv (%g,%g)..(%g,%g) colour %08x\n",
+                                 k, d.mesh->prim, static_cast<unsigned long long>(d.tex0), static_cast<unsigned long long>(d.alpha),
+                                 static_cast<unsigned long long>(d.test), d.scanmsk, d.fbmsk, key, d.mesh->vertices.size(), d.mesh->vertices.front().x,
+                                 d.mesh->vertices.front().y, d.mesh->vertices.back().x, d.mesh->vertices.back().y, d.mesh->vertices.front().u,
+                                 d.mesh->vertices.front().v, d.mesh->vertices.back().u, d.mesh->vertices.back().v, d.mesh->vertices.front().colour);
+                else if (d.mesh && d.mesh->immediate && (d.mesh->prim & 0x17u) == 0x14u && (static_cast<uint32_t>(d.tex0) & 0x1Fu) == 0u)
+                    std::fprintf(stderr, "[native render] order: draw %zu is a copy (tex0 %016llx scanmsk %u, %zu vertices, prim %x alpha %llx vertex alpha %u) into %04x\n", k,
+                                 static_cast<unsigned long long>(d.tex0), d.scanmsk, d.mesh->vertices.size(), d.mesh->prim,
+                                 static_cast<unsigned long long>(d.alpha), d.mesh->vertices.empty() ? 0u : d.mesh->vertices[0].colour >> 24, key);
             }
             flush();
         }
@@ -3721,6 +3800,11 @@ namespace nr::frame
         // (TODO 108 C1: the local contrast, at the same place - before the tone mapping, on the picture as drawn)
         const bool clarityWanted = clarityMode() != 0 && clarityStrength() > 0.0f && dev.effect(gfx::Effect::LocalContrast);
         bool clarityDone = false;
+        // (the motion blur, at the same place - last: on the picture the others have finished)
+        const bool echoWanted = (input.echo > 0.0f || input.echoKeep) && dev.effect(gfx::Effect::Echo) && !(input.dropped && !input.droppedDrawn);
+        if (!echoWanted && !input.dropped)
+            echo::kept = false;
+        bool echoDone = false;
         size_t aaAt = 0;
         std::unordered_set<const State::Target *> holds3D;
         // The sun's occlusion probe (roadmap N3a): the rect the game's visibility test copied this frame, run where its copy
@@ -4412,6 +4496,12 @@ namespace nr::frame
                         aaDone = true;
                         g_aaCpu += prof::since(aaT);
                         ++g_aaFrames;
+                    }
+                    if (echoWanted && !echoDone && tg.main && picture3D && !carries3D)
+                    {
+                        if (runEcho(tg, input))
+                            current = nullptr; // (the draw's target, depth and viewport bound again)
+                        echoDone = true;
                     }
                     if (carries3D)
                     {
@@ -5648,6 +5738,34 @@ namespace nr::frame
             std::fprintf(stderr, "[native render] rings: full %llu; clipping triangles left out %llu, passes %llu\n", static_cast<unsigned long long>(g_ringFull),
                          static_cast<unsigned long long>(g_clipCulled[0]), static_cast<unsigned long long>(g_clipCulled[1]));
         }
+        // A frame that drew clearly less than the ones around it - things gone for a frame or two - told, at most 30 times a run:
+        // for the log a player shares. (A cut or a menu closing stays lower, and is not one.)
+        if (!input.dropped)
+        {
+            struct Drew
+            {
+                uint64_t tick = 0;
+                size_t passes = 0, left = 0, off = 0, flat = 0;
+            };
+            static Drew last[3];
+            static int told = 0;
+            const Drew now{input.tick, drawn, left, static_cast<size_t>(g_frameDeferred), static_cast<size_t>(g_frameStandIns)};
+            for (int gap = 1; gap <= 2 && told < 30; ++gap)
+            {
+                const Drew &before = last[2 - gap], &low = last[2];
+                const size_t least = std::min(before.passes, now.passes);
+                if (before.tick && now.tick <= before.tick + 12u && least > 60u && low.passes + std::max<size_t>(least / 12u, 12u) < least &&
+                    (gap == 1 || last[1].passes + std::max<size_t>(least / 12u, 12u) < least))
+                {
+                    ++told;
+                    std::fprintf(stderr, "[native render] a dip: %zu passes at tick %llu, %zu at %llu, %zu at %llu (left out %zu, put off %zu, flat %zu)\n",
+                                 before.passes, static_cast<unsigned long long>(before.tick), low.passes, static_cast<unsigned long long>(low.tick),
+                                 now.passes, static_cast<unsigned long long>(now.tick), low.left, low.off, low.flat);
+                    break;
+                }
+            }
+            last[0] = last[1], last[1] = last[2], last[2] = now;
+        }
         probe(false);
         if (clarityWanted && !clarityDone && picture3D)
         {
@@ -5668,6 +5786,11 @@ namespace nr::frame
             aaDone = true;
             g_aaCpu += prof::since(aaT);
             ++g_aaFrames;
+        }
+        if (echoWanted && !echoDone && picture3D)
+        {
+            runEcho(picture, input); // (no 2D over the 3D this frame: over the whole picture now)
+            echoDone = true;
         }
         if (!shotPath.empty())
         {

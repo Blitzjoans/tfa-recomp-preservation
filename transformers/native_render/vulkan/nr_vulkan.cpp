@@ -337,7 +337,7 @@ namespace nr::vulkan
             std::unordered_map<SetKey, KeptSet, SetKeyHash> sets;
             std::vector<VkImageView> goneViews;      // (destroyed since the last sweep: their sets let go of)
             std::vector<KeptSet> setsLater[kSlots];  // (let go of once that slot's frame has finished)
-            Shader vs, ps, gs, aaVs, aaPs, probeVs, probePs, cloudVs, cloudPs, bloomVs, bloomDownPs, bloomUpPs, toneVs, tonePs, clarityVs, clarityPs;
+            Shader vs, ps, gs, aaVs, aaPs, probeVs, probePs, cloudVs, cloudPs, bloomVs, bloomDownPs, bloomUpPs, toneVs, tonePs, clarityVs, clarityPs, echoVs, echoPs;
             Shader smaaEdgeVs, smaaEdgePs, smaaWeightVs, smaaWeightPs, smaaBlendVs, smaaBlendPs;
             Image smaaArea, smaaSearch; // (SMAA's lookup tables, uploaded with the white texture)
             bool smaaReady = false;
@@ -1517,6 +1517,7 @@ namespace nr::vulkan
             case gfx::Effect::BloomUp: return g.bloomVs.module && g.bloomUpPs.module;
             case gfx::Effect::ToneMap: return g.toneVs.module && g.tonePs.module;
             case gfx::Effect::LocalContrast: return g.clarityVs.module && g.clarityPs.module;
+            case gfx::Effect::Echo: return g.echoVs.module && g.echoPs.module;
             case gfx::Effect::SmaaEdges: return g.smaaReady && g.smaaEdgeVs.module && g.smaaEdgePs.module;
             case gfx::Effect::SmaaWeights: return g.smaaReady && g.smaaWeightVs.module && g.smaaWeightPs.module;
             case gfx::Effect::SmaaBlend: return g.smaaReady && g.smaaBlendVs.module && g.smaaBlendPs.module;
@@ -1725,6 +1726,13 @@ namespace nr::vulkan
                 s.vs = &g.clarityVs, s.ps = &g.clarityPs;
                 s.mask = gfx::kWriteR | gfx::kWriteG | gfx::kWriteB;
                 break;
+            case gfx::Effect::Echo: // (mixed into the target by the shader's alpha, the target's kept)
+                s.vs = &g.echoVs, s.ps = &g.echoPs;
+                s.blend = true;
+                s.src = s.srcA = VK_BLEND_FACTOR_SRC_ALPHA;
+                s.dst = s.dstA = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                s.mask = gfx::kWriteR | gfx::kWriteG | gfx::kWriteB;
+                break;
             case gfx::Effect::SmaaEdges: // (each written whole, its target's format: R8G8, then RGBA8 twice)
                 s.vs = &g.smaaEdgeVs, s.ps = &g.smaaEdgePs;
                 break;
@@ -1799,6 +1807,8 @@ namespace nr::vulkan
             makeShader(g.tonePs, kToneShader, sizeof(kToneShader) - 1u, "tonePs", "ps_6_0");
             makeShader(g.clarityVs, kClarityShader, sizeof(kClarityShader) - 1u, "clarityVs", "vs_6_0");
             makeShader(g.clarityPs, kClarityShader, sizeof(kClarityShader) - 1u, "clarityPs", "ps_6_0");
+            makeShader(g.echoVs, kEchoShader, sizeof(kEchoShader) - 1u, "echoVs", "vs_6_0");
+            makeShader(g.echoPs, kEchoShader, sizeof(kEchoShader) - 1u, "echoPs", "ps_6_0");
             {
                 // SMAA 1x: its prelude (our porting macros, the "high" preset), SMAA.hlsl, its entries - D3D12's text.
                 std::string smaa(kSmaaPrelude, sizeof(kSmaaPrelude) - 1u);
@@ -3615,6 +3625,7 @@ namespace nr::vulkan
                 return true;
             }
 
+            bool uploadsAside() const override { return false; }
             bool uploadTextureLater(gfx::TextureId id, std::weak_ptr<const Texture> source, bool urgent) override
             {
                 if (!id || id >= g.textures.size() || !g.textures[id].live || source.expired())
@@ -4100,6 +4111,20 @@ namespace nr::vulkan
                 const VkCommandBuffer c = g.cmd[g.slot];
                 if (!g.rendering)
                 {
+                    // Drawn into again with its layout as it was left - by another pass of this frame, or by the frame before: no
+                    // transition orders the two, and only the order inside one rendering is given. Without a dependency a tiled
+                    // GPU (a phone's) may load what the pass before has not written yet: parts of the picture missing now and then.
+                    if (col.layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || (dep && dep->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL))
+                    {
+                        constexpr VkPipelineStageFlags kDepth = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                        VkMemoryBarrier again{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                        again.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                        again.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                        vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | kDepth, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | kDepth,
+                                             0, 1, &again, 0, nullptr, 0, nullptr);
+                        ++frame::g_cntBarriers;
+                    }
                     moveTo(col, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                     if (dep && dep->layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
                         moveTo(*dep, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);

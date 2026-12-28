@@ -1,6 +1,7 @@
 // The start-up screens setting (start_screens.h has the long form; TODO 110).
 
 #include "start_screens.h"
+#include "making_of.h"
 #include "port_ext.h" // (ext::skipMovie)
 
 #include "ps2_runtime.h"
@@ -284,7 +285,8 @@ namespace start_screens
             }
             // Before its update runs: the update itself goes to the main menu once the screen is shown (its
             // state 2) and Start was pressed - this is that press, kept until it acts.
-            if (g_mode.load(std::memory_order_relaxed) == kMenu && !g_menuReached)
+            // (the same after the main menu's extra film, making_of.h: it was started there and ends there)
+            if ((g_mode.load(std::memory_order_relaxed) == kMenu && !g_menuReached) || making_of::returning())
             {
                 if (uint8_t *p = getMemPtr(rdram, self + kTitleStartSound))
                 {
@@ -415,6 +417,7 @@ namespace start_screens
 
         void startMenuUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            making_of::menuShown();
             if (!g_menuReached)
             {
                 g_menuReached = true;

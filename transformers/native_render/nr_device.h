@@ -92,6 +92,9 @@ namespace nr::gfx
         LocalContrast, // (TODO 108) the local contrast: the picture's copy (t0) with its luminance's difference from a blur
                        // of it (t1, any size, sampled linear) added, k times, into the picture - its colour only (alpha kept),
                        // RGBA8. b0: 1 / the target's width, height; k
+        Echo,        // (the motion blur: nr_frame.cpp runEcho) t0, the target's size, mixed into the target: its colour only, by a
+                     // weight. b0: 1 / the target's width, height, the weight, the steps; a point (0..1), how far t0 is drawn
+                     // outwards from it at the last step (steps 1: t0 as it is)
         ChannelCopy, // (the native build's CopyGreenToAlpha: a grass shadow's green into the alpha mask) one weighted channel
                      // of t0 into the target's ALPHA only (its colour kept), RGBA8: t0 Load-ed (point) at the target pixel +
                      // b0.xy, the value = dot(t0, b0's second float4: the channel weights, 0,1,0,0 = green). The rect is the
@@ -250,6 +253,9 @@ namespace nr::gfx
         // The texture made and uploaded off the drawing thread when the device gets to it (D3D12: its copy queue), the
         // texels read then from `source` - gone by then: skipped; urgent: before the large images. textureReady tells.
         virtual bool uploadTextureLater(TextureId t, std::weak_ptr<const Texture> source, bool urgent) = 0;
+        // Whether that upload runs beside the drawing. False (Vulkan: at the next frame's start, on the drawing thread): put
+        // off, a game texture costs the same one frame later, and its draws are flat colours until then.
+        virtual bool uploadsAside() const { return true; }
         virtual bool textureReady(TextureId t) = 0;             // its upload has reached the GPU
         virtual void releaseTexture(TextureId t) = 0;
         virtual uint32_t textureSlotsFree() = 0;                // room for this many more textures (0: a new one is refused)
