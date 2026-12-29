@@ -18,11 +18,13 @@ import android.util.Log;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 
+import org.libsdl.app.Desk;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.TouchJoystick;
 
@@ -54,6 +56,7 @@ public class GameActivity extends SDLActivity {
         }
         sAsked = 0.0f;
         if (mSurface != null) {
+            mSurface.setOnCapturedPointerListener((v, e) -> mouse() && Desk.captured(e));
             mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
                 @Override
                 public void surfaceCreated(SurfaceHolder h) {
@@ -183,13 +186,49 @@ public class GameActivity extends SDLActivity {
     protected void onPause() {
         if (mControls != null) {
             mControls.letGo();
+            Desk.letGo();
         }
         super.onPause();
+    }
+
+    // ---- a real mouse: straight to SDL, past the touch controls (Desk) ----
+    private boolean mouse() {
+        if (mControls == null || mSurface == null) {
+            return false;
+        }
+        mControls.desk(true);
+        return true;
+    }
+
+    private boolean pointer(MotionEvent e) {
+        if (!Desk.is(e) || !mouse()) {
+            return false;
+        }
+        final int[] at = new int[2];
+        mSurface.getLocationInWindow(at);
+        Desk.pointer(e, at[0], at[1]);
+        return true;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        return pointer(e) || super.dispatchTouchEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        return pointer(e) || super.dispatchGenericMotionEvent(e);
     }
 
     /** The phone's back button or gesture opens and closes the port's menu (a gamepad's keys go to SDL). */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            return true; // (a mouse's side buttons, which Android sends as Back and Forward too: the game has them from the mouse)
+        }
+        if (mControls != null && Desk.is(event)) {
+            mControls.desk(true);
+        }
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK
             && (event.getSource() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {

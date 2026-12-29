@@ -1124,7 +1124,7 @@ namespace
         if (buttons.empty())
             return;
 #if defined(__ANDROID__)
-        for (const char *look : {"xbox", "switch"})
+        for (const char *look : {"xbox", "switch", "keys"})
             make(std::string("text_") + look, text, look);
 #else
         make("ps5", plain, "ps5");

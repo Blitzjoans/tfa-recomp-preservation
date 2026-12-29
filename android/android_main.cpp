@@ -340,7 +340,6 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     setDefault("PS2X_PLATFORM", "sdl3");
     setDefault("TF_GFX_API", "vulkan");
     setDefault("PS2X_FULLSCREEN", "1");
-    setDefault("PS2X_MOUSE", "0");              // (a finger is not a mouse to turn the view with)
     setDefault("PS2X_GAMEPAD_BACKEND", "glfw"); // (every pad through SDL: nothing here reads Sony's by its USB reports)
     setDefault("TF_LOW_END", "1");              // (the Low preset's values where settings.ini has none)
     setDefault("TF_HIRES_DEFAULT", "0");        // (HD textures only when the player turns them on: a phone's memory does not hold them)

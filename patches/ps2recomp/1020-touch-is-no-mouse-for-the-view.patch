@@ -1,0 +1,100 @@
+A finger is no mouse for the view
+
+SDL's platform gives a touch on the screen as the mouse's too, for menus that read one. mouseIsTouch says so, and the
+pad's code (ps2_pad.cpp) does not take the mouse for the view with such a click, nor counts it as a shot once the real
+mouse is taken. So a phone with a mouse connected plays as a PC does, and its touch screen as before (PS2X_MOUSE=0 was
+the Android build's way of keeping fingers out, and it kept the mouse out with them).
+
+diff --git a/ps2xRuntime/include/runtime/ps2_platform.h b/ps2xRuntime/include/runtime/ps2_platform.h
+--- a/ps2xRuntime/include/runtime/ps2_platform.h
++++ b/ps2xRuntime/include/runtime/ps2_platform.h
+@@ -86,6 +86,11 @@ namespace ps2_platform
+     // or "" (raylib's platform, or no such gamepad).
+     const char *gamepadType(int gamepad);
+ 
++    // ---- under SDL3: the mouse ---------------------------------------------------------------------------------
++    // Whether the mouse's last movement or click was a finger's (or a pen's) on a touch screen: SDL makes a mouse's of it,
++    // for the menus. It is no mouse to turn the view with (ps2_pad.cpp does not take it).
++    bool mouseIsTouch();
++
+     // ---- the screen's refresh (kayliox's Linux note: there may be no vertical blank timing) ---------------------
+     // The refresh rate of the screen the window is on (SDL's display mode), 0 when not known.
+     float windowScreenHz();
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -4,6 +4,7 @@
+ #include "runtime/ps2_sony_pad.h"
+ #include "runtime/ps2_xinput_rumble.h"
+ #include "runtime/ps2_host_input.h"
++#include "runtime/ps2_platform.h"
+ #include "ps2_host_backend.h"
+ #include <vector>
+ #include <cctype>
+@@ -875,7 +876,7 @@ namespace ps2_host_input
+             clearMouseMotion();
+             showMouseState(false);
+         }
+-        else if (!captured && focused && allowed && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)))
++        else if (!captured && focused && allowed && !ps2_platform::mouseIsTouch() && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)))
+         {
+             // (patch 0155: the right button takes the mouse too, and its click counts - the game's recon mode on it -
+             // where the left one's is only the click that takes the mouse, not a shot)
+diff --git a/ps2xRuntime/src/lib/ps2_platform.cpp b/ps2xRuntime/src/lib/ps2_platform.cpp
+--- a/ps2xRuntime/src/lib/ps2_platform.cpp
++++ b/ps2xRuntime/src/lib/ps2_platform.cpp
+@@ -66,6 +66,7 @@ namespace ps2_platform
+     bool gamepadLed(int, uint8_t, uint8_t, uint8_t) { return false; }
+     const char *gamepadType(int) { return ""; }
+     float windowScreenHz() { return 0.0f; }
++    bool mouseIsTouch() { return false; }
+ }
+ #else
+ 
+@@ -294,6 +295,7 @@ namespace
+         std::vector<int> keyQueue, charQueue;
+         uint8_t mouseCurrent[kMouseButtons] = {}, mousePrevious[kMouseButtons] = {};
+         Vector2 mouse{0.0f, 0.0f}, mousePrev{0.0f, 0.0f}, wheel{0.0f, 0.0f};
++        bool mouseTouch = false; // (the last of its events was a finger's or a pen's: mouseIsTouch)
+         Pad pads[kPads];
+         // drawing
+         bool inFrame = false;
+@@ -490,6 +492,8 @@ namespace
+     void handle(const SDL_Event &e)
+     {
+         State &s = S();
++        // (a finger or a pen, as SDL gives them to a program that reads a mouse)
++        const auto touch = [](SDL_MouseID which) { return which == SDL_TOUCH_MOUSEID || which == SDL_PEN_MOUSEID; };
+         switch (e.type)
+         {
+         case SDL_EVENT_QUIT:
+@@ -532,6 +536,9 @@ namespace
+             }
+             break;
+         case SDL_EVENT_MOUSE_MOTION:
++            if (touch(e.motion.which) && s.cursorCaptured)
++                break; // (the view is the real mouse's)
++            s.mouseTouch = touch(e.motion.which);
+             if (s.cursorCaptured)
+             {
+                 s.mouse.x += e.motion.xrel;
+@@ -542,6 +549,10 @@ namespace
+             break;
+         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+         case SDL_EVENT_MOUSE_BUTTON_UP:
++            if (touch(e.button.which) && s.cursorCaptured && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
++                break; // (no shot; letting go is always heard)
++            if (!s.cursorCaptured)
++                s.mouseTouch = touch(e.button.which);
+             if (const int b = mouseButtonOf(e.button.button); b >= 0)
+                 s.mouseCurrent[b] = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 1u : 0u;
+             break;
+@@ -1037,6 +1048,8 @@ namespace ps2_platform
+         return t ? t : "";
+     }
+ 
++    bool mouseIsTouch() { return on() && S().mouseTouch; }
++
+     float windowScreenHz()
+     {
+         return on() ? S().screenHz.load(std::memory_order_relaxed) : 0.0f;

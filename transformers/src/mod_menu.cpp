@@ -2667,7 +2667,7 @@ namespace mod_menu
                      {{"TF_BUTTON_SYMBOLS", "ps2", {}}, {"TF_KEY_PROMPTS", "0", {"1"}}, {"TF_PAD_PROMPTS", "ps", {"auto"}}}}};
             if (phone::on()) // (the pictures of these are not in the app: android/build_apk.py)
                 list.erase(std::remove_if(list.begin(), list.end(), [](const Option &o)
-                                          { const std::string &n = o.label; return n == "Steam Deck" || n == "Xbox 360" || n == "Keyboard"; }),
+                                          { const std::string &n = o.label; return n == "Steam Deck" || n == "Xbox 360"; }),
                            list.end());
             return list;
         }

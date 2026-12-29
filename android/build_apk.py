@@ -206,7 +206,7 @@ def package(tools, serial, compiler=None, key=None):
         used = set()
         # (text_ps2: the touch controls' buttons, the console's own; only the images with buttons in them, the letters are text_ps5's)
         buttons = {f.stem for f in (fonts / "text_xbox").rglob("*.png")}
-        for kind in ("text_ps5", "text_xbox", "text_switch", "text_ps2"):
+        for kind in ("text_ps5", "text_xbox", "text_switch", "text_keys", "text_ps2"):
             for f in sorted((fonts / kind).rglob("*.png")):
                 if kind == "text_ps2" and f.stem not in buttons:
                     continue

@@ -10,6 +10,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 
+import org.libsdl.app.Desk;
 import org.libsdl.app.TouchJoystick;
 
 import java.util.ArrayList;
@@ -18,8 +19,9 @@ import java.util.List;
 /**
  * The on-screen controls: a DualShock 2's, as a gamepad of SDL's (TouchJoystick). The left stick comes under the thumb
  * anywhere in the lower left; a drag in the free part of the right half is the right stick (the view). Hidden while a real
- * gamepad is connected; while the port's menu (F1) is open only the button that closes it is left, and every other touch
- * goes to the menu as a mouse.
+ * gamepad is connected, and while the player has a keyboard or a mouse: the game is then the PC's. A finger on the screen
+ * brings them back, until a key or the mouse is used again. While the port's menu (F1) is open only the button that closes it
+ * is left, and every other touch goes to the menu as a mouse.
  */
 public class TouchControls extends View implements InputManager.InputDeviceListener {
     private static final int CROSS = 0, CIRCLE = 1, SQUARE = 2, TRIANGLE = 3, TEXT = 4, ARROW = 5, MENU = 6;
@@ -48,6 +50,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final InputManager mInput;
     private final Control mMenu;
     private boolean mPad, mReady, mMenuOpen, mSetup;
+    private boolean mDeskThere, mDesk; // (a keyboard or a mouse connected; the player's now)
 
     public TouchControls(Context context) {
         super(context);
@@ -175,22 +178,44 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     @Override public void onInputDeviceRemoved(int id) { pads(); }
     @Override public void onInputDeviceChanged(int id) { pads(); }
 
-    // (one pad at a time: the touch controls' goes when a real one comes, so that the game's first player is that one)
+    // (one pad at a time: the touch controls' goes when a real one comes, so that the game's first player is that one; with a
+    // keyboard or a mouse too, as on a PC with no pad)
     private void pads() {
-        boolean pad = false;
+        boolean pad = false, desk = false;
         for (int id : InputDevice.getDeviceIds()) {
             pad = pad || TouchJoystick.isGamepad(id);
+            desk = desk || Desk.is(id);
+        }
+        if (desk != mDeskThere) {
+            mDeskThere = desk;
+            mDesk = desk;
+            if (!desk) {
+                Desk.letGo();
+            }
         }
         if (pad != mPad) {
             letGo();
         }
         mPad = pad;
-        if (mPad) {
+        if (away()) {
+            letGo();
             TouchJoystick.remove();
         } else if (mReady) {
             TouchJoystick.add();
         }
         invalidate();
+    }
+
+    private boolean away() {
+        return mPad || mDesk;
+    }
+
+    /** A key or the mouse used, or a finger on the screen instead. */
+    public void desk(boolean used) {
+        if (used != mDesk) {
+            mDesk = used;
+            pads();
+        }
     }
 
     // ---- touches ----
@@ -300,6 +325,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (mReady && mDesk && !mPad && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            desk(false);
+            if (!mMenuOpen) {
+                return true; // (this touch only brings the controls back)
+            }
+        }
         if (!mReady || (mPad && !mMenuOpen)) {
             // (a real pad: a touch at the top opens the menu all the same)
             return mReady && e.getActionMasked() == MotionEvent.ACTION_DOWN && menuTouch(e);
@@ -372,7 +403,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // ---- drawn ----
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!mReady || (mPad && !mMenuOpen)) {
+        if (!mReady || (mPad && !mMenuOpen) || (mDesk && !mPad)) {
             return;
         }
         if (!mMenuOpen) {

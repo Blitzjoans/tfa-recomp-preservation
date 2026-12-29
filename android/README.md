@@ -69,6 +69,10 @@ A gamepad by Bluetooth or USB, or the touch controls, which hide while a gamepad
 the thumb in the lower left; a drag in the free right half turns the view. The button at the top, the phone's back
 gesture, or Select + Start opens the port's menu.
 
+With a keyboard or a mouse connected the game plays as on the PC (`java/org/libsdl/app/Desk.java`): the touch controls go away,
+a click gives the mouse to the game, which turns the view with it (Esc gives it back), and the hints show the keys. A finger on
+the screen brings the touch controls back until a key or the mouse is used again.
+
 ## What is different from the PC
 
 - VU1's microcode runs without its translator to machine code (x86 only), and the emulated GS - the menus, the movies -
