@@ -28,7 +28,7 @@ Something not working? See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 The setup installs the rest: Git, Python and the Visual Studio C++ build tools. Windows may ask for permission.
 
 On Linux or a Steam Deck, the game also builds without Windows or Proton: see
-[README.md's "Linux and Steam Deck"](../README.md#linux-and-steam-deck). [Your files](#your-files)
+[the original README's "Linux and Steam Deck"](../README-ORIGINAL.md#linux-and-steam-deck). [Your files](#your-files)
 below shows where each layout keeps its files.
 
 ## Install

@@ -1,6 +1,6 @@
 # Qué cambia en este fork
 
-[English](FORK.md)
+[English](FORK.md) · [README, con imágenes](README.es.md)
 
 Esto es un fork de [kayliox/transformers-armada-recomp](https://github.com/kayliox/transformers-armada-recomp), la recompilación
 estática de *Transformers* (PlayStation 2, 2004). Parte de la versión 1.0.9 del original. La recompilación, el motor gráfico y el
@@ -114,7 +114,7 @@ lleva nada de esto.
 
 ## Cómo compilarlo
 
-- **PC y Steam Deck:** [docs/BUILDING.md](docs/BUILDING.md), con la dirección de este repositorio en lugar de la del original. Para la
+- **PC y Steam Deck:** los pasos están en el [README](README.es.md#instalar), y hay más en [docs/BUILDING.md](docs/BUILDING.md). Para la
   Deck, se compila en un PC y se copia la carpeta.
 - **Android:** [android/README.md](android/README.md). **PS Vita:** [vita/README.md](vita/README.md). De momento las dos piden
   herramientas instaladas a mano.
@@ -131,7 +131,7 @@ No uses el `tfa-setup.exe` del original: instala y actualiza el original, sin es
 
 ## Créditos y licencia
 
-La recompilación y el port son de **kayliox** y de las personas que nombra el [README](README.md#credits), sobre
+La recompilación y el port son de **kayliox** y de las personas que nombra el [README original](README-ORIGINAL.md#credits), sobre
 [PS2Recomp](https://github.com/ran-j/PS2Recomp), de ran-j. Los cambios de este fork se han escrito con un asistente de IA (Claude) y
 los ha dirigido y probado el dueño del fork. Misma licencia: GPL-3.0. No es oficial ni tiene relación con Hasbro, Atari, Melbourne
 House o Sony.

@@ -1,6 +1,6 @@
 # What this fork changes
 
-[Español](FORK.es.md)
+[Español](FORK.es.md) · [README, with pictures](README.md)
 
 This is a fork of [kayliox/transformers-armada-recomp](https://github.com/kayliox/transformers-armada-recomp), the static
 recompilation of *Transformers* (PlayStation 2, 2004). It starts from the original's version 1.0.9. The recompilation, the
@@ -114,7 +114,7 @@ transforming has a light blur and the crosshair is steady. F1 turns each one off
 
 ## Building it
 
-- **PC and Steam Deck:** [docs/BUILDING.md](docs/BUILDING.md), with this repository's address in place of the original's. For the
+- **PC and Steam Deck:** the steps are in the [README](README.md#install), and more in [docs/BUILDING.md](docs/BUILDING.md). For the
   Deck, build on a PC and copy the folder.
 - **Android:** [android/README.md](android/README.md). **PS Vita:** [vita/README.md](vita/README.md). Both ask for tools installed by
   hand, for now.
@@ -132,7 +132,7 @@ Do not use the original's `tfa-setup.exe`: it installs and updates the original,
 
 ## Credits and licence
 
-The recompilation and the port are by **kayliox** and the people named in the [README](README.md#credits), on
+The recompilation and the port are by **kayliox** and the people named in the [original README](README-ORIGINAL.md#credits), on
 [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j. This fork's changes were written with an AI assistant (Claude) and
 directed and tried by the fork's owner. Same licence: GPL-3.0. Unofficial, and not connected with Hasbro, Atari, Melbourne House or
 Sony.

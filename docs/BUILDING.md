@@ -1,7 +1,7 @@
 # Building from source
 
-Most players should use the setup program (see the [README](../README.md)). This page is for building by hand,
-for example to work on the port.
+The [README](../README.md#install) has the short way, with `setup.ps1`. This page is for building by hand, for example to work on
+the port.
 
 ## What you need
 
@@ -19,8 +19,8 @@ for example to work on the port.
 ## Build
 
 ```powershell
-git clone --recursive https://github.com/kayliox/transformers-armada-recomp
-cd transformers-armada-recomp
+git clone --recursive -b modos-ps2-pc https://github.com/Blitzjoans/tfa-recomp-preservation
+cd tfa-recomp-preservation
 .\build.ps1 -Iso "D:\Games\Transformers (USA).iso"
 ```
 
@@ -59,8 +59,8 @@ sudo apt install cmake ninja-build g++ python3 git pkg-config libgl-dev libx11-d
 Then:
 
 ```sh
-git clone --recursive https://github.com/kayliox/transformers-armada-recomp
-cd transformers-armada-recomp
+git clone --recursive -b modos-ps2-pc https://github.com/Blitzjoans/tfa-recomp-preservation
+cd tfa-recomp-preservation
 ./build.sh --iso "/path/to/Transformers (USA).iso"
 ```
 

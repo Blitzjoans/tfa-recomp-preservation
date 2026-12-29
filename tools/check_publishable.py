@@ -7,7 +7,7 @@ Purpose: the public repository holds the static recompilation only: no game data
          - the private folders: overlay/ (the mods, the decomp bridge), private/, api/;
          - a game file type or a file over 1 MB (as check_no_game_data.py, stricter on size);
          - an icon (*.ico): the game's icon is made from the player's disc at build time, never committed;
-         - a picture anywhere but docs/images/*.jpg (the README's screenshots);
+         - a picture anywhere but docs/images/*.jpg and *.gif (the README's screenshots; a GIF up to 5 MB);
          - text that names a private place or thing: LAN addresses, the test machines and their keys, user
            folders, the decomp repository and its tools (the symbol table, the bridge, its switches), the
            decomp's source paths, the user's save states.
@@ -33,10 +33,11 @@ GAME_TYPES = {
     ".elf", ".ico",
 }
 GAME_NAMES = {"slus_206.68", "sles_523.88", "system.cnf"}
-# Pictures: only the README's screenshots (docs/images/*.jpg); any other picture may be the game's art.
+# Pictures: only the README's screenshots (docs/images/*.jpg, and *.gif for what only movement shows); any other picture may be the game's art.
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tga", ".dds", ".webp", ".tif", ".tiff"}
 IMAGES_ALLOWED_IN = "docs/images/"
 MAX_BYTES = 1024 * 1024
+MAX_BYTES_GIF = 5 * 1024 * 1024  # the README's animated captures (check_no_game_data.py's own limit)
 # Files of ours or third parties' reviewed as publishable though over 1 MB.
 ALLOWED_LARGE = {
     "transformers/native_render/ext/smaa/AreaTex.h",          # SMAA's lookup table (MIT-style licence, LICENSE.txt)
@@ -90,10 +91,11 @@ def check_file(path: str, data: bytes) -> list[str]:
         findings.append(f"{path}: a private folder")
     if ext in GAME_TYPES or name in GAME_NAMES:
         findings.append(f"{path}: not publishable ({ext or name})")
-    if ext in IMAGE_TYPES and not (low.startswith(IMAGES_ALLOWED_IN) and ext == ".jpg"):
-        findings.append(f"{path}: a picture outside docs/images/*.jpg ({ext})")
-    if len(data) > MAX_BYTES and path not in ALLOWED_LARGE:
-        findings.append(f"{path}: {len(data) / 1048576:.1f} MB (over 1 MB)")
+    if ext in IMAGE_TYPES and not (low.startswith(IMAGES_ALLOWED_IN) and ext in (".jpg", ".gif")):
+        findings.append(f"{path}: a picture outside docs/images/*.jpg, *.gif ({ext})")
+    limit = MAX_BYTES_GIF if low.startswith(IMAGES_ALLOWED_IN) and ext == ".gif" else MAX_BYTES
+    if len(data) > limit and path not in ALLOWED_LARGE:
+        findings.append(f"{path}: {len(data) / 1048576:.1f} MB (over {limit // 1048576} MB)")
     if path in SELF or not is_text(data):
         return findings
     text = data.decode("utf-8", errors="replace")
