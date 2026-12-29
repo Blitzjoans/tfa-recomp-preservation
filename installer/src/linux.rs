@@ -17,6 +17,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// (Windows: lets an installer's permission prompt come forward. Nothing to do here.)
 pub fn allow_foreground() {}
 
+/// Whether this PC is set to Spanish: the window opens in it then (a button changes it).
+pub fn speaks_spanish() -> bool {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.is_empty()).is_some_and(|v| v.starts_with("es"))
+}
+
 /// (Windows: Shift held while starting = the setup's window. Linux has no such check without a window: the app menu's
 /// "Setup (updates, repair)" entry starts it with --setup instead.)
 pub fn shift_held() -> bool {
@@ -726,7 +731,7 @@ impl Job {
             self.exec("git", &["-C", &r, "pull", "--ff-only"], None, path_env, tx, STEP_DOWNLOAD, log)?;
             self.exec("git", &["-C", &r, "submodule", "update", "--init", "--recursive"], None, path_env, tx, STEP_DOWNLOAD, log)?;
         } else {
-            self.exec("git", &["clone", "--recursive", &self.repo_url, &r], None, path_env, tx, STEP_DOWNLOAD, log)
+            self.exec("git", &clone_args(self.branch.as_deref(), &self.repo_url, &r), None, path_env, tx, STEP_DOWNLOAD, log)
                 .map_err(|e| format!("{e}\n\nThe repository could not be downloaded from {} (no network? the address right?).", self.repo_url))?;
         }
         let _ = tx.send(Msg::Progress(0.06));

@@ -18,18 +18,20 @@ pub struct Tool {
     pub key: &'static str,
     pub name: &'static str,
     pub why: &'static str,
+    pub why_es: &'static str,
     pub download_mb: u32,
     pub disk_gb: f32,
     pub install_min: u32,
 }
 
 pub const TOOLS: [Tool; 3] = [
-    Tool { key: "git", name: "Git", why: "gets the game's build recipe and its updates", download_mb: 67, disk_gb: 0.4, install_min: 1 },
-    Tool { key: "python", name: "Python 3.12", why: "runs the build's tools and makes the HD textures", download_mb: 27, disk_gb: 0.2, install_min: 1 },
+    Tool { key: "git", name: "Git", why: "gets the game's build recipe and its updates", why_es: "Trae el código del programa y sus actualizaciones.", download_mb: 67, disk_gb: 0.4, install_min: 1 },
+    Tool { key: "python", name: "Python 3.12", why: "runs the build's tools and makes the HD textures", why_es: "Mueve las herramientas y crea las texturas HD.", download_mb: 27, disk_gb: 0.2, install_min: 1 },
     Tool {
         key: "vs",
         name: "Visual Studio 2022 Build Tools (C++)",
         why: "Microsoft's free compiler: the game is built on this PC from your disc, since no game code may be shared",
+        why_es: "El compilador gratuito de Microsoft: el juego se crea en este PC con tu disco, porque su código no se puede compartir.",
         download_mb: 1900,
         disk_gb: 6.1,
         install_min: 10,
@@ -77,6 +79,7 @@ fn download_text(mb: u32) -> String {
 /// The plan's lines, and the space (GB) and time (minutes, low and high) in all. hd: the HD preset's (GB, minutes), or
 /// None when they are left out. with_tools: list the programs (Windows; Linux says its own tools line).
 pub fn lines(found: &Found, hd: Option<(f32, u32)>, with_tools: bool) -> (Vec<Line>, f32, (u32, u32)) {
+    let es = crate::spanish();
     let mut out = Vec::new();
     let mut disk = PY_PARTS_GB + DISC_GB + BUILD_GB;
     let (mut lo, mut hi) = BUILD_MIN;
@@ -84,7 +87,9 @@ pub fn lines(found: &Found, hd: Option<(f32, u32)>, with_tools: bool) -> (Vec<Li
         for t in &TOOLS {
             let present = found.get(t.key) == Some(true);
             let state = match found.get(t.key) {
-                Some(true) => "already installed".to_string(),
+                Some(true) => crate::tr("already installed", "ya instalado").to_string(),
+                Some(false) if es => format!("se instala: {} de descarga, {:.1} GB", download_text(t.download_mb), t.disk_gb),
+                None if es => format!("{} de descarga, {:.1} GB, si falta", download_text(t.download_mb), t.disk_gb),
                 Some(false) => format!("to install: {} download, {:.1} GB", download_text(t.download_mb), t.disk_gb),
                 None => format!("{} download, {:.1} GB, if missing", download_text(t.download_mb), t.disk_gb),
             };
@@ -93,11 +98,16 @@ pub fn lines(found: &Found, hd: Option<(f32, u32)>, with_tools: bool) -> (Vec<Li
                 lo += t.install_min / 2;
                 hi += t.install_min;
             }
-            out.push(Line { text: format!("{}: {state}. It {}.", t.name, t.why), present, tool: true });
+            let text = if es { format!("{}: {state}. {}", t.name, t.why_es) } else { format!("{}: {state}. It {}.", t.name, t.why) };
+            out.push(Line { text, present, tool: true });
         }
     }
     out.push(Line {
-        text: format!("The game, built from your disc: {DISC_GB:.1} GB of disc files and {BUILD_GB:.1} GB of build, about {} to {} min.", BUILD_MIN.0, BUILD_MIN.1),
+        text: if es {
+            format!("El juego, creado con tu disco: {DISC_GB:.1} GB de archivos del disco y {BUILD_GB:.1} GB de compilación, entre {} y {} minutos.", BUILD_MIN.0, BUILD_MIN.1)
+        } else {
+            format!("The game, built from your disc: {DISC_GB:.1} GB of disc files and {BUILD_GB:.1} GB of build, about {} to {} min.", BUILD_MIN.0, BUILD_MIN.1)
+        },
         present: false,
         tool: false,
     });
@@ -106,15 +116,28 @@ pub fn lines(found: &Found, hd: Option<(f32, u32)>, with_tools: bool) -> (Vec<Li
             disk += gb;
             lo += min;
             hi += min * 2;
-            out.push(Line { text: format!("HD textures (optional): about {gb:.1} GB, about {min} min or more. You can play meanwhile."), present: false, tool: false });
+            let text = if es {
+                format!("Texturas HD (opcional): unos {gb:.1} GB, unos {min} minutos o más. Mientras tanto puedes jugar.")
+            } else {
+                format!("HD textures (optional): about {gb:.1} GB, about {min} min or more. You can play meanwhile.")
+            };
+            out.push(Line { text, present: false, tool: false });
         }
-        None => out.push(Line { text: "HD textures: left out (the game shows its original textures).".into(), present: false, tool: false }),
+        None => out.push(Line {
+            text: crate::tr("HD textures: left out (the game shows its original textures).", "Texturas HD: no (el juego usa las originales).").into(),
+            present: false,
+            tool: false,
+        }),
     }
     (out, disk, (lo, hi))
 }
 
 /// The totals line under the plan.
 pub fn total_text(disk: f32, minutes: (u32, u32)) -> String {
+    if crate::spanish() {
+        return format!("En total: unos {} GB libres y entre {} y {} minutos. No instala nada más; después se puede liberar casi todo lo que ocupa la compilación ({BUILD_GB:.1} GB).",
+                       disk.ceil() as u32, round5(minutes.0), round5(minutes.1).max(round5(minutes.0) + 5));
+    }
     format!("In all: about {} GB of free space, about {} to {} min. Nothing else is installed; afterwards most of the build's {BUILD_GB:.1} GB can be freed.",
             disk.ceil() as u32, round5(minutes.0), round5(minutes.1).max(round5(minutes.0) + 5))
 }

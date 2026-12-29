@@ -1290,6 +1290,16 @@ if ((Test-Path -LiteralPath $builtExe) -and $bakeDone) {
     Close-Stage
 }
 
+# --- The film converter (tools\film_to_pss) ---------------------------------------------------------
+# What puts a player's making of in the main menu, from the game's setup screen or from tools\add_extras.ps1. A few
+# seconds, when it is missing or its source is newer. The game is complete without it: a failure is only said.
+$filmExe = Join-Path $Root "out\film_to_pss\film_to_pss.exe"
+$filmFrom = Get-ChildItem -LiteralPath (Join-Path $Root "tools\film_to_pss") -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+if ($filmFrom -and (-not (Test-Path -LiteralPath $filmExe) -or (Get-Item -LiteralPath $filmExe).LastWriteTime -lt $filmFrom.LastWriteTime)) {
+    try { & (Join-Path $Root "tools\film_to_pss\build.ps1") | Out-Null; Write-Host "  The film converter: $filmExe" }
+    catch { Write-Host "  warning: the film converter was not built ($($_.Exception.Message)); a making of can only be added as a .PSS" -ForegroundColor Yellow }
+}
+
 # --- The install's folders (TODO 279, docs/INSTALL_LAYOUT_PLAN.md) ---------------------------------
 # In a player's install (tfa-setup.exe in the folder above): the launcher "Transformers Armada.exe" put beside the setup
 # program, and the player's things moved out of the checkout once (tools\move_layout.ps1: the backup first, saves

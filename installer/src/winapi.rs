@@ -66,6 +66,8 @@ unsafe extern "system" {
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
     fn IsProcessInJob(process: Handle, job: Handle, result: *mut i32) -> i32;
     fn QueryFullProcessImageNameW(process: Handle, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn GetUserDefaultUILanguage() -> u16;
+    fn GetUserDefaultLangID() -> u16;
     fn GetProcessTimes(process: Handle, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
 }
 
@@ -110,6 +112,12 @@ pub fn message_box(caption: &str, text: &str) {
     const MB_SETFOREGROUND: u32 = 0x0001_0000;
     let (text, caption) = (wide(text), wide(caption));
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_ICONWARNING | MB_SETFOREGROUND) };
+}
+
+/// Whether this PC is set to Spanish: the window opens in it then (a button changes it).
+pub fn speaks_spanish() -> bool {
+    const SPANISH: u16 = 0x0a; // (LANG_SPANISH, the low ten bits of a language's number)
+    unsafe { GetUserDefaultUILanguage() & 0x3ff == SPANISH || GetUserDefaultLangID() & 0x3ff == SPANISH }
 }
 
 pub fn shift_held() -> bool {

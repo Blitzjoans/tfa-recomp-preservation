@@ -11,8 +11,12 @@
 // own "Update now" (F1, About) starts this program as `--update --play --wait-pid <the game>` when it
 // is in the install folder (a successful setup puts a copy of itself there).
 //
-// The repository: the game's public one by default; a build made with TFA_REPO_URL set (the
-// environment, at `cargo build`) or a run with --repo <url> uses another. TFA_MODS=1 at build time
+// This edition (the preservation fork of kayliox's transformers-armada-recomp): its own repository and branch, a form
+// that comes filled in with what is beside this program (beside.rs), the making of and the printed manual put in the
+// game's main menu (tools\add_extras.ps1), and a window in Spanish too.
+//
+// The repository: this edition's by default, at REPO_BRANCH; a build made with TFA_REPO_URL (and TFA_REPO_BRANCH) set (the
+// environment, at `cargo build`) or a run with --repo <url> (and --branch <name>) uses another. TFA_MODS=1 at build time
 // (or --mods) adds the mods' parts: the prototype disc and the Mods step (a repository that holds
 // the game's folder as its port\ and builds mods on top: setup.ps1 there takes -PrototypeIso).
 // The install is <folder>\<the repository's name>, a clone of it.
@@ -29,6 +33,7 @@ mod launcher;
 #[cfg(windows)]
 mod frame_watch;
 mod plan; // (TODO 439: the plan before anything runs, the clean-up after)
+mod beside; // (the disc, the film and the manual the player put beside this program)
 mod compact; // (TODO 451: the game's own update in a small window in the F1 menu's look)
 #[cfg(not(windows))]
 use winapi::{desktop_shortcut_once, start_hd_maker};
@@ -42,8 +47,16 @@ use std::time::Instant;
 
 const REPO_URL: &str = match option_env!("TFA_REPO_URL") {
     Some(url) => url,
-    None => "https://github.com/kayliox/transformers-armada-recomp",
+    None => "https://github.com/Blitzjoans/tfa-recomp-preservation",
 };
+/// The branch an install follows: the one named at build time; this edition's own; the repository's first one for another repository.
+const REPO_BRANCH: Option<&str> = match (option_env!("TFA_REPO_BRANCH"), option_env!("TFA_REPO_URL")) {
+    (Some(branch), _) => Some(branch),
+    (None, None) => Some("modos-ps2-pc"),
+    (None, Some(_)) => None,
+};
+/// This edition's number ("0.20"): VERSION is the number of the port it comes from.
+const EDITION: &str = include_str!("../../EDITION");
 const MODS: bool = option_env!("TFA_MODS").is_some();
 const USA_ISO_SIZE: u64 = 2_900_951_040; // Transformers (USA), SLUS-20668
 const PAL_ISO_SIZE: u64 = 4_546_691_072; // Transformers (Europe), SLES-52388: experimental, maintained by a contributor
@@ -59,10 +72,27 @@ const UPDATE_SCRIPT: &str = "update.ps1";
 #[cfg(not(windows))]
 const UPDATE_SCRIPT: &str = "update.sh";
 /// What the last screen says starts the game.
-#[cfg(windows)]
-const PLAY_WITH: &str = "Start the game with Play.bat in the install folder";
-#[cfg(not(windows))]
-const PLAY_WITH: &str = "Start the game from Steam or the app menu, or with \"Transformers Armada\" in the install folder";
+fn play_with() -> &'static str {
+    if cfg!(windows) {
+        tr("Start the game with \"Transformers Armada\" on your desktop or in the Start menu",
+           "Abre el juego con «Transformers Armada», en el escritorio o en el menú Inicio")
+    } else {
+        tr("Start the game from Steam or the app menu, or with \"Transformers Armada\" in the install folder",
+           "Abre el juego desde Steam, el menú de aplicaciones o «Transformers Armada» en la carpeta de instalación")
+    }
+}
+
+/// The window's language: English, or Spanish (Windows' own, or the button at the top of the form). The lines of the
+/// scripts underneath stay in English.
+static SPANISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn spanish() -> bool {
+    SPANISH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn tr(en: &'static str, es: &'static str) -> &'static str {
+    if spanish() { es } else { en }
+}
 
 const ACCENT: Color32 = Color32::from_rgb(0xF0, 0x8A, 0x24);
 const GOOD: Color32 = Color32::from_rgb(0x4C, 0xC3, 0x6A);
@@ -122,6 +152,13 @@ struct Check {
 
 struct App {
     repo_url: String, // the repository the install is a clone of
+    branch: Option<String>, // its branch (None: the repository's first one)
+    film: String,     // the making of, a film of the player's ("" none), and whether it is wanted
+    film_on: bool,
+    manual: String,   // the printed manual, a PDF or a folder of pictures, the same
+    manual_on: bool,
+    beside_seen: Vec<PathBuf>, // what was found beside the program already: a field emptied by the player stays empty
+    beside_at: Option<Instant>,
     mods: bool,       // the mods' parts shown (the prototype disc, the Mods step)
     retail: String,
     prototype: String,
@@ -186,16 +223,23 @@ impl App {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
         Self {
             repo_url: REPO_URL.to_string(),
+            branch: REPO_BRANCH.map(str::to_string),
+            film: String::new(),
+            film_on: true,
+            manual: String::new(),
+            manual_on: true,
+            beside_seen: Vec::new(),
+            beside_at: None,
             mods: MODS,
             retail: String::new(),
             prototype: String::new(),
             #[cfg(windows)]
-            folder: format!("{home}\\Games\\TFA"), // (short: Windows' path limit, see exec)
+            folder: format!("{home}\\Games\\TransformersArmada"), // (short: Windows' path limit, see exec; not the original's Games\TFA)
             #[cfg(not(windows))]
-            folder: format!("{home}/Games/TFA"), // (the same place as on Windows)
+            folder: format!("{home}/Games/TransformersArmada"), // (the same place as on Windows)
             #[cfg(not(windows))]
             tools_note: winapi::tools_note(),
-            hd: true,
+            hd: false, // (they take long, and the game makes them too: F1 > Graphics)
             hd_quality: HdQuality::Balanced,
             hd_saved: None,
             hd_set_gb: None,
@@ -302,8 +346,32 @@ impl App {
         checkout_in(Path::new(&self.folder), &self.repo_url)
     }
 
-    /// --repo / --mods after new(): the steps follow.
-    fn set_flavour(&mut self, repo_url: Option<String>, mods: bool) {
+    /// What is beside this program goes into the fields that are empty; asked again every two seconds, so a file put there
+    /// while the form is open counts too.
+    fn look_beside(&mut self) {
+        if self.beside_at.is_some_and(|t| t.elapsed().as_secs() < 2) {
+            return;
+        }
+        self.beside_at = Some(Instant::now());
+        if !self.retail.is_empty() && !self.film.is_empty() && !self.manual.is_empty() {
+            return;
+        }
+        let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
+        let found = beside::look(&dir);
+        for (field, file) in [(&mut self.retail, found.disc), (&mut self.film, found.film), (&mut self.manual, found.manual)] {
+            let Some(file) = file else { continue };
+            if field.is_empty() && !self.beside_seen.contains(&file) {
+                *field = file.to_string_lossy().to_string();
+                self.beside_seen.push(file);
+            }
+        }
+    }
+
+    /// --repo / --branch / --mods after new(): the steps follow.
+    fn set_flavour(&mut self, repo_url: Option<String>, branch: Option<String>, mods: bool) {
+        if repo_url.is_some() || branch.is_some() {
+            self.branch = branch; // (another repository: its first branch, unless one is named)
+        }
         if let Some(url) = repo_url {
             self.repo_url = url;
         }
@@ -337,10 +405,10 @@ impl App {
         for (i, s) in self.steps.iter_mut().enumerate() {
             s.status = Status::Pending;
             s.detail = match i {
-                STEP_TOOLS => "already there".into(),
-                STEP_DOWNLOAD => "the new changes, from GitHub".into(),
-                STEP_GAME => "rebuilt when the changes need it".into(),
-                STEP_HD => "updated when the changes need it".into(),
+                STEP_TOOLS => tr("already there", "ya están").into(),
+                STEP_DOWNLOAD => tr("the new changes, from GitHub", "los cambios nuevos, desde GitHub").into(),
+                STEP_GAME => tr("rebuilt when the changes need it", "se vuelve a compilar si los cambios lo piden").into(),
+                STEP_HD => tr("updated when the changes need it", "se actualizan si los cambios lo piden").into(),
                 _ => "rebuilt when the changes need it (your on / off choices are kept)".into(),
             };
         }
@@ -358,13 +426,18 @@ impl App {
         self.hd_playable = false;
         if !self.hd && !self.update {
             self.steps[STEP_HD].status = Status::Skipped;
-            self.steps[STEP_HD].detail = "skipped: the game shows its original textures".into();
+            self.steps[STEP_HD].detail = tr("left out: the game shows its original textures (F1 > Graphics makes them later)",
+                                            "sin ellas: el juego usa las originales (se pueden crear luego en F1 > Gráficos)").into();
         }
         if self.mods && self.prototype.is_empty() && !self.update {
             self.steps[STEP_MODS].detail = "without the prototype disc: no jet bike".into();
         }
+        let wanted = |on: bool, file: &str| (on && !file.is_empty()).then(|| file.to_string());
         let job = Job {
             repo_url: self.repo_url.clone(),
+            branch: self.branch.clone(),
+            film: wanted(self.film_on, &self.film),
+            manual: wanted(self.manual_on, &self.manual),
             mods: self.mods,
             retail: self.retail.clone(),
             prototype: self.prototype.clone(),
@@ -567,12 +640,14 @@ impl App {
 fn make_steps(mods: bool) -> Vec<Step> {
     let mut steps = vec![
         #[cfg(windows)]
-        ("Tools", "Git, Python and the Visual Studio C++ tools"),
+        (tr("Tools", "Herramientas"), tr("Git, Python and the Visual Studio C++ tools", "Git, Python y las de C++ de Visual Studio")),
         #[cfg(not(windows))]
-        ("Tools", "Git and the build tools (in a container of their own on SteamOS and Bazzite)"),
-        ("Download", "the game's code, from GitHub"),
-        ("Disc and game", "your disc checked, the game compiled (15-25 minutes)"),
-        ("HD textures", "every texture upscaled on your graphics card"),
+        (tr("Tools", "Herramientas"), tr("Git and the build tools (in a container of their own on SteamOS and Bazzite)",
+                                         "Git y las de compilar (en un contenedor propio en SteamOS y Bazzite)")),
+        (tr("Download", "Descarga"), tr("the program's code, from GitHub", "el código del programa, desde GitHub")),
+        (tr("Disc and game", "Disco y juego"), tr("your disc checked, the game compiled (15-25 minutes), your video and manual added",
+                                                  "se comprueba tu disco, se compila el juego (15-25 minutos) y se añaden tu vídeo y tu manual")),
+        (tr("HD textures", "Texturas HD"), tr("every texture upscaled on your graphics card", "cada textura ampliada en tu tarjeta gráfica")),
     ];
     if mods {
         steps.push(("Mods", "the jet bike and the other mods, from your discs"));
@@ -659,8 +734,21 @@ impl NoWindow for Command {
 // ------------------------------------------------------------------------------------------------
 // The work, on its own thread.
 
+/// `git clone` of a repository, at a branch of its own when one is named.
+fn clone_args<'a>(branch: Option<&'a str>, url: &'a str, to: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["clone", "--recursive"];
+    if let Some(b) = branch {
+        args.extend(["--branch", b]);
+    }
+    args.extend([url, to]);
+    args
+}
+
 struct Job {
     repo_url: String,
+    branch: Option<String>,
+    film: Option<String>,   // the player's making of and manual, for setup.ps1 (tools\add_extras.ps1)
+    manual: Option<String>,
     mods: bool,
     retail: String,
     prototype: String,
@@ -819,7 +907,7 @@ impl Job {
             self.exec("git", &["-C", &r, "submodule", "update", "--init", "--recursive"], None, &path_env, tx, STEP_DOWNLOAD, &log)?;
         } else {
             let r = repo.to_string_lossy().to_string();
-            self.exec("git", &["clone", "--recursive", &self.repo_url, &r], None, &path_env, tx, STEP_DOWNLOAD, &log)
+            self.exec("git", &clone_args(self.branch.as_deref(), &self.repo_url, &r), None, &path_env, tx, STEP_DOWNLOAD, &log)
                 .map_err(|e| format!("{e}\n\nThe repository could not be downloaded from {} (no network? the address right?).", self.repo_url))?;
         }
         let _ = tx.send(Msg::Progress(0.06));
@@ -830,6 +918,12 @@ impl Job {
             "-Iso".into(), self.retail.clone(), "-InstallPrerequisites".into()];
         if self.mods && !self.prototype.is_empty() {
             args.extend(["-PrototypeIso".into(), self.prototype.clone()]);
+        }
+        if let Some(f) = &self.film {
+            args.extend(["-MakingOf".into(), f.clone()]);
+        }
+        if let Some(f) = &self.manual {
+            args.extend(["-Manual".into(), f.clone()]);
         }
         if !self.hd {
             args.push("-SkipHdTextures".into());
@@ -1173,6 +1267,9 @@ fn classify(title: &str, current: usize) -> (usize, Option<f32>) {
     if t.starts_with("building the game") || t.starts_with("fetching the ps2recomp") {
         return (STEP_GAME, Some(0.10));
     }
+    if t.starts_with("adding the making of") {
+        return (STEP_GAME, Some(0.61));
+    }
     if t.starts_with("making the hd textures") {
         return (STEP_HD, Some(0.62));
     }
@@ -1442,15 +1539,15 @@ fn suggest_fast(name: &str, vram: u64) -> bool {
 /// Where the install finished last, so a setup started from somewhere else (a launcher's own copy, Quiver) finds it.
 #[cfg(windows)]
 fn remembered_folder_file() -> Option<PathBuf> {
-    std::env::var("LOCALAPPDATA").ok().map(|v| Path::new(&v).join("TransformersArmadaSetup").join("install_folder.txt"))
+    std::env::var("LOCALAPPDATA").ok().map(|v| Path::new(&v).join("TransformersPreservationSetup").join("install_folder.txt"))
 }
 
-/// (Linux: the same file under the user's data folder, ~/.local/share/TransformersArmadaSetup)
+/// (Linux: the same file under the user's data folder, ~/.local/share/TransformersPreservationSetup)
 #[cfg(not(windows))]
 fn remembered_folder_file() -> Option<PathBuf> {
     let data = std::env::var("XDG_DATA_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from)
         .or_else(|| std::env::var("HOME").ok().map(|h| Path::new(&h).join(".local").join("share")))?;
-    Some(data.join("TransformersArmadaSetup").join("install_folder.txt"))
+    Some(data.join("TransformersPreservationSetup").join("install_folder.txt"))
 }
 
 fn remember_folder(folder: &Path) {
@@ -1469,8 +1566,9 @@ fn remembered_folder() -> Option<String> {
 }
 
 /// A "Transformers Armada" shortcut on the desktop, made once after the first finished install (deleted by the
-/// player, it stays deleted). It starts the setup's copy in the install folder, which starts the game when the
-/// install is finished and carries on the setup when it is not; its icon is the game's own.
+/// player, it stays deleted). It starts "Transformers Armada.exe" in the install folder (the setup's copy there when it is
+/// missing), which starts the game when the install is finished and the setup when it is not; its icon is the game's own.
+/// A shortcut of that name to another install (the original project's) is left alone: this one is "(2)" then.
 #[cfg(windows)]
 fn desktop_shortcut_once(folder: &Path, repo: &Path) {
     grant_player(folder);
@@ -1509,11 +1607,11 @@ fn shortcut_once(folder: &Path, repo: &Path, place: &str, flag_name: &str) {
     // (TODO 290) A setup run as administrator: the shortcut where every user of the PC sees it (the Public desktop,
     // the all-users Start menu) - run elevated by another account's password, "the user's own" desktop is that
     // account's, not the player's, and the player found no shortcut.
-    let script = "$p=$env:TFA_PLACE; if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $p=@{Desktop='CommonDesktopDirectory'; Programs='CommonPrograms'}[$p] }; $d=[Environment]::GetFolderPath($p); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Transformers Armada.lnk'));                   $s.TargetPath=$env:TFA_TARGET; $s.WorkingDirectory=$env:TFA_DIR; $s.IconLocation=$env:TFA_ICON+',0';                   $s.Description='Transformers Armada (PC)'; $s.Save()";
+    let script = "$p=$env:TFA_PLACE; if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $p=@{Desktop='CommonDesktopDirectory'; Programs='CommonPrograms'}[$p] }; $d=[Environment]::GetFolderPath($p); $w=New-Object -ComObject WScript.Shell; $l=Join-Path $d 'Transformers Armada.lnk'; if ((Test-Path -LiteralPath $l) -and $w.CreateShortcut($l).WorkingDirectory -ne $env:TFA_DIR) { $l=Join-Path $d 'Transformers Armada (2).lnk' }; $s=$w.CreateShortcut($l);                   $s.TargetPath=$env:TFA_TARGET; $s.WorkingDirectory=$env:TFA_DIR; $s.IconLocation=$env:TFA_ICON+',0';                   $s.Description='Transformers Armada (PC)'; $s.Save()";
     let ok = Command::new(program("powershell"))
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("TFA_PLACE", place)
-        .env("TFA_TARGET", folder.join("tfa-setup.exe"))
+        .env("TFA_TARGET", ["Transformers Armada.exe", SETUP_EXE].map(|n| folder.join(n)).into_iter().find(|p| p.is_file()).unwrap_or_else(|| folder.join(SETUP_EXE)))
         .env("TFA_DIR", folder)
         .env("TFA_ICON", game_exe(repo))
         .env_remove("PSModulePath")
@@ -1614,6 +1712,14 @@ fn version_at(repo: &Path, commit: &str) -> Option<String> {
     let v = git_out(repo, &["show", &format!("{commit}:{prefix}VERSION")]).ok()?;
     let v = v.trim();
     is_version_name(v).then(|| v.to_string())
+}
+
+/// "0.20": this edition's own number in a commit's EDITION file, None without one.
+fn edition_at(repo: &Path, commit: &str) -> Option<String> {
+    let v = git_out(repo, &["show", &format!("{commit}:EDITION")]).ok()?;
+    let v = v.trim();
+    let parts: Vec<&str> = v.split('.').collect();
+    (parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))).then(|| v.to_string())
 }
 
 /// The version bump's own commit ("version 0.1.3", sync_home.ps1): bookkeeping, not a change.
@@ -1791,7 +1897,7 @@ fn check_updates(repo: &Path) -> Check {
         return c;
     };
     c.current = built.chars().take(7).collect();
-    c.current_name = version_at(repo, &built).unwrap_or_default();
+    c.current_name = edition_at(repo, &built).or_else(|| version_at(repo, &built)).unwrap_or_default();
     c.date = git_out(repo, &["log", "-1", "--format=%cs", &built]).unwrap_or_default();
     let branch = match git_out(repo, &["rev-parse", "--abbrev-ref", "HEAD"]) {
         Ok(b) if !b.is_empty() && b != "HEAD" => b,
@@ -1813,7 +1919,7 @@ fn check_updates(repo: &Path) -> Check {
         }
     };
     c.latest = latest.chars().take(7).collect();
-    c.latest_name = version_at(repo, &latest).unwrap_or_default();
+    c.latest_name = edition_at(repo, &latest).or_else(|| version_at(repo, &latest)).unwrap_or_default();
     if latest == built || git_out(repo, &["merge-base", "--is-ancestor", &latest, &built]).is_ok() {
         return c;
     }
@@ -2430,11 +2536,42 @@ fn file_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick
     ui.label(RichText::new(label).strong());
     ui.horizontal(|ui| {
         ui.add_sized([ui.available_width() - 90.0, 28.0], egui::TextEdit::singleline(value).hint_text(hint));
-        if ui.add_sized([80.0, 28.0], egui::Button::new("Browse…")).clicked() {
+        if ui.add_sized([80.0, 28.0], egui::Button::new(tr("Browse…", "Elegir…"))).clicked() {
             pick(value);
         }
     });
     ui.add_space(10.0);
+}
+
+/// One of the main menu's extras: a tick, a button to choose the file, and the file's name.
+fn extra_row(ui: &mut egui::Ui, label: &str, on: &mut bool, file: &mut String, pick: impl FnOnce() -> Option<PathBuf>) {
+    let there = !file.is_empty();
+    ui.horizontal(|ui| {
+        let mut ticked = *on && there;
+        if ui.add_enabled(there, egui::Checkbox::new(&mut ticked, label)).changed() {
+            *on = ticked;
+        }
+        if ui.button(tr("Choose…", "Elegir…")).clicked() {
+            if let Some(f) = pick() {
+                *file = f.to_string_lossy().to_string();
+                *on = true;
+            }
+        }
+        let name = Path::new(file.as_str()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let (text, colour) = if there { (name, GOOD) } else { (tr("optional: none beside this program", "opcional: no hay ninguno junto a este programa").to_string(), DIM) };
+        ui.add(egui::Label::new(RichText::new(text).color(colour).small()).truncate());
+    });
+}
+
+/// A film, or a PDF, chosen by hand.
+fn pick_kind(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
+    #[cfg(windows)]
+    return rfd::FileDialog::new().set_title(title).add_filter(kind, extensions).pick_file();
+    #[cfg(not(windows))]
+    {
+        let _ = (kind, extensions);
+        winapi::pick_file(title)
+    }
 }
 
 impl eframe::App for App {
@@ -2521,13 +2658,14 @@ impl App {
     }
 
     fn installed_view(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Transformers Armada - PC version").size(26.0).color(Color32::WHITE));
+        ui.label(RichText::new("Transformers Armada").size(26.0).color(Color32::WHITE));
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("Installed in {}", self.folder)).color(DIM));
+        ui.label(RichText::new(format!("{} {}", tr("Installed in", "Instalado en"), self.folder)).color(DIM));
         let unfinished = Path::new(&self.folder).join(UNFINISHED_MARK).exists();
         if unfinished {
             ui.add_space(8.0);
-            ui.label(RichText::new("The setup did not finish last time. Press \"Finish the setup\" to carry on: finished steps are kept.")
+            ui.label(RichText::new(tr("The setup did not finish last time. Press \"Finish the setup\" to carry on: finished steps are kept.",
+                                      "La instalación no terminó la última vez. Pulsa «Terminar de instalar» para seguir: lo que ya está hecho se conserva."))
                 .color(Color32::from_rgb(240, 180, 0)));
             // (TODO 310) where it stopped, from the steps' own record (it survives the PC going off)
             if let Some(last) = last_step(Path::new(&self.folder)) {
@@ -2538,7 +2676,7 @@ impl App {
         let c = self.check.clone();
         if !c.current.is_empty() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Your version: {}", c.current_text())).size(15.0).color(Color32::WHITE));
+                ui.label(RichText::new(format!("{} {}", tr("Your version:", "Tu versión:"), c.current_text())).size(15.0).color(Color32::WHITE));
                 if !c.current_name.is_empty() {
                     // (the commit's code, small: for support)
                     ui.label(RichText::new(&c.current).color(DIM).small());
@@ -2550,7 +2688,7 @@ impl App {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
                 ticking_spinner(ui, rect, ACCENT);
-                ui.label(RichText::new("Checking for updates...").color(DIM));
+                ui.label(RichText::new(tr("Checking for updates...", "Buscando actualizaciones...")).color(DIM));
             });
         } else if !c.error.is_empty() {
             ui.label(RichText::new(format!("Could not check for updates: {}", c.error)).color(BAD));
@@ -2584,7 +2722,7 @@ impl App {
                 self.start_game_checkbox(ui);
             }
         } else if c.done {
-            ui.label(RichText::new("Up to date.").size(17.0).color(GOOD));
+            ui.label(RichText::new(tr("Up to date.", "Al día.")).size(17.0).color(GOOD));
         }
         // (PR #20) The HD textures preset, for an install that has a set: saved with the update (whose HD step shrinks
         // or makes what it needs), or applied at once in the maker's own window when there is no update.
@@ -2629,7 +2767,7 @@ impl App {
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
             ui.horizontal(|ui| {
-                if c.available && self.check_rx.is_none() && ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new("Update").size(16.0)).fill(ACCENT)).clicked() {
+                if c.available && self.check_rx.is_none() && ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new(tr("Update", "Actualizar")).size(16.0)).fill(ACCENT)).clicked() {
                     // (the update's HD step reads it; an update that does not touch the HD tools runs it for a new preset)
                     if has_set && self.hd_saved != Some(self.hd_quality) {
                         if let Err(e) = self.save_hd_quality() {
@@ -2638,18 +2776,19 @@ impl App {
                     }
                     self.start_update();
                 }
-                if ui.add_sized([150.0, 40.0], egui::Button::new("Play")).clicked() {
+                if ui.add_sized([150.0, 40.0], egui::Button::new(tr("Play", "Jugar"))).clicked() {
                     play(&self.repo());
                 }
-                if ui.add_enabled(self.check_rx.is_none(), egui::Button::new("Check again").min_size(Vec2::new(150.0, 40.0))).clicked() {
+                if ui.add_enabled(self.check_rx.is_none(), egui::Button::new(tr("Check again", "Buscar otra vez")).min_size(Vec2::new(150.0, 40.0))).clicked() {
                     self.start_check();
                 }
                 let again = if unfinished {
-                    egui::Button::new(RichText::new("Finish the setup").size(16.0)).fill(ACCENT)
+                    egui::Button::new(RichText::new(tr("Finish the setup", "Terminar de instalar")).size(16.0)).fill(ACCENT)
                 } else {
-                    egui::Button::new("Set up again...")
+                    egui::Button::new(tr("Set up again...", "Instalar otra vez..."))
                 };
-                if ui.add_sized([150.0, 40.0], again).on_hover_text("The setup form: other discs, the HD textures").clicked() {
+                if ui.add_sized([150.0, 40.0], again).on_hover_text(tr("The setup form: the disc, your video and manual, the HD textures",
+                                                                       "El formulario: el disco, tu vídeo y tu manual, las texturas HD")).clicked() {
                     self.phase = Phase::Form;
                 }
             });
@@ -2657,17 +2796,46 @@ impl App {
     }
 
     fn form(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Transformers Armada - PC version").size(26.0).color(Color32::WHITE));
+        self.look_beside();
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2)); // (a file put beside the program meanwhile)
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Transformers Armada").size(26.0).color(Color32::WHITE));
+            ui.label(RichText::new(EDITION.trim()).size(15.0).color(DIM));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tr("Español", "English")).clicked() {
+                    SPANISH.store(!spanish(), std::sync::atomic::Ordering::Relaxed);
+                    self.steps = make_steps(self.mods);
+                }
+            });
+        });
         ui.add_space(4.0);
-        ui.label(RichText::new("Built on your PC from your own disc: nothing of the game is downloaded.").color(DIM));
-        ui.add_space(20.0);
+        ui.label(RichText::new(tr("Built on your PC from your own disc: nothing of the game is downloaded. What is beside this program is found by itself.",
+                                  "Se crea en tu PC con tu propio disco: del juego no se descarga nada. Lo que dejes junto a este programa se encuentra solo."))
+            .color(DIM));
+        ui.add_space(14.0);
+        // (all of it but the Install button scrolls: a small screen shows the button too)
+        let height = (ui.available_height() - 56.0).max(200.0);
+        let ready = egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| self.form_fields(ui)).inner;
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
+            if ui.add_enabled_ui(ready, |ui| ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new(tr("Install", "Instalar")).size(16.0)).fill(ACCENT))).inner.clicked() {
+                self.start();
+            }
+        });
+    }
 
-        file_row(ui, "Transformers disc image", &mut self.retail, "USA SLUS-20668 or Europe SLES-52388, .iso", |v| pick_iso(v, "Transformers disc image"));
+    /// The form's fields; whether they are enough to install.
+    fn form_fields(&mut self, ui: &mut egui::Ui) -> bool {
+        file_row(ui, tr("Your disc's image (.iso)", "La imagen de tu disco (.iso)"), &mut self.retail,
+                 tr("Europe SLES-52388 or USA SLUS-20668", "Europa SLES-52388 o EE. UU. SLUS-20668"),
+                 |v| pick_iso(v, tr("Your disc's image", "La imagen de tu disco")));
         let retail_note = match std::fs::metadata(&self.retail) {
-            Ok(m) if m.len() == USA_ISO_SIZE => Some(("the USA release (its checksum is checked by the setup)", GOOD)),
-            Ok(m) if m.len() == PAL_ISO_SIZE => Some(("the European release (SLES-52388): experimental, the game is made for the USA disc", GOOD)),
-            Ok(_) => Some(("not the size of the USA release (SLUS-20668) or the European one (SLES-52388): only those discs work", BAD)),
-            Err(_) if !self.retail.is_empty() => Some(("file not found", BAD)),
+            Ok(m) if m.len() == PAL_ISO_SIZE => Some((tr("the European disc (SLES-52388): the one this edition is made with",
+                                                         "el disco europeo (SLES-52388): con el que se ha hecho esta edición"), GOOD)),
+            Ok(m) if m.len() == USA_ISO_SIZE => Some((tr("the American disc (SLUS-20668): it should work, nobody has tried it with this edition",
+                                                         "el disco americano (SLUS-20668): debería funcionar, nadie lo ha probado con esta edición"), GOOD)),
+            Ok(_) => Some((tr("not the size of the European disc (SLES-52388) or the American one (SLUS-20668): only those work",
+                              "no tiene el tamaño del disco europeo (SLES-52388) ni del americano (SLUS-20668): solo valen esos"), BAD)),
+            Err(_) if !self.retail.is_empty() => Some((tr("file not found", "no se encuentra el archivo"), BAD)),
             Err(_) => None,
         };
         if let Some((t, c)) = retail_note {
@@ -2690,16 +2858,24 @@ impl App {
                 }
             });
         }
+        #[cfg(windows)]
+        {
+            ui.label(RichText::new(tr("In the game's main menu", "En el menú principal del juego")).strong());
+            extra_row(ui, tr("Making of (your video)", "Cómo se hizo (tu vídeo)"), &mut self.film_on, &mut self.film,
+                      || pick_kind(tr("Making of", "Cómo se hizo"), tr("Video", "Vídeo"), &beside::FILMS));
+            extra_row(ui, tr("Printed manual (PDF)", "Manual impreso (PDF)"), &mut self.manual_on, &mut self.manual,
+                      || pick_kind(tr("Printed manual", "Manual impreso"), "PDF", &["pdf"]));
+        }
         ui.add_space(10.0);
-        file_row(ui, "Install folder", &mut self.folder, "", |v| {
-            if let Some(f) = pick_folder("Install folder") {
+        file_row(ui, tr("Install folder", "Carpeta de instalación"), &mut self.folder, "", |v| {
+            if let Some(f) = pick_folder(tr("Install folder", "Carpeta de instalación")) {
                 *v = f.to_string_lossy().to_string();
             }
         });
         if self.installed() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("The game is installed in this folder.").color(GOOD));
-                if ui.button("Its version and updates").clicked() {
+                ui.label(RichText::new(tr("The game is installed in this folder.", "El juego está instalado en esta carpeta.")).color(GOOD));
+                if ui.button(tr("Its version and updates", "Su versión y actualizaciones")).clicked() {
                     self.phase = Phase::Installed;
                     self.start_check();
                 }
@@ -2707,15 +2883,17 @@ impl App {
             ui.add_space(6.0);
         }
         if self.low_end {
-            ui.add_enabled(false, egui::Checkbox::new(&mut self.hd, "HD textures"));
-            ui.label(RichText::new("Your graphics are built-in, so HD textures are off to keep the game smooth.").color(DIM).small());
+            ui.add_enabled(false, egui::Checkbox::new(&mut self.hd, tr("HD textures", "Texturas HD")));
+            ui.label(RichText::new(tr("Your graphics are built-in, so HD textures are off to keep the game smooth.",
+                                      "Tu gráfica es integrada: sin texturas HD, para que el juego vaya fluido.")).color(DIM).small());
         } else {
-            ui.checkbox(&mut self.hd, "HD textures (recommended; made on your graphics card, you can play meanwhile)");
+            ui.checkbox(&mut self.hd, tr("HD textures (made on your graphics card: from ten minutes to an hour or more; also later, in the game)",
+                                         "Texturas HD (se crean en tu gráfica: de diez minutos a una hora o más; también luego, desde el juego)"));
         }
         if self.hd {
             ui.horizontal(|ui| {
                 ui.add_space(24.0);
-                ui.label("Texture preset");
+                ui.label(tr("Texture preset", "Calidad"));
                 let gpu = self.gpu.as_ref();
                 let text = |q: HdQuality| format!("{}  ({})", q.label(), q.estimate(gpu));
                 egui::ComboBox::from_id_salt("hd_quality")
@@ -2738,24 +2916,20 @@ impl App {
             }
             ui.horizontal(|ui| {
                 ui.add_space(24.0);
-                ui.checkbox(&mut self.hd_while_playing, "Keep making HD textures while I play").on_hover_text(
+                ui.checkbox(&mut self.hd_while_playing, tr("Keep making HD textures while I play", "Seguir creándolas mientras juego")).on_hover_text(
                     "Off: they wait while the game runs and carry on when you close it. On: they carry on, and the game runs a little slower meanwhile.");
             });
         }
         // (TODO 310) Not only the HD textures: the build too (a player's PC reset with 8 BIOS beeps near the end of the last bar)
-        ui.checkbox(&mut self.hd_gentle, "Go easy on my PC (slower)").on_hover_text(
-            "For a PC that restarts, freezes or overheats while it is set up or updated: the build uses half the processor at a lower priority, and the HD textures are made in short bursts with rests, never at full power for minutes. Takes about twice as long.");
+        ui.checkbox(&mut self.hd_gentle, tr("Go easy on my PC (slower)", "No forzar mi PC (más lento)")).on_hover_text(
+            tr("For a PC that restarts, freezes or overheats while it is set up or updated: the build uses half the processor at a lower priority, and the HD textures are made in short bursts with rests, never at full power for minutes. Takes about twice as long.",
+               "Para un PC que se reinicia, se cuelga o se calienta al instalar: usa medio procesador con menos prioridad y crea las texturas HD con descansos. Tarda más o menos el doble."));
         #[cfg(not(windows))]
         winapi::steam_checkbox(ui);
         ui.add_space(6.0);
         self.plan_view(ui);
 
-        let ready = matches!(retail_note, Some((_, c)) if c == GOOD) && !self.folder.trim().is_empty();
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-            if ui.add_enabled_ui(ready, |ui| ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new("Install").size(16.0)).fill(ACCENT))).inner.clicked() {
-                self.start();
-            }
-        });
+        matches!(retail_note, Some((_, c)) if c == GOOD) && !self.folder.trim().is_empty()
     }
 
     /// (TODO 439) The plan, before anything runs: each program, why, its size, already installed or not; the game, the HD
@@ -2763,9 +2937,10 @@ impl App {
     fn plan_view(&mut self, ui: &mut egui::Ui) {
         let hd = (self.hd && !self.low_end).then(|| (self.hd_quality.gigabytes(), self.hd_quality.minutes(self.gpu.as_ref())));
         let (lines, disk, minutes) = plan::lines(&self.found, hd, cfg!(windows));
-        ui.label(RichText::new("What the setup does").strong());
+        ui.label(RichText::new(tr("What the setup does", "Qué hace el instalador")).strong());
         #[cfg(windows)]
-        ui.label(RichText::new("It installs only these three programs, and only the missing ones (with winget; Windows may ask for permission):").color(DIM).small());
+        ui.label(RichText::new(tr("It installs only these three programs, and only the missing ones (with winget; Windows may ask for permission):",
+                                  "Instala solo estos tres programas, y solo los que falten (con winget; Windows puede pedir permiso):")).color(DIM).small());
         #[cfg(not(windows))]
         ui.label(RichText::new(&self.tools_note).color(DIM).small());
         // (the lines at the normal size, wrapped inside their indent: the screen a player reads before installing)
@@ -2775,6 +2950,9 @@ impl App {
             });
         }
         ui.label(RichText::new(plan::total_text(disk, minutes)));
+        #[cfg(windows)]
+        ui.label(RichText::new(tr("At the end: \"Transformers Armada\", with its icon, on your desktop and in the Start menu.",
+                                  "Al terminar: «Transformers Armada», con su icono, en el escritorio y en el menú Inicio.")));
     }
 
     /// (TODO 439) The build's leftovers and the two ways to free them; nothing is deleted unless a button is pressed.
@@ -2833,20 +3011,26 @@ impl App {
     }
 
     fn progress_view(&mut self, ui: &mut egui::Ui) {
-        let (updated, ready, ready_mods) = (format!("{PLAY_WITH} (or Play below)."), format!("{PLAY_WITH}. F5 = settings."),
-                                            format!("{PLAY_WITH}. F5 = settings, F1 = mods and cheats."));
+        let with = play_with();
+        let (updated, ready, ready_mods) = (format!("{with}."), format!("{with}. {}", tr("F1 = settings.", "F1 = ajustes.")),
+                                            format!("{with}. F5 = settings, F1 = mods and cheats."));
         let (title, sub) = match (&self.phase, self.update) {
-            (Phase::Done(true), true) if self.play_started && self.play => ("Updated", "The game is starting again, where you were."),
-            (Phase::Done(true), true) if self.play_started => ("Updated", "The game is starting."),
-            (Phase::Done(true), true) => ("Update done", updated.as_str()),
-            (Phase::Done(false), true) if self.play_started => ("The update stopped", "The game starts again as it was; try the update later (the log says why)."),
-            (Phase::Done(false), true) => ("The update stopped", "Try again: finished steps are kept."),
-            (Phase::Done(true), false) if self.mods => ("Ready to play", ready_mods.as_str()),
-            (Phase::Done(true), false) => ("Ready to play", ready.as_str()),
-            (Phase::Done(false), false) => ("Setup stopped", "Run the setup again to carry on: finished steps are kept."),
+            (Phase::Done(true), true) if self.play_started && self.play => (tr("Updated", "Actualizado"), tr("The game is starting again, where you were.", "El juego se abre otra vez, donde estabas.")),
+            (Phase::Done(true), true) if self.play_started => (tr("Updated", "Actualizado"), tr("The game is starting.", "El juego se está abriendo.")),
+            (Phase::Done(true), true) => (tr("Update done", "Actualizado"), updated.as_str()),
+            (Phase::Done(false), true) if self.play_started => (tr("The update stopped", "La actualización se ha parado"),
+                tr("The game starts again as it was; try the update later (the log says why).",
+                   "El juego se abre como estaba; prueba a actualizar más tarde (el registro dice por qué).")),
+            (Phase::Done(false), true) => (tr("The update stopped", "La actualización se ha parado"), tr("Try again: finished steps are kept.", "Prueba otra vez: lo que ya está hecho se conserva.")),
+            (Phase::Done(true), false) if self.mods => (tr("Ready to play", "Listo para jugar"), ready_mods.as_str()),
+            (Phase::Done(true), false) => (tr("Ready to play", "Listo para jugar"), ready.as_str()),
+            (Phase::Done(false), false) => (tr("Setup stopped", "La instalación se ha parado"),
+                tr("Run the setup again to carry on: finished steps are kept.", "Abre otra vez el instalador para seguir: lo que ya está hecho se conserva.")),
             (_, true) if self.mods => ("Updating", "The new version is built on this PC. Your mods, their choices and your settings are kept."),
-            (_, true) => ("Updating", "The new version is built on this PC. Your settings and saves are kept."),
-            _ => ("Setting up", "You can leave this running. Finished steps are kept if it is interrupted."),
+            (_, true) => (tr("Updating", "Actualizando"),
+                tr("The new version is built on this PC. Your settings and saves are kept.", "La versión nueva se crea en este PC. Se conservan tus ajustes y partidas.")),
+            _ => (tr("Setting up", "Instalando"),
+                tr("You can leave this running. Finished steps are kept if it is interrupted.", "Puedes dejarlo solo. Si se interrumpe, lo que ya está hecho se conserva.")),
         };
         ui.label(RichText::new(title).size(26.0).color(Color32::WHITE));
         ui.add_space(4.0);
@@ -2907,7 +3091,7 @@ impl App {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| match self.phase {
             Phase::Running => {
                 ui.horizontal(|ui| {
-                    if ui.add_sized([150.0, 40.0], egui::Button::new("Cancel")).clicked() {
+                    if ui.add_sized([150.0, 40.0], egui::Button::new(tr("Cancel", "Cancelar"))).clicked() {
                         self.cancel();
                     }
                     // (TODO 219) The game while the HD textures are made: it takes each one as it is ready, and the
@@ -2918,7 +3102,7 @@ impl App {
                         } else {
                             "The HD textures wait while you play and carry on when you close the game. The ones made so far are used."
                         };
-                        if ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new("Play now").size(16.0)).fill(ACCENT)).on_hover_text(tip).clicked() {
+                        if ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new(tr("Play now", "Jugar ya")).size(16.0)).fill(ACCENT)).on_hover_text(tip).clicked() {
                             play(&self.repo());
                         }
                     }
@@ -2927,13 +3111,13 @@ impl App {
             Phase::Done(ok) => {
                 ui.horizontal(|ui| {
                     let repo = self.repo();
-                    if ok && ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new("Play").size(16.0)).fill(ACCENT)).clicked() {
+                    if ok && ui.add_sized([150.0, 40.0], egui::Button::new(RichText::new(tr("Play", "Jugar")).size(16.0)).fill(ACCENT)).clicked() {
                         play(&repo);
                     }
-                    if ui.add_sized([150.0, 40.0], egui::Button::new("Open folder")).clicked() {
+                    if ui.add_sized([150.0, 40.0], egui::Button::new(tr("Open folder", "Abrir la carpeta"))).clicked() {
                         winapi::open_folder(Path::new(&self.folder));
                     }
-                    if !ok && ui.add_sized([150.0, 40.0], egui::Button::new("Try again")).clicked() {
+                    if !ok && ui.add_sized([150.0, 40.0], egui::Button::new(tr("Try again", "Probar otra vez"))).clicked() {
                         self.error.clear();
                         for s in &mut self.steps {
                             if s.status != Status::Skipped {
@@ -2976,7 +3160,10 @@ fn main() -> eframe::Result {
     }
     #[cfg(windows)]
     frame_watch::start(); // (TODO 421: TF_SETUP_FRAMELOG, a testing aid)
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([760.0, 680.0]).with_min_inner_size([640.0, 520.0]).with_title("Transformers Armada - Setup");
+    // (the window's language: Windows' own, or --lang es / en)
+    let lang = args.iter().position(|a| a == "--lang").and_then(|i| args.get(i + 1));
+    SPANISH.store(lang.map_or_else(winapi::speaks_spanish, |l| l == "es"), std::sync::atomic::Ordering::Relaxed);
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([780.0, 760.0]).with_min_inner_size([640.0, 480.0]).with_title("Transformers Armada - Setup");
     // (Linux: the window's name to the desktop - its taskbar entry, KDE's window rules)
     #[cfg(not(windows))]
     {
@@ -2988,7 +3175,8 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // tfa-setup.exe [--iso <retail>] [--prototype <iso>] [--folder <dir>] [--no-hd] [--start]: the form
-    // filled in (and --start: started at once), for a shortcut or a test. [--repo <url>] [--mods]:
+    // filled in (and --start: started at once), for a shortcut or a test. [--making-of <film>] [--manual <pdf>]: the main
+    // menu's extras. [--hd]: with the HD textures. [--repo <url>] [--branch <name>] [--mods]:
     // another repository (and its mods' parts), see the top of this file.
     // On a folder with the game installed: its version and the update check. --update: the update at
     // once; --play: the game started again after it; --wait-pid <n>: the update waits for that process
@@ -2997,7 +3185,8 @@ fn main() -> eframe::Result {
     let mut app = App::new();
     let all: Vec<String> = std::env::args().skip(1).collect();
     let repo_arg = all.iter().position(|a| a == "--repo").and_then(|i| all.get(i + 1).cloned());
-    app.set_flavour(repo_arg, all.iter().any(|a| a == "--mods"));
+    let branch_arg = all.iter().position(|a| a == "--branch").and_then(|i| all.get(i + 1).cloned());
+    app.set_flavour(repo_arg, branch_arg, all.iter().any(|a| a == "--mods"));
     app.detect_gpu();
     app.start_detect(); // (TODO 439: the plan's "already installed")
     // (the copy a setup leaves in the install folder opens on that folder; a copy elsewhere - a launcher's
@@ -3044,7 +3233,10 @@ fn main() -> eframe::Result {
             "--iso" => app.retail = args.next().unwrap_or_default(),
             "--prototype" => app.prototype = args.next().unwrap_or_default(),
             "--folder" => app.folder = args.next().unwrap_or_default(),
+            "--making-of" => app.film = args.next().unwrap_or_default(),
+            "--manual" => app.manual = args.next().unwrap_or_default(),
             "--no-hd" => app.hd = false,
+            "--hd" => app.hd = !app.low_end,
             "--start" => start = true,
             "--update" => update = true,
             "--play" => app.play = true,
@@ -3053,7 +3245,7 @@ fn main() -> eframe::Result {
             "--out" => out = args.next(),
             "--shot" => app.shot = args.next(),
             "--setup" => {} // (the setup's window on a finished install: see above)
-            "--repo" => {
+            "--repo" | "--branch" | "--lang" => {
                 let _ = args.next(); // (read above)
             }
             _ => {}
@@ -3194,6 +3386,16 @@ mod path_tests {
         std::fs::create_dir_all(dir.join("source").join(".git")).unwrap();
         assert_eq!(checkout_in(&dir, "https://github.com/kayliox/transformers-armada-recomp"), dir.join("source"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clone_is_at_the_branch_named() {
+        assert_eq!(clone_args(Some("b"), "u", "t"), ["clone", "--recursive", "--branch", "b", "u", "t"]);
+        assert_eq!(clone_args(None, "u", "t"), ["clone", "--recursive", "u", "t"]);
+        assert!(EDITION.trim().split('.').count() == 2);
+        let mut app = App::new();
+        app.set_flavour(Some("https://example.org/other.git".into()), None, false);
+        assert_eq!((app.branch, app.repo_url.as_str()), (None, "https://example.org/other.git"));
     }
 
     #[test]

@@ -17,15 +17,15 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName",      "kayliox (transformers-armada-recomp, open source)"
-            VALUE "FileDescription",  "Transformers Armada recomp setup"
+            VALUE "CompanyName",      "tfa-recomp-preservation (open source, from kayliox's transformers-armada-recomp)"
+            VALUE "FileDescription",  "Transformers Armada setup (preservation edition)"
             VALUE "FileVersion",      "@VERSION@"
             VALUE "InternalName",     "tfa-setup"
             VALUE "OriginalFilename", "tfa-setup.exe"
             VALUE "ProductName",      "Transformers Armada recomp"
             VALUE "ProductVersion",   "@VERSION@"
             VALUE "LegalCopyright",   "Copyright (C) 2026 the transformers-armada-recomp contributors. Free software under the GNU GPL v3; see LICENSE. Contains no game code or game data."
-            VALUE "Comments",         "Installs the build tools, then builds the game on this PC from the player's own Transformers (USA) disc image. Source: @REPO@"
+            VALUE "Comments",         "Installs the build tools, then builds the game on this PC from the player's own Transformers disc image. Source: @REPO@"
         END
     END
     BLOCK "VarFileInfo"

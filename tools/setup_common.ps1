@@ -802,20 +802,23 @@ $env:GIT_CONFIG_KEY_1 = "safe.directory"; $env:GIT_CONFIG_VALUE_1 = "*"
 
 # A "Transformers Armada" shortcut on the desktop, made once (the setup's own code does the same after a first
 # install; this covers installs whose setup copy is older than that). Deleted by the player, it stays deleted: the
-# mark in %LOCALAPPDATA% is shared with the setup. It starts the install folder's tfa-setup.exe (the game when the
-# install is finished) with the game's icon, else the game's exe itself.
+# mark in %LOCALAPPDATA% is shared with the setup. It starts the install folder's "Transformers Armada.exe" (or its
+# tfa-setup.exe, which starts the game when the install is finished) with the game's icon, else the game's exe itself.
+# A shortcut of that name to another install (the original project's) is left alone: this one is "(2)".
 function Add-DesktopShortcutOnce([string]$Repo, [string]$Port) {
     if ($env:RECOMPLAUNCHER -eq '1') { return }
     try {
-        $markDir = Join-Path $env:LOCALAPPDATA "TransformersArmadaSetup"
+        $markDir = Join-Path $env:LOCALAPPDATA "TransformersPreservationSetup"
         $mark = Join-Path $markDir "desktop_shortcut_made"
         if (Test-Path $mark) { return }
         $exe = Join-Path $Port "out\build\transformers\RelWithDebInfo\TransformersRecomp.exe"
         if (-not (Test-Path $exe)) { return }
-        $setupExe = Join-Path (Split-Path $Repo -Parent) "tfa-setup.exe"
-        $target = if (Test-Path $setupExe) { $setupExe } else { $exe }
+        $target = @("Transformers Armada.exe", "tfa-setup.exe" | ForEach-Object { Join-Path (Split-Path $Repo -Parent) $_ } | Where-Object { Test-Path -LiteralPath $_ }) + $exe | Select-Object -First 1
         $desk = [Environment]::GetFolderPath("Desktop")
-        $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk "Transformers Armada.lnk"))
+        $shell = New-Object -ComObject WScript.Shell
+        $link = Join-Path $desk "Transformers Armada.lnk"
+        if ((Test-Path -LiteralPath $link) -and $shell.CreateShortcut($link).WorkingDirectory -ne (Split-Path $target -Parent)) { $link = Join-Path $desk "Transformers Armada (2).lnk" }
+        $s = $shell.CreateShortcut($link)
         $s.TargetPath = $target
         $s.WorkingDirectory = Split-Path $target -Parent
         $s.IconLocation = "$exe,0"
@@ -823,7 +826,7 @@ function Add-DesktopShortcutOnce([string]$Repo, [string]$Port) {
         $s.Save()
         New-Item -ItemType Directory -Force $markDir | Out-Null
         Set-Content $mark ""
-        Write-Host "A desktop shortcut was made: Transformers Armada."
+        Write-Host "A desktop shortcut was made: $([IO.Path]::GetFileNameWithoutExtension($link))."
     } catch {
         Write-Host "warning: the desktop shortcut could not be made: $($_.Exception.Message)" -ForegroundColor Yellow
     }

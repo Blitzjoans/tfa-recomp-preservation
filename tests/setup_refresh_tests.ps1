@@ -55,6 +55,16 @@ try {
     Check ((Get-GitHubRepoName "https://github.com/kayliox/transformers-armada-recomp.git") -eq "kayliox/transformers-armada-recomp") "a GitHub address read"
     Check ($null -eq (Get-GitHubRepoName "D:\Games\origin.git")) "a local origin is not GitHub"
 
+    $own = @([pscustomobject]@{ tag_name = "v0.20"; draft = $false; prerelease = $false },
+             [pscustomobject]@{ tag_name = "v0.20-2"; draft = $false; prerelease = $false },
+             [pscustomobject]@{ tag_name = "v0.20-beta3"; draft = $false; prerelease = $true },
+             [pscustomobject]@{ tag_name = "v0.2"; draft = $false; prerelease = $false })
+    Check ((Select-SetupRelease $own "0.20").tag_name -eq "v0.20-2") "an edition's release (v0.20-2; not a beta, not v0.2)"
+    $c = New-Case "edition" $newBytes (Sha $newBytes) -Tag "v0.20"
+    Set-Content "$c\inst\source\EDITION" "0.20" -Encoding ASCII
+    $said = Run-Case $c
+    Check ((Bytes "$c\inst\tfa-setup.exe") -eq (Sha $newBytes)) "an install with an EDITION file takes the release of that number ($said)"
+
     Write-Host "2. a good file"
     $c = New-Case "good" $newBytes (Sha $newBytes)
     $said = Run-Case $c

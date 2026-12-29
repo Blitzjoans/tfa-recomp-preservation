@@ -33,6 +33,10 @@
     Everything made from your disc stays on your PC: the folders it writes are git-ignored. Never
     commit or share them.
 
+    -MakingOf <film> and -Manual <PDF or folder of pictures>: files of yours put in the game's main menu
+    (tools\add_extras.ps1). One that cannot be used is said and left out; the setup goes on. -ManualLanguage: en, fr,
+    es, de or it, when the file's name does not say it.
+
     -Root and -Hooks are for a repository that holds this folder as a subfolder and adds steps of
     its own (it passes its top folder and a script with Invoke-SetupHook / Invoke-UpdateHook).
 
@@ -49,6 +53,9 @@ param(
     [Alias("Gentle")][ValidateSet("", "on", "off")][string]$HdGentle = "", # (TODO 310) easy on the PC: the build on half the processor threads at a lower priority, the HD textures with rests; about twice as slow
     [switch]$InstallPrerequisites,
     [ValidateSet("", "temp", "all")][string]$CleanBuild = "",  # (TODO 439) the build's leftovers deleted at the end (tools\clean_build.ps1)
+    [string]$MakingOf = "",        # a film of yours for the main menu's "Making of" (tools\add_extras.ps1)
+    [string]$Manual = "",          # the printed manual, a PDF or a folder of pictures (the same script)
+    [ValidateSet("", "en", "fr", "es", "de", "it")][string]$ManualLanguage = "",
     [string]$Root,                 # the git repository's top (default: this folder)
     [string]$Hooks,                # a script with extra steps (Invoke-SetupHook), dot-sourced
     [hashtable]$HookArgs = @{}     # passed to the hooks as $ctx.Args
@@ -260,6 +267,16 @@ try {
     if ($m.Success) { Write-AntivirusEvidence $m.Groups[1].Value $Port; Fail "$_" }
     if ("$_".StartsWith("Windows' Smart App Control blocked")) { Fail "$_" }  # (TODO 371: build.ps1's plain words)
     throw
+}
+
+# --- the player's own extras: the making of and the manual (never a reason to stop) ---------------------
+if ($MakingOf -or $Manual) {
+    Step "Adding the making of and the manual"
+    $extraArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Port "tools\add_extras.ps1"))
+    if ($MakingOf) { $extraArgs += @("-MakingOf", $MakingOf) }
+    if ($Manual) { $extraArgs += @("-Manual", $Manual) }
+    if ($ManualLanguage) { $extraArgs += @("-Language", $ManualLanguage) }
+    if ((Invoke-Native { & powershell.exe @extraArgs }) -ne 0) { Write-StepLog "setup: an extra was left out" }
 }
 
 # --- 3. the HD textures ----------------------------------------------------------------------------

@@ -12,6 +12,9 @@
 # itself fails, the new file stays staged (tfa-setup.new.exe, with its hash in tfa-setup.new.sha256) and the next
 # update.ps1 run swaps it in at its start (Complete-StagedSetupProgram), after checking it again.
 #
+# (This edition's releases go by its own number, the EDITION file's: tag v<EDITION>, e.g. v0.20. VERSION is the number
+# of the port it comes from.)
+#
 # Nothing here can fail an update: every problem keeps the old setup program and says why in one line (the update's
 # log). Only the setup program's own release asset is downloaded; nothing else.
 #
@@ -30,9 +33,9 @@ function Get-GitHubRepoName([string]$Url) {
     return $null
 }
 
-# The newest setup release for a version: tag setup-v<v> (build 1) or setup-v<v>-<n>; drafts and pre-releases left out.
+# The newest setup release for a version: tag setup-v<v> or v<v> (build 1), or either with -<n>; drafts and pre-releases left out.
 function Select-SetupRelease($Releases, [string]$Version) {
-    $pattern = '^setup-v' + [regex]::Escape($Version) + '(-(\d+))?$'
+    $pattern = '^(?:setup-)?v' + [regex]::Escape($Version) + '(-(\d+))?$'
     $best = $null; $bestN = 0
     foreach ($r in @($Releases)) {
         if ($r.draft -or $r.prerelease) { continue }
@@ -122,8 +125,11 @@ function Update-SetupProgram([string]$Repo, [string]$Port) {
         $root = Split-Path $Repo -Parent
         $cur = Join-Path $root "tfa-setup.exe"
         if (-not (Test-Path -LiteralPath $cur)) { return }   # (a copy set up without the setup program: nothing to keep up to date)
-        $version = try { ("" + (Get-Content -LiteralPath (Join-Path $Port "VERSION") -TotalCount 1)).Trim() } catch { "" }
-        if ($version -notmatch '^\d+\.\d+\.\d+$') { return }
+        $version = ""
+        foreach ($file in "EDITION", "VERSION") {
+            if ($version -notmatch '^\d+\.\d+(\.\d+)?$') { $version = try { ("" + (Get-Content -LiteralPath (Join-Path $Port $file) -TotalCount 1 -ErrorAction Stop)).Trim() } catch { "" } }
+        }
+        if ($version -notmatch '^\d+\.\d+(\.\d+)?$') { return }
         $source = $env:TF_SETUP_REFRESH_SOURCE
         $headers = @{ "User-Agent" = "tfa-update"; "Accept" = "application/vnd.github+json" }
         if ($source) {
