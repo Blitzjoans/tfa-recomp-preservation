@@ -149,7 +149,7 @@ namespace setup_work
         progress.done = 1;
         std::string problem;
         std::thread fonts([&] { makeFonts(game, tools, progress.stop); });
-        const int code = runProgram(maker, args, progress, [&](const std::string &line)
+        const auto said = [&](const std::string &line)
         {
             char stage[16] = {};
             int done = 0, total = 0;
@@ -168,7 +168,13 @@ namespace setup_work
             }
             else
                 problem = line.rfind("! ", 0) == 0 ? line.substr(2) : line;
-        });
+        };
+        int code = runProgram(maker, args, progress, said);
+#if !defined(_WIN32)
+        // (a phone short of memory, or with the app out of sight, ends programs by itself: on from the last file it made)
+        for (int again = 0; code == 128 + SIGKILL && !progress.stop && again < 5; ++again)
+            code = runProgram(maker, args, progress, said);
+#endif
         progress.file("");
         fonts.join();
         if (progress.stop)

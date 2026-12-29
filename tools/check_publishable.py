@@ -43,10 +43,28 @@ ALLOWED_LARGE = {
     "transformers/native_render/ext/smaa/AreaTex.h",          # SMAA's lookup table (MIT-style licence, LICENSE.txt)
     "patches/ps2recomp/0004-gs-threaded-software-renderer.patch",  # our renderer patch
 }
-# Third parties' binary files reviewed as publishable (a game file type or over 1 MB), each by its SHA-256.
+# Binary files reviewed as publishable (a picture, a game file type or over 1 MB), each by its SHA-256.
 REVIEWED_BINARIES = {
     # FFmpeg's static libraries for Windows (TODO 371): LGPL 2.1+, built by tools/ffmpeg_static/build.sh from the pinned source
     "tools/ffmpeg_static/prebuilt/ffmpeg-7.1-tfa-static-msvc-x64.zip": "8405647d6c8fdb5cefd35902ddcc89f9416bafe697d4b2d3edd5d2141b225657",
+    # Drawn by our own tools, nothing of the disc in them: the letters of the free font, the arrows, the buttons and keys
+    # (tools/hd_textures/make_font_overlays.py, tools/setup_screen) and the setup's plain icon (installer/one_file/make_icon.py)
+    "assets/crisp_fonts/keys_DECK.png": "0e102c388265b2358b078a97dc02dd55ad4734c21d036a27ef380f75caf5de3a",
+    "assets/crisp_fonts/keys_USUZUFONT.png": "ad0955aefa99502b7012013a67508466c87d95ebf9983162aafe90a76e5ec3f1",
+    "assets/crisp_fonts/ps5_DECK.png": "30fac0f1f92910dd88aa8b3088e7d2f6b5ad76c0984ec82b79d0bc2795eac618",
+    "assets/crisp_fonts/ps5_USUZUFONT.png": "0031318844f8bff7a306453e44fe3cedf9de67fb7fab32e79aa83dc530e51e93",
+    "assets/crisp_fonts/steam_DECK.png": "153a02b86d9b04e633df1419035f54497b1223ec6165a10aea2e15bdafd88945",
+    "assets/crisp_fonts/steam_USUZUFONT.png": "51950fc6d5aa2c8c7f9d9da25168d26752540390f7753f5f2e826bad81780471",
+    "assets/crisp_fonts/switch_DECK.png": "05689216cf183d10bc9ec71455ea807856a63d48d12ef71b614b38c395995b4c",
+    "assets/crisp_fonts/switch_USUZUFONT.png": "09a4f46d4ca77db18fcf57c77d6ce05d1a1428d2bf7eb96e32e4f2a07eb542ee",
+    "assets/crisp_fonts/text_DECK.png": "3afc95ac90b43c194beae4f9ce133998ad6268754594ec6cb70c4ed2f324ff3e",
+    "assets/crisp_fonts/text_USUZUFONT.png": "5eafb1da5e3ff0ff3ec249fa699ab30a698efec0801e328014fa35d7d5a176fe",
+    "assets/crisp_fonts/xbox360_DECK.png": "91cdb6c4424c8cd6c020dd0102cc4a5a370e08d6d1e32b15d593161c540731c1",
+    "assets/crisp_fonts/xbox360_USUZUFONT.png": "1d94bda34c8fc36f2dc721ff5d955d8044a3fea3ac2be802d62fc954b43ac08c",
+    "assets/crisp_fonts/xbox_DECK.png": "207a446c15a88125e94e8becf576f47e586828097bde6aedfc6f4a5e7ad4a8a6",
+    "assets/crisp_fonts/xbox_USUZUFONT.png": "fbfb7a25b5fcaaffb90849ea38363e843a0ede2234a9899c85d8e9c199788ca9",
+    "assets/setup_screen/buttons.png": "4e5fc473f757571de2d9c5ff885bb7d295cd7087bb8aa039bae4a8c8976c464a",
+    "installer/one_file/setup.ico": "7b3a8c00af5f3e79a58b71f33435d7bf8f69d053daadafe4b9a00e09d071682c",
 }
 # (pattern, what it is) - checked on every text line
 PATTERNS = [
@@ -80,7 +98,7 @@ def is_text(data: bytes) -> bool:
 
 def check_file(path: str, data: bytes) -> list[str]:
     findings = []
-    if path in REVIEWED_BINARIES:  # (a third party's file reviewed for publishing: exactly that file, by its SHA-256)
+    if path in REVIEWED_BINARIES:  # (reviewed for publishing: exactly that file, by its SHA-256)
         if hashlib.sha256(data).hexdigest() != REVIEWED_BINARIES[path]:
             findings.append(f"{path}: not the reviewed file (its SHA-256 differs)")
         return findings

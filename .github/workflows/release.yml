@@ -23,13 +23,16 @@ concurrency:
 env:
   TF_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }} # (the program then says when there is a newer one)
   SERIAL: SLES-52388
+  # (one version for all: its clang makes the game's part on Windows, and the app)
+  NDK: android-ndk-r28c
+  NDK_SHA256: 6bec98ac2354d8a919760889a1a41d020132e5e8cfa1b1fe51610a72c36a466b
 
 jobs:
   tag:
     if: github.repository == 'Blitzjoans/tfa-recomp-preservation'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: The tag goes with EDITION
         run: |
           edition=$(head -1 EDITION | tr -d '\r\n ')
@@ -42,7 +45,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
           fetch-depth: 0 # (version.cmake reads the commit's history)
@@ -54,7 +57,7 @@ jobs:
         run: |
           cmake -S . -B out/build-host -A x64 -DTF_GAME_MODULE=ON "-DTF_GAME_VERSION=$env:SERIAL" "-DTF_GAME_DIR=$env:RUNNER_TEMP/none" "-DTF_WORK_DIR=$env:RUNNER_TEMP/none"
           if ($LASTEXITCODE) { exit 1 }
-          cmake --build out/build-host --config RelWithDebInfo --target TransformersRecomp -- /m /v:m /nologo
+          cmake --build out/build-host --config RelWithDebInfo --target TransformersRecomp -- /m /v:m /nologo | Tee-Object -Append build.log
           if ($LASTEXITCODE) { exit 1 }
           # (its shaders built in, as build.ps1 does: it writes them, and is linked again with them)
           & out/build-host/transformers/RelWithDebInfo/TransformersRecomp.exe --bake-shaders out/build-host/transformers/baked/nr_shaders_baked.inc
@@ -63,19 +66,24 @@ jobs:
       - name: What makes the game's part, and the small programs
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Stop'; trap { "::error::$_ ($($_.InvocationInfo.Line.Trim()))"; exit 1 }
           cmake -S game_module/maker -B out/maker -A x64; if ($LASTEXITCODE) { exit 1 }
-          cmake --build out/maker --config Release --target tf-make-game -- /m /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/maker --config Release --target tf-make-game -- /m /v:m /nologo | Tee-Object -Append build.log; if ($LASTEXITCODE) { exit 1 }
           cmake -S installer/one_file -B out/one_file -A x64; if ($LASTEXITCODE) { exit 1 }
           cmake --build out/one_file --config Release -- /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
           ./tools/film_to_pss/build.ps1
+      - name: The Android NDK
+        shell: pwsh
+        run: |
+          curl.exe -sSfL --retry 3 -o ndk.zip "https://dl.google.com/android/repository/$env:NDK-windows.zip"
+          if ($LASTEXITCODE -or (Get-FileHash ndk.zip -Algorithm SHA256).Hash -ne $env:NDK_SHA256) { '::error::the NDK did not arrive whole'; exit 1 }
+          7z x ndk.zip "-o$env:RUNNER_TEMP" -y -bso0 -bsp0; if ($LASTEXITCODE) { exit 1 }
+          Remove-Item ndk.zip
       - name: The setup, one file
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $ndk = Get-ChildItem "$env:ANDROID_HOME/ndk" -Directory | Where-Object Name -like '28.*' | Sort-Object Name | Select-Object -Last 1
-          if (-not $ndk) { throw "no NDK 28 here: $((Get-ChildItem "$env:ANDROID_HOME/ndk").Name)" }
-          $llvm = "$($ndk.FullName)/toolchains/llvm/prebuilt/windows-x86_64" # (its clang and lld are LLVM's own, small and complete)
+          $ErrorActionPreference = 'Stop'; trap { "::error::$_ ($($_.InvocationInfo.Line.Trim()))"; exit 1 }
+          $llvm = "$env:RUNNER_TEMP/$env:NDK/toolchains/llvm/prebuilt/windows-x86_64" # (its clang and lld are LLVM's own, small and complete)
           $runtime = Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT' -Directory | Select-Object -Last 1
           python tools/make_package.py out/package --exe out/build-host/transformers/RelWithDebInfo/TransformersRecomp.exe --maker out/maker/Release/tf-make-game.exe --llvm $llvm --film out/film_to_pss/film_to_pss.exe --runtime $runtime.FullName
           if ($LASTEXITCODE) { exit 1 }
@@ -86,7 +94,15 @@ jobs:
           & out/package/maker/tf-make-game.exe --try-compiler --support out/package/maker/support --out out/try --clang out/package/maker/clang.exe --resource out/package/maker/support/clang --target windows
           if ($LASTEXITCODE) { exit 1 }
           Get-ChildItem out/release
-      - uses: actions/upload-artifact@v4
+      - &wrong
+        name: What went wrong
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = @(Get-Content build.log -ErrorAction SilentlyContinue)
+          $found = @($log | Select-String -Pattern ' error |error:|undefined|FAILED|failed|Error ' | Select-Object -First 12 | ForEach-Object Line) + @($log | Select-Object -Last 6)
+          "::error::$(($found -join '%0A'))"
+      - uses: actions/upload-artifact@v5
         with:
           name: setup
           path: out/release/Transformers-Armada-setup.exe
@@ -98,7 +114,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
           fetch-depth: 0
@@ -119,34 +135,42 @@ jobs:
         run: |
           cmake -S . -B out/build-vulkan -A x64 -DTF_GAME_MODULE=ON -DTF_VULKAN=ON -DPS2X_SDL3=ON "-DTF_GAME_VERSION=$env:SERIAL" "-DTF_GAME_DIR=$env:RUNNER_TEMP/none" "-DTF_WORK_DIR=$env:RUNNER_TEMP/none"
           if ($LASTEXITCODE) { exit 1 }
-          cmake --build out/build-vulkan --config Release --target tf_vulkan_bake -- /m /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/build-vulkan --config Release --target tf_vulkan_bake -- /m /v:m /nologo | Tee-Object -Append build.log; if ($LASTEXITCODE) { exit 1 }
           $bake = Get-ChildItem out/build-vulkan/transformers/tf_vulkan_bake -Recurse -Filter tf_vulkan_bake.exe | Select-Object -First 1
           & $bake.FullName (Resolve-Path out/build-vulkan/_deps/tf_dxc-src/bin/x64/dxcompiler.dll).Path "$PWD/out/spirv.cpp"
           if ($LASTEXITCODE -or (Get-Item out/spirv.cpp).Length -lt 1MB) { exit 1 }
+      - name: The Android NDK
+        shell: pwsh
+        run: |
+          curl.exe -sSfL --retry 3 -o ndk.zip "https://dl.google.com/android/repository/$env:NDK-windows.zip"
+          if ($LASTEXITCODE -or (Get-FileHash ndk.zip -Algorithm SHA256).Hash -ne $env:NDK_SHA256) { '::error::the NDK did not arrive whole'; exit 1 }
+          7z x ndk.zip "-o$env:RUNNER_TEMP" -y -bso0 -bsp0; if ($LASTEXITCODE) { exit 1 }
+          Remove-Item ndk.zip
       - name: The app, with nothing of the game in it
         shell: pwsh
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }} # (base64; without it the app is signed with a key of this run's own, and does not update another)
           TF_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Stop'; trap { "::error::$_ ($($_.InvocationInfo.Line.Trim()))"; exit 1 }
           $tools = "$env:RUNNER_TEMP/android-tools"; New-Item -ItemType Directory $tools | Out-Null
           $sdk = $env:ANDROID_HOME
           $last = { param($folder, $like) (Get-ChildItem "$sdk/$folder" -Directory | Where-Object Name -match $like | Sort-Object { [version](($_.Name -replace '[^0-9.]', '') + $(if ($_.Name -notmatch '\.') { '.0' })) } | Select-Object -Last 1).FullName }
-          $parts = @{ ndk = & $last ndk '^28\.'; platform = & $last platforms '^android-3[4-6]$'; 'build-tools' = & $last build-tools '^3[4-6]\.\d+\.\d+$'; jdk = $env:JAVA_HOME_17_X64 }
+          $parts = @{ ndk = "$env:RUNNER_TEMP/$env:NDK"; platform = & $last platforms '^android-3[4-6]$'; 'build-tools' = & $last build-tools '^3[4-6]\.\d+\.\d+$'; jdk = $env:JAVA_HOME_17_X64 }
           foreach ($p in $parts.GetEnumerator()) { "$($p.Key): $($p.Value)"; New-Item -ItemType Junction -Path "$tools/$($p.Key)" -Target $p.Value | Out-Null }
           $key = @()
           if ($env:KEYSTORE) {
             [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/app.keystore", [Convert]::FromBase64String($env:KEYSTORE))
             $key = '--key', "$env:RUNNER_TEMP/app.keystore"
           } else { Write-Host '::warning::No ANDROID_KEYSTORE secret: this app does not update one already installed' }
-          python android/build_apk.py --tools $tools --serial $env:SERIAL --without-game --compiler compiler --spirv "$PWD/out/spirv.cpp" @key
+          python android/build_apk.py --tools $tools --serial $env:SERIAL --without-game --compiler compiler --spirv "$PWD/out/spirv.cpp" @key 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE) { exit 1 }
           Remove-Item "$env:RUNNER_TEMP/app.keystore" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force out/release | Out-Null
           Copy-Item out/build-android-app/TransformersArmada.apk out/release/Transformers-Armada.apk
           Get-ChildItem out/release
-      - uses: actions/upload-artifact@v4
+      - *wrong
+      - uses: actions/upload-artifact@v5
         with:
           name: app
           path: out/release/Transformers-Armada.apk
@@ -157,7 +181,7 @@ jobs:
     needs: android
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: app
       - run: |
@@ -174,8 +198,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
         with:
           path: files
           merge-multiple: true
