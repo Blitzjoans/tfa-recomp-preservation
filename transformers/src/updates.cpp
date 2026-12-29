@@ -7,6 +7,7 @@
 #include "updates.h"
 
 #include "game_manual.h"
+#include "game_module.h"
 #include "guest_code.h"
 #include "install_layout.h"
 #include "making_of.h"
@@ -46,6 +47,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <cerrno>
 #include <csignal>
@@ -55,6 +57,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 extern char **environ;
+#endif
+#if defined(__ANDROID__)
+extern "C" bool SDL_OpenURL(const char *url); // (SDL3's; the window's library, linked by the runtime)
 #endif
 
 namespace fs = std::filesystem;
@@ -715,10 +720,31 @@ namespace updates
             return e && *e == '1';
         }
 
+        // A program that was downloaded: the release it came in, and the one there is now.
+        constexpr const char *kOwner = "Blitzjoans", *kRepository = "tfa-recomp-preservation";
+        std::string ownRelease() { return *TF_RELEASE ? TF_RELEASE : std::string("v") + TF_EDITION; }
+        void runReleaseCheck(Check &c)
+        {
+            c.web = true;
+            const std::string latest = update_web::latestRelease(kOwner, kRepository, c.error);
+            if (latest.empty())
+            {
+                c.status = Status::Failed;
+                return;
+            }
+            c.latestName = latest.substr(1);
+            c.status = update_web::newer(ownRelease(), latest) ? Status::Available : Status::UpToDate;
+        }
+
         Check runCheck()
         {
             Check c;
             c.at = std::time(nullptr);
+            if (game_module::needed())
+            {
+                runReleaseCheck(c);
+                return c;
+            }
             if (!installed() || repoRoot().empty())
             {
                 c.status = Status::NotInstalled;
@@ -1436,6 +1462,64 @@ namespace updates
                TF_VERSION_DATE + " (" + TF_VERSION_KIND + (TF_VERSION_LOCAL ? ", with local changes" : "") + ")";
     }
 
+    std::string releaseFile(const std::string &name)
+    {
+        const std::string all = std::string("https://github.com/") + kOwner + "/" + kRepository + "/releases/";
+        return all + (*TF_RELEASE ? std::string("download/") + TF_RELEASE : std::string("latest/download")) + "/" + name;
+    }
+
+#if defined(PS2X_ENABLE_DEBUG_UI)
+    static void openAddress(const std::string &address)
+    {
+#if defined(_WIN32)
+        ShellExecuteW(nullptr, L"open", std::wstring(address.begin(), address.end()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__ANDROID__)
+        SDL_OpenURL(address.c_str());
+#else
+        (void)address;
+#endif
+    }
+
+    // (About, for a program that was downloaded)
+    static void drawRelease(const std::function<void()> &settings)
+    {
+#if defined(_WIN32)
+        if (settings)
+            settings(); // (Check for updates automatically)
+        const Check c = checkNowState();
+        const ImVec4 amber = ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), blue = ImGui::ColorConvertU32ToFloat4(menu_style::colour("blue"));
+        char when[32] = "";
+        if (std::tm tm{}; c.at != 0 && localtime_s(&tm, &c.at) == 0)
+            std::strftime(when, sizeof(when), "%H:%M", &tm);
+        switch (c.status)
+        {
+        case Status::Checking: say::coloured(amber, "Checking..."); break;
+        case Status::UpToDate: say::coloured(blue, "Up to date (checked at %s).", when); break;
+        case Status::Available:
+            say::coloured(amber, "%s", menu_text::fill("A new version is out: {0}.", {c.latestName}).c_str());
+            say::wrapped("Download it and open it: it is put over this one, and your game, saves and settings stay.");
+            break;
+        case Status::Failed: say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "Could not check (at %s): %s", when, c.error.c_str()); break;
+        default: say::disabled("Not checked yet."); break;
+        }
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::BeginDisabled(c.status == Status::Checking);
+        if (menu_style::button("Check now"))
+        {
+            g_checkNow.store(true);
+            g_wake.notify_all();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+#else
+        (void)settings;
+        say::disabled("This version does not update itself: a new one comes as files to copy over these, or as an APK on Android.");
+#endif
+        if (menu_style::button("Open the download page"))
+            openAddress(std::string("https://github.com/") + kOwner + "/" + kRepository + "/releases/latest");
+    }
+#endif
+
     void drawAbout(PS2Runtime &runtime, const std::function<void()> &settings)
     {
 #if defined(PS2X_ENABLE_DEBUG_UI)
@@ -1484,6 +1568,11 @@ namespace updates
 #endif
 
         menu_style::heading("Updates");
+        if (game_module::needed())
+        {
+            drawRelease(settings);
+            return;
+        }
         if (!installed() || repoRoot().empty())
         {
             if (!edition().empty())

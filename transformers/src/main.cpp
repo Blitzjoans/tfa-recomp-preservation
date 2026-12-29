@@ -17,6 +17,8 @@
 
 #include "port_ext.h"
 #include "game_manual.h"
+#include "game_module.h"
+#include "disc_art.h"
 #include "film_player.h"
 #include "hd_movies.h"
 #include "graphics_driver.h"
@@ -595,7 +597,7 @@ int main(int argc, char *argv[])
     {
         const fs::path elfPath = findGameElf(argc, argv);
         // (setup_screen.h) The first start: the player gives the program the disc, then the game starts as a new process.
-        if ((argc < 2 || !argv[1] || !*argv[1]) && setup_screen::wanted(!elfPath.empty()))
+        if ((argc < 2 || !argv[1] || !*argv[1]) && setup_screen::wanted(!elfPath.empty() && game_module::made(elfPath.parent_path())))
         {
             const char *asked = std::getenv("TRANSFORMERS_GAME_DIR");
             const fs::path folder = !elfPath.empty() ? elfPath.parent_path()
@@ -639,7 +641,15 @@ int main(int argc, char *argv[])
                       << ". This build is for Transformers " << kGameSerial << "." << std::endl;
         }
 
+        disc_art::playing(elfPath.parent_path());
+        setup_work::useFonts(elfPath.parent_path());
         PS2Runtime runtime;
+        // (game_module.h) The game's own code, made on this device from the player's disc, when the program does not have it in itself.
+        if (std::string error; !game_module::load(runtime, elfPath.parent_path(), error))
+        {
+            std::cerr << "[game-module] " << error << std::endl;
+            return 1;
+        }
 #if defined(PS2X_ENABLE_DEBUG_UI)
         // The runtime's debugger: hidden until Ctrl+F1 (TF_DEBUG_UI=1 shows it from the start). F1
         // is the mod menu (mod_menu.h), drawn with the same ImGui.

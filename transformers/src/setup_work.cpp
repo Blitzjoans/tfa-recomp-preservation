@@ -2,6 +2,7 @@
 #if !defined(__vita__)
 
 #include "setup_screen.h"
+#include "game_module.h"
 #include "install_layout.h"
 #include "setup_zip.h"
 
@@ -65,6 +66,13 @@ namespace setup_work
 
         bool open(Disc &disc, const Chosen &from, std::string &problem)
         {
+            if (!from.piece.empty()) // (an image as it is in a .zip)
+            {
+                setup_zip::Zip zip;
+                const setup_zip::Item *item = zip.open(openChosen(from), problem) ? zip.find(from.piece) : nullptr;
+                const uint64_t at = item && item->method == 0 && !item->locked ? zip.dataAt(*item) : 0u;
+                return at != 0u && disc.openPart(openChosen(from), at, item->size, problem);
+            }
 #if defined(__ANDROID__)
             if (!from.address.empty())
             {
@@ -356,8 +364,11 @@ namespace setup_work
         {
             std::vector<fs::path> files;
             for (const std::string &name : {game.release.elf, std::string("SYSTEM.CNF"), std::string("TFA.ZIP"), std::string("TFA2.ZIP"), std::string("TA_XTRAS.ZIP"),
-                                            std::string("SOUNDE.ZIP"), std::string("SOUND"), std::string("IOP"), std::string("FMV"), std::string("MANUAL"), std::string("setup.part")})
+                                            std::string("SOUNDE.ZIP"), std::string("SOUND"), std::string("IOP"), std::string("FMV"), std::string("MANUAL"), std::string("setup.part"),
+                                            std::string("CODE"), std::string("ART")})
                 gather(game.folder / name, files);
+            if (const fs::path code = game_module::folderOf(game.folder); code.parent_path() != game.folder) // (Android's: somewhere else)
+                gather(code, files);
             return files;
         }
         uint64_t sizeOfAll(const std::vector<fs::path> &files)
@@ -407,11 +418,25 @@ namespace setup_work
         return left.empty() ? "" : "A file could not be deleted: {0}";
     }
 
-    bool gameThere(const setup_screen::Game &game)
+    bool filesThere(const setup_screen::Game &game)
     {
         std::error_code e;
         return fs::is_regular_file(game.folder / game.release.elf, e);
     }
+
+    bool gameThere(const setup_screen::Game &game) { return filesThere(game) && codeThere(game); }
+
+    bool openDisc(Disc &disc, const Chosen &from, std::string &problem) { return open(disc, from, problem); }
+
+#if defined(_WIN32)
+    int runProgram(const fs::path &program, const std::vector<fs::path> &args, Progress &progress, const std::function<void(const std::string &)> &said)
+    {
+        std::wstring line = quoted(program.wstring());
+        for (const fs::path &arg : args)
+            line += L" " + quoted(arg.wstring());
+        return runTool(line, progress, said, nullptr);
+    }
+#endif
 
     bool filmThere(const setup_screen::Game &game)
     {

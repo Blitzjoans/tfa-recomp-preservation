@@ -2,6 +2,7 @@
 #if !defined(__vita__)
 
 #include "setup_screen.h"
+#include "setup_place.h"
 #include "setup_zip.h"
 
 #include <algorithm>
@@ -270,9 +271,15 @@ namespace setup_work
         return true;
     }
 
-    Pack beside(const setup_screen::Game &game, const std::atomic<bool> &stop)
+    Pack beside(const setup_screen::Game &game, const std::atomic<bool> &stop, const Pack *already)
     {
-        Looker l{game, stop, {}, 0};
+        Looker l{game, stop, already ? *already : Pack{}, 0};
+        if (already)
+        {
+            if (already->disc)
+                l.look(already->disc->path.parent_path(), Trust::Anywhere, 0);
+            return l.pack;
+        }
         const char *asked = std::getenv("TF_SETUP_BESIDE");
         std::error_code e;
         if (asked && *asked)
@@ -300,6 +307,11 @@ namespace setup_work
                     l.look(i->path(), Trust::Anywhere, 2);
         }
 #else
+        if (setup_place::installing()) // (what the player downloaded, with the disc's image beside it; this program is in a temporary folder)
+        {
+            l.look(setup_place::installerFolder(), Trust::Beside, 0);
+            return l.pack;
+        }
         l.look(here, Trust::Beside, 0);
         if (here.has_parent_path() && here.parent_path() != here)
             l.look(here.parent_path(), Trust::Beside, 0); // (where Transformers Armada.exe is)

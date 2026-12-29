@@ -8,7 +8,10 @@
 //
 // It opens a window of its own before the game's, and the game then starts as a new process, so a first start is afterwards
 // any other start. Its pictures are in setup_screen\ beside settings.example.ini: made from the disc of who built the program
-// (tools/setup_screen/make_setup_screen.py), never in the repository. Without them it is a plain screen that does the same.
+// (tools/setup_screen/make_setup_screen.py), never in the repository. Without them it is a plain screen that does the same, until it
+// finds a disc: the pictures are then made from it (disc_art.h) and the screen dressed with them there and then.
+//
+// A program made without the game's code (game_module.h) makes that from the disc too, after the copy: a step more of the same row.
 //
 // What it needs is looked for by itself (setup_beside.cpp): the image, the film and the manual beside the program or in a
 // folder there named "Para instalar" / "To install", so that one press installs all of it. A phone does not tell an app where
@@ -65,7 +68,8 @@ namespace setup_work
         bool manualPages = false; // (a folder of pictures: Manual/es/01.jpg)
         std::string names() const;
     };
-    Pack beside(const setup_screen::Game &game, const std::atomic<bool> &stop);
+    // `already`: a disc found somewhere else, for what lies beside that one.
+    Pack beside(const setup_screen::Game &game, const std::atomic<bool> &stop, const Pack *already = nullptr);
     // A .zip with the disc's image in it, and what else it has for this. False: not one.
     bool inZip(const Chosen &zip, const setup_screen::Game &game, Pack &pack, const std::string &zipName);
 
@@ -82,7 +86,24 @@ namespace setup_work
     std::string removeGame(const setup_screen::Game &game, bool all, setup_disc::Progress &progress, Parts &parts);
     uint64_t gameSize(const setup_screen::Game &game);
 
+    // The disc's files and the game's code, where the program needs one of its own.
     bool gameThere(const setup_screen::Game &game);
+    bool filesThere(const setup_screen::Game &game);
+    bool codeThere(const setup_screen::Game &game);
+    // (setup_code.cpp) The game's code made from the disc's files; one that was stopped goes on where it was.
+    std::string makeCode(const setup_screen::Game &game, setup_disc::Progress &progress, Parts &parts);
+    // The pictures this screen and the program take from the disc, made from what was found of it: an image read as it is. (Any thread.)
+    std::string makeArt(const setup_screen::Game &game, const Chosen &from);
+    // (setup_code.cpp) The sharp fonts and buttons, made with the game's code (disc_art.h). "" or why not; the game does without them.
+    std::string makeFonts(const setup_screen::Game &game, const std::filesystem::path &tools, const std::atomic<bool> &stop);
+    // The game about to start: the renderer told where they are, or, when this version of the program has not made them yet, made
+    // meanwhile for the next time.
+    void useFonts(const std::filesystem::path &gameFolder);
+    bool openDisc(setup_disc::Disc &disc, const Chosen &from, std::string &problem);
+
+    // A program of ours run without a window until it ends; what it writes given a line at a time. -1: not started.
+    int runProgram(const std::filesystem::path &program, const std::vector<std::filesystem::path> &args, setup_disc::Progress &progress,
+                   const std::function<void(const std::string &)> &said);
     bool filmThere(const setup_screen::Game &game);
     bool manualThere(const setup_screen::Game &game);
 
@@ -103,4 +124,8 @@ std::string androidFilm(const std::string &address, const std::string &file, set
 // Whether the player lets the app see the phone's files, and the system's page where that is asked (the answer: the first one).
 bool androidCanSearch();
 void androidAskSearch();
+// The folder the app's own libraries and programs were installed in.
+std::filesystem::path androidPrograms();
+// The files the game's code is made with, out of the app into its own storage while it is made ({}: the app has none).
+std::filesystem::path androidMaker();
 #endif

@@ -1,11 +1,14 @@
 // The F1 menu's logo: menu_logo.h.
 //
-// The picture is compiled in (logo.cmake: a PNG of the disc's ARMADALOGO, four times its size) and shown through a texture of
+// The picture is compiled in (logo.cmake: a PNG of the disc's ARMADALOGO, four times its size), or, in a program without the
+// game in it, read from the pictures made on the player's device (disc_art.h). It is shown through a texture of
 // ImGui's own kind (ImTextureData), so whatever draws the menu - the D3D12 or Vulkan overlay, raylib - takes it as it takes the
 // fonts. It is resized here to the exact pixels it covers, so it is sharp at every window size and needs no mip levels.
 #include "menu_logo.h"
 
-#if defined(PS2X_ENABLE_DEBUG_UI) && defined(TF_MENU_LOGO_FILE)
+#if defined(PS2X_ENABLE_DEBUG_UI) && (defined(TF_MENU_LOGO_FILE) || defined(PS2X_GAME_MODULE))
+
+#include "disc_art.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -21,9 +24,18 @@ namespace menu_logo
 {
     namespace
     {
+#if defined(TF_MENU_LOGO_FILE)
         const unsigned char kPng[] = {
 #include TF_MENU_LOGO_FILE
         };
+        Image picture() { return LoadImageFromMemory(".png", kPng, static_cast<int>(sizeof(kPng))); }
+#else
+        Image picture()
+        {
+            const std::filesystem::path file = disc_art::picture("logo.png");
+            return file.empty() ? Image{} : LoadImage(setup_disc::text(file).c_str());
+        }
+#endif
         // (the texture's size: a logo larger than this is stretched)
         constexpr int kWidth = 1024, kHeight = 256;
 
@@ -36,7 +48,7 @@ namespace menu_logo
         {
             static const Source s = [] {
                 Source out;
-                Image image = LoadImageFromMemory(".png", kPng, static_cast<int>(sizeof(kPng)));
+                Image image = picture();
                 if (!image.data)
                 {
                     std::fprintf(stderr, "[mod menu] the logo could not be read: the word is shown instead\n");

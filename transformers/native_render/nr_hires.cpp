@@ -266,6 +266,9 @@ namespace nr
                 if (at == at.parent_path())
                     break;
             }
+            // (a program without the game in it: the sharp fonts it made itself, transformers/src/disc_art.h)
+            if (const char *own = std::getenv("TF_ART_HD"); own && *own && installed(fs::path(own)))
+                return fs::path(own) / "upscaled";
             return {};
         }
 

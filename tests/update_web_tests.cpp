@@ -176,11 +176,26 @@ namespace
     }
 }
 
+static void releases()
+{
+    using update_web::newer;
+    const auto want = [](bool good, const char *what)
+    {
+        std::printf("%s: %s\n", what, good ? "ok" : "FAILED");
+        g_failed += good ? 0 : 1;
+    };
+    want(newer("v0.20", "v0.21") && newer("v0.20", "v0.100") && newer("v0.20", "v1.0"), "a later release is newer");
+    want(newer("v0.20", "v0.20-2") && newer("v0.20-2", "v0.20-3") && newer("v0.20-beta3", "v0.20"), "one made again, and the real one after a test one");
+    want(!newer("v0.20", "v0.20") && !newer("v0.20-2", "v0.20") && !newer("v0.20", "v0.20-beta9") && !newer("v0.21", "v0.20-2"), "the same or an older one is not");
+    want(!newer("v0.20", "nightly") && !newer("", "v0.20"), "anything else is not");
+}
+
 int main(int argc, char **argv)
 {
     urls();
     repoFiles();
     checks();
+    releases();
     if (argc > 1 && std::string(argv[1]) == "--live")
         live();
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");

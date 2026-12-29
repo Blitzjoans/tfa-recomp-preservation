@@ -84,6 +84,12 @@ if(EXISTS "${SOURCE}/EDITION")
     endif()
 endif()
 
+# TF_RELEASE         the tag a release's own build is made for ("v0.20"), from the environment variable of the same name; "" elsewhere.
+set(release "$ENV{TF_RELEASE}")
+if(NOT release MATCHES "^v[0-9]+[.][0-9]+(-[0-9a-z]+)?$")
+    set(release "")
+endif()
+
 # A build made elsewhere for a copy of the repository (prebuilt binaries, a test) names its commit and
 # kind: -DTF_VERSION_COMMIT_OVERRIDE=<sha> -DTF_VERSION_KIND_OVERRIDE=install (CMake cache variables of
 # the same names, passed on by CMakeLists.txt).
@@ -103,6 +109,7 @@ string(APPEND text "#define TF_VERSION_DATE \"${date}\"\n")
 string(APPEND text "#define TF_VERSION_LOCAL ${local}\n")
 string(APPEND text "#define TF_VERSION_NAME \"${name}\"\n")
 string(APPEND text "#define TF_EDITION \"${edition}\"\n")
+string(APPEND text "#define TF_RELEASE \"${release}\"\n")
 
 set(old "")
 if(EXISTS "${OUTPUT}")

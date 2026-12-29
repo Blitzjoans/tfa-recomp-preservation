@@ -429,7 +429,7 @@ namespace update_web
     }
 
 #if defined(_WIN32)
-    Response httpsGet(const std::string &host, const std::string &path, const std::string &accept)
+    static Response get(const std::string &host, const std::string &path, const std::string &accept, bool follow)
     {
         Response r;
         struct Handle
@@ -454,6 +454,9 @@ namespace update_web
         if (connection.h)
             request.h = WinHttpOpenRequest(connection.h, L"GET", widen(path).c_str(), nullptr, WINHTTP_NO_REFERER,
                                            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+        DWORD off = WINHTTP_DISABLE_REDIRECTS;
+        if (request.h && !follow)
+            WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off));
         std::wstring headers = L"Accept: " + widen(accept) + L"\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
         if (!request.h || !WinHttpSendRequest(request.h, headers.c_str(), static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
             !WinHttpReceiveResponse(request.h, nullptr))
@@ -469,6 +472,11 @@ namespace update_web
         WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
                             WINHTTP_NO_HEADER_INDEX);
         r.status = static_cast<int>(status);
+        wchar_t place[2048] = {};
+        size = sizeof(place);
+        if (!follow && WinHttpQueryHeaders(request.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, place, &size, WINHTTP_NO_HEADER_INDEX))
+            for (const wchar_t *c = place; *c; ++c)
+                r.location += *c < 128 ? static_cast<char>(*c) : '?';
         for (;;)
         {
             DWORD available = 0;
@@ -488,6 +496,7 @@ namespace update_web
         }
         return r;
     }
+    Response httpsGet(const std::string &host, const std::string &path, const std::string &accept) { return get(host, path, accept, true); }
 #else
     // (Linux / other builds: the native build runs the system's git, so this check over the web is only the
     // fallback for a PC without Git; there is no HTTPS client here yet)
@@ -497,7 +506,36 @@ namespace update_web
         r.error = "the check over the web is only in the Windows build (install Git to check for updates)";
         return r;
     }
+    static Response get(const std::string &host, const std::string &path, const std::string &accept, bool) { return httpsGet(host, path, accept); }
 #endif
+
+    std::string latestRelease(const std::string &owner, const std::string &name, std::string &error)
+    {
+        const Response r = get("github.com", "/" + escaped(owner, false) + "/" + escaped(name, false) + "/releases/latest", "text/html", false);
+        const size_t at = r.location.find("/releases/tag/");
+        if (r.status >= 300 && r.status < 400 && at != std::string::npos)
+            return r.location.substr(at + 14);
+        error = !r.error.empty() ? r.error : r.status >= 300 && r.status < 400 ? "there is no release yet" : "GitHub answered " + std::to_string(r.status);
+        return {};
+    }
+
+    bool newer(const std::string &own, const std::string &other)
+    {
+        const auto order = [](const std::string &tag, int (&n)[3])
+        {
+            int used = 0;
+            n[2] = 1;
+            if (std::sscanf(tag.c_str(), "v%d.%d%n", &n[0], &n[1], &used) != 2 || used == 0)
+                return false;
+            const std::string rest = tag.substr(static_cast<size_t>(used));
+            int k = 0;
+            if (rest.empty() || (std::sscanf(rest.c_str(), "-%d", &k) == 1 && (n[2] = k, true)))
+                return true;
+            return std::sscanf(rest.c_str(), "-beta%d", &k) == 1 && (n[2] = k - 100000, true);
+        };
+        int a[3], b[3];
+        return order(own, a) && order(other, b) && std::lexicographical_compare(a, a + 3, b, b + 3);
+    }
 
     Result check(const Repo &repo, const std::string &built, const std::string &setUpAt, const std::string &versionFolder,
                  const std::string &ownName, const Fetch &fetch)

@@ -36,6 +36,7 @@ namespace update_web
         int status = 0;    // HTTP status; 0 when no answer came
         std::string body;
         std::string error; // why there was no answer
+        std::string location; // where it sends on to, when it was not followed there
     };
     // GET https://<host><path> with that Accept header.
     using Fetch = std::function<Response(const std::string &host, const std::string &path, const std::string &accept)>;
@@ -58,6 +59,12 @@ namespace update_web
     // when the branch has the same number).
     Result check(const Repo &repo, const std::string &built, const std::string &setUpAt, const std::string &versionFolder,
                  const std::string &ownName, const Fetch &fetch = httpsGet);
+
+    // The tag of a repository's newest release ("v0.21"): where github.com/<owner>/<name>/releases/latest sends on to. No limit of
+    // requests and no sign-in. "" with `error` when it cannot be known (no answer, no release yet).
+    std::string latestRelease(const std::string &owner, const std::string &name, std::string &error);
+    // "v0.20", "v0.20-2" (made again) or "v0.20-beta1" (before it): whether the second comes after the first. False for anything else.
+    bool newer(const std::string &own, const std::string &other);
 
     // Run by Wine (Proton): ntdll has wine_get_version.
     bool runningUnderWine();
