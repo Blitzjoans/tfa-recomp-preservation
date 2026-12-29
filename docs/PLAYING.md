@@ -19,10 +19,10 @@ Something not working? See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 - **A graphics card with DirectX 12 and Vulkan.** Any recent AMD, NVIDIA or Intel card works.
   Vulkan is used once, to make the HD textures.
 - **About 15 GB of free space.**
-- **Your own disc image of Transformers (USA)**, `SLUS-20668`, as an `.iso` file.
+- **Your own disc image of the European Transformers**, `SLES-52388`, as an `.iso` file.
   You can make one from your own disc with a DVD drive and a tool such as ImgBurn.
-  The European release, `SLES-52388`, works too, experimentally (see [The European disc](#the-european-disc)).
-  **Other languages need the European disc**: the USA disc has English only.
+  It is the disc this edition is made and tried with (see [The European disc](#the-european-disc)). The USA one, `SLUS-20668`,
+  should work too, but nobody has tried it with this edition's changes, and it has English only.
   The Japanese release does not work yet.
 
 The setup installs the rest: Git, Python and the Visual Studio C++ build tools. Windows may ask for permission.
@@ -33,29 +33,23 @@ below shows where each layout keeps its files.
 
 ## Install
 
-### With the setup program (recommended)
+### With a download (recommended)
 
-1. Download **`tfa-setup.exe`** from the [latest release](https://github.com/kayliox/transformers-armada-recomp/releases/latest).
-2. Run it. Pick your disc image and an empty install folder, then press **Install**.
-3. Wait. The setup shows each step as it goes:
-   - the tools it needs are installed;
-   - your disc is checked and the game is built from it (about 15 to 25 minutes the first time);
-   - the HD textures are made on your graphics card (from tens of minutes to a few hours; you can skip this
-     step and play with the original textures).
-4. Press **Play**.
-
-The setup holds no game code. It downloads this repository, and everything else is made on your PC from your disc.
+The steps for a Windows PC, a Steam Deck and an Android phone are in the [README](../README.md#install). A downloaded copy keeps
+everything in one folder of its own, by default `Transformers Armada` in the `Games` folder of one of your drives (the setup shows
+which, and you can choose another). It has no HD textures. What follows, down to the game's own menus, is about a build made by hand.
 
 ### From the command line
 
 ```powershell
-git clone --recursive https://github.com/kayliox/transformers-armada-recomp
-cd transformers-armada-recomp
+git clone --recursive -b modos-ps2-pc https://github.com/Blitzjoans/tfa-recomp-preservation
+cd tfa-recomp-preservation
 .\setup.ps1 -Iso "D:\Games\Transformers (USA).iso"
 ```
 
 - `-InstallPrerequisites` installs any missing tools with winget.
 - `-SkipHdTextures` leaves out the HD textures. You can make them later in the game (F1 > Graphics > Make HD textures) or run `setup.ps1` again.
+- `-MakingOf video.mp4` and `-Manual manual.pdf` add your own video and manual to the main menu.
 - If the setup stops, run it again. Finished steps are kept.
 
 For a manual build, see [BUILDING.md](BUILDING.md).
@@ -127,7 +121,8 @@ original buttons.)
 
 ### Keyboard and mouse
 
-Click into the game window to give the mouse to the game. **Esc** gives it back.
+Click into the game window to give the mouse to the game. **Esc** gives it back. A phone with a keyboard and a mouse connected
+plays the same way: its touch controls go away, and a finger on the screen brings them back.
 
 | Action | Keys |
 |---|---|
@@ -371,8 +366,7 @@ nothing moves there.
 
 ## The European disc
 
-Support for the European release (`SLES-52388`) is experimental: it plays, but it is played less than the USA disc.
-Please report what does not work.
+The European release (`SLES-52388`) is the one this edition is made and tried with.
 
 - **Language (European disc only)**: English, French, German, Spanish or Italian, text and voices:
   **F1 > Gameplay > Language**. Auto follows your Windows language. The USA disc has English only, and has no such

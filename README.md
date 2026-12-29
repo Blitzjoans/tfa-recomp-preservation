@@ -22,9 +22,8 @@ This is an alternative version of
   line) are smoothed without replacing them. Each one has a row in the menu, and turning it off brings the original back.
 
 > [!IMPORTANT]
-> **There is no game here and nothing to download ready to play.** You build it from your own disc. A finished program or APK would
-> hold code taken from the game, so none is shared. The `tfa-setup.exe` of the original project installs the original, without
-> any of this.
+> **There is no game here.** What you download is the program, and each device makes the game's part from your own disc: you open one
+> file, press *Install the game* and play. [How to install it](#install).
 
 ## Where it runs
 
@@ -37,8 +36,8 @@ This is an alternative version of
 | **PS Vita** | An experiment, not playable yet |
 | **Linux without Proton** | As in the original project, not compiled again since these changes |
 
-Everything was made and tested with the **European disc (SLES-52388)**. The American one (SLUS-20668) should work, but nobody has tried
-it with these changes.
+Everything was made and tested with the **European disc (SLES-52388)**, the only one the downloads take. The American one (SLUS-20668) needs
+a build by hand, and nobody has tried it with these changes.
 
 ## Two ways to play, changed from the menu
 
@@ -61,9 +60,70 @@ one, in the same place. Each mode keeps its own settings and they all share your
 
 ## Install
 
-You need Windows 10 or 11 (64-bit), a graphics card with DirectX 12, about 15 GB free and **your own disc as an `.iso` file**.
+You need **your own European disc (SLES-52388) as an `.iso` file**. From the [downloads](https://github.com/Blitzjoans/tfa-recomp-preservation/releases/latest), take your device's:
 
-**1. Get the code.** With [Git](https://git-scm.com/download/win) installed, open PowerShell in the folder where you want the game:
+| Device | Download | When it ends |
+|---|---|---|
+| **Windows PC** | [Transformers-Armada-setup.exe](https://github.com/Blitzjoans/tfa-recomp-preservation/releases/latest/download/Transformers-Armada-setup.exe) | An icon on the desktop |
+| **Steam Deck** | [Transformers-Armada-Steam-Deck.desktop](https://github.com/Blitzjoans/tfa-recomp-preservation/releases/latest/download/Transformers-Armada-Steam-Deck.desktop) | The game in your Steam library |
+| **Android phone** | [Transformers-Armada.apk](https://github.com/Blitzjoans/tfa-recomp-preservation/releases/latest/download/Transformers-Armada.apk) | The app, ready. No PC needed |
+
+The setup screen is the same on all of them. As soon as it finds your disc, it takes the game's backgrounds and letters from it:
+
+![The setup screen: the disc found, installing and installed](docs/images/fork-setup-en.jpg)
+
+Two things are optional, and appear later in the game's main menu: the Director's Cut's *making of* video (an `.mp4` with *making of* in
+its name) and the printed manual (a `.pdf` with *manual* in its name). Leave them beside the disc's image and it will find them.
+
+### On a Windows PC
+
+Windows 10 or 11 (64-bit), a graphics card with DirectX 12 and about 6 GB free.
+
+1. Leave the disc's image in Downloads, or in the same folder as the setup.
+2. Open `Transformers-Armada-setup.exe` and press *Install the game*. It takes a few minutes: it copies the disc and makes the game's
+   part on your PC. It installs nothing else and asks for no administrator rights.
+3. Open **Transformers Armada** from the desktop.
+
+> [!NOTE]
+> If Windows says it *protected your PC*, that is because the program is not signed: *More info > Run anyway*.
+
+### On a Steam Deck
+
+1. In desktop mode, with the disc's image in Downloads, open `Transformers-Armada-Steam-Deck.desktop`. If the Deck asks, say that you
+   want to run it.
+2. Say yes in its window. It downloads the program, closes Steam for a moment, adds the game to your library with Proton already chosen,
+   and opens Steam again.
+3. Open **Transformers Armada** from the library and press *Install the game*. After that it plays from Gaming Mode too.
+
+### On an Android phone
+
+Android 13 or later and an Adreno 700 or 800 GPU. Most Mali ones cannot run it ([what it needs](android/README.md)).
+
+1. With the disc's image in Downloads, open `Transformers-Armada.apk` and install it. Android asks for permission, because it does not come
+   from its store.
+2. Open the app and press *Install the game*. The phone copies the disc and makes its part of the game. That last step takes it a while,
+   only once; if you cut it short, it goes on from where it was.
+
+### All of it from the PC
+
+In the PC's setup screen, *Steam Deck and phone* makes a folder with everything ready to copy to the Deck or the phone, and a text that
+says what to do with it. It is for when you would rather download nothing there.
+
+### Afterwards
+
+| | |
+|---|---|
+| **Go back to the setup screen** | F1 > *About*. Add the video or the manual there, or uninstall |
+| **Update** | F1 > *About* says whether there is a newer version and opens its page. It installs over the old one; your saved games and settings stay |
+| **Uninstall** | From the setup screen, keeping your saved games if you want |
+| **HD textures** | Not in this downloaded version: they need the game built by hand, as told below |
+
+<details>
+<summary><b>Building it by hand, with the HD textures</b></summary>
+
+&nbsp;
+
+It needs about 15 GB free. With [Git](https://git-scm.com/download/win) installed, in PowerShell:
 
 ```powershell
 git clone --recursive -b modos-ps2-pc https://github.com/Blitzjoans/tfa-recomp-preservation
@@ -73,50 +133,26 @@ git clone --recursive -b modos-ps2-pc https://github.com/Blitzjoans/tfa-recomp-p
 cd tfa-recomp-preservation
 ```
 
-**2. Build it from your disc.** Change the path to your own:
-
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Iso "D:\Games\Transformers.iso" -InstallPrerequisites -SkipHdTextures
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Iso "D:\Games\Transformers.iso" -InstallPrerequisites
 ```
 
-It checks the disc, copies its files, translates the game's code and builds the program. `-InstallPrerequisites` installs the
-tools you lack (Python and Microsoft's C++ tools, several GB). The first time takes about 15 to 25 minutes.
+It installs the free tools you lack (Python and Microsoft's C++ ones), builds the game and then makes the HD textures, which take ten
+minutes to an hour or more. `-SkipHdTextures` leaves them out. For the video and the manual, add
+`-MakingOf "video.mp4" -Manual "manual.pdf"`. Then play with `Play.bat`.
 
-**3. Play** with `Play.bat`.
-
-### The setup screen
-
-On another PC, a Deck or a phone, the program can arrive without the game's files. It then opens this screen, looks for your disc's image beside itself
-and asks before copying it:
-
-![The setup screen: found, ready, installing, installed](docs/images/fork-setup-en.jpg)
-
-It can also uninstall the game later, and keeps your saved games if you want.
-
-### On a Steam Deck
-
-1. Build it on a PC and copy the whole folder to the Deck.
-2. In desktop mode, add `out\build\transformers\RelWithDebInfo\TransformersRecomp.exe` to Steam as a non-Steam game.
-3. In its properties, under Compatibility, choose Proton Experimental.
-
-### On Android
-
-You make the APK on your PC, from your disc. It asks for several tools installed by hand: [android/README.md](android/README.md)
-has the steps and the phones that can run it. The game's files go in from the app itself, with the screen above.
-
-### Extras
-
-| What | How |
+| More | |
 |---|---|
-| **HD textures**, made on your graphics card from your disc | In the game, F1 > Graphics > *Make HD textures*, or leave `-SkipHdTextures` out in step 2. Ten minutes to an hour or more |
-| **Sharp letters and button pictures** only | Step 2 already makes them. Again: `.\tools\make_hd_textures.ps1 -FontsOnly` |
-| **The setup screen's background** | [tools/setup_screen/README.md](tools/setup_screen/README.md) |
-| **Vulkan version** | `.\build.ps1 -SkipRecompile -Vulkan -BuildDir build-vulkan` |
-| **Making of and printed manual** in the main menu | Bring your own files: [docs/PLAYING.md](docs/PLAYING.md) |
+| The sharp letters and button pictures again, on their own | `.\tools\make_hd_textures.ps1 -FontsOnly` |
+| Vulkan version | `.\build.ps1 -SkipRecompile -Vulkan -BuildDir build-vulkan` |
+| An APK with the game inside, for your phone | [android/README.md](android/README.md) |
+| How the downloads are made | [game_module/README.md](game_module/README.md) |
 
-If Windows refuses to run a `.ps1`, put `powershell -ExecutionPolicy Bypass -File` in front of it, as in step 2.
+More in [docs/BUILDING.md](docs/BUILDING.md).
 
-More about building: [docs/BUILDING.md](docs/BUILDING.md). If something fails: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+</details>
+
+If something fails: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Before and after
 
@@ -214,7 +250,7 @@ The complete list, with what is different by default, is in **[FORK.md](FORK.md)
 - Very few people have tried it: one PC, one Steam Deck and one phone.
 - Loose objects in the distance (huts, barrels) still come in dot by dot. They have no simple model to change from.
 - No HD textures or HD films on Android, and most phones with Mali graphics cannot run it.
-- The game's updater follows this repository, so each update builds again on your PC.
+- The app that makes the game on the phone itself and the Steam Deck's setup are new and have hardly been tried.
 
 ## Credits and licence
 

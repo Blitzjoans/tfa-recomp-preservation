@@ -9,8 +9,9 @@ sonido son obra del proyecto original. Esta página cuenta lo que se ha añadido
 La idea es conservar el juego tal como era en las máquinas que la gente tiene hoy: un modo PS2 fiel junto al de PC, un modo para la
 Steam Deck, una versión de Android y los primeros pasos de una de PS Vita.
 
-**Aquí no está el juego.** Ni archivos del disco, ni un programa listo para abrir, ni una APK: llevarían código sacado del juego.
-Cada uno compila la suya con su propio disco, igual que en el original.
+**Aquí no está el juego**, ni en las descargas: llevan el programa, y la parte que sale del disco la crea cada aparato con el disco de
+su dueño ([game_module/README.md](game_module/README.md)). Un programa compilado a mano, con `setup.ps1` o `android/build_apk.py`, sí
+lleva código del juego dentro y es solo para quien lo hace.
 
 ## De un vistazo
 
@@ -50,6 +51,8 @@ guarda sus propios ajustes y todos comparten las partidas.
 - El tamaño del dibujo se ajusta solo a lo que da la gráfica, y cada pasada carga únicamente la parte de la imagen que toca.
 - Le pide menos al móvil cuando se templa, antes de que el móvil se frene solo.
 - Los controles táctiles enseñan los botones del mando de la PS2. Al conectar un mando, salen los suyos.
+- Con teclado y ratón conectados se juega como en el PC: se quitan los controles táctiles, la cámara va con el ratón y los avisos
+  enseñan las teclas. Al tocar la pantalla con el dedo, los controles vuelven.
 - El juego se instala dentro de la app con la imagen de tu disco o con un `.zip` que la lleve.
 - Sonido hasta el 200 % con limitador, y un registro que se puede compartir si algo falla.
 - Necesita Android 13 y una gráfica con lo que pide [android/README.md](android/README.md). A casi todas las Mali les falta algo.
@@ -88,8 +91,13 @@ Cada cosa tiene su propia fila en F1.
 
 ## Instalación y extras
 
-- **Pantalla de instalación dentro del programa**, con el aspecto del menú principal. Pide la imagen de tu disco, la comprueba y la
-  copia. Encuentra sola lo que haya junto al programa, también dentro de un `.zip`.
+- **Descargas para Windows, Steam Deck y Android** en [Releases](https://github.com/Blitzjoans/tfa-recomp-preservation/releases), que no
+  necesitan Visual Studio, Python ni Git. El programa trae un traductor y un compilador propios y crea con ellos la parte del juego, en
+  el PC o en el mismo móvil. Si se corta, sigue por donde iba.
+- **Una sola pantalla de instalación en todas**, con el aspecto del menú principal. Encuentra la imagen del disco, el vídeo y el manual
+  que haya cerca, también dentro de un `.zip`, y saca del disco los fondos, las letras nítidas y el icono en cuanto lo tiene.
+- **Desde el PC** prepara también una carpeta para la Steam Deck o para el móvil.
+- **En la Steam Deck** se añade solo a Steam, con Proton elegido.
 - **Desinstalar desde el programa**, conservando las partidas si quieres.
 - **Dos filas nuevas en el menú principal**, solo si pones tú los archivos: el *Cómo se hizo* del Director's Cut (con línea de
   tiempo) y el *Manual* impreso. No van incluidos.
@@ -112,14 +120,12 @@ Comparado con el modo PC del original: los árboles cambian por píxeles, el esc
 suaves (de *Medio* para arriba), al transformarte hay un desenfoque ligero y la mira va firme. F1 apaga cada cosa. El modo PS2 no
 lleva nada de esto.
 
-## Cómo compilarlo
+## Cómo instalarlo
 
-- **PC y Steam Deck:** los pasos están en el [README](README.es.md#instalar), y hay más en [docs/BUILDING.md](docs/BUILDING.md). Para la
-  Deck, se compila en un PC y se copia la carpeta.
-- **Android:** [android/README.md](android/README.md). **PS Vita:** [vita/README.md](vita/README.md). De momento las dos piden
-  herramientas instaladas a mano.
+Con las descargas: los pasos están en el [README](README.es.md#instalar). Para compilarlo a mano, [docs/BUILDING.md](docs/BUILDING.md) y
+[android/README.md](android/README.md). La [PS Vita](vita/README.md), de momento, solo así.
 
-No uses el `tfa-setup.exe` del original: instala y actualiza el original, sin estos cambios. El número propio de este fork está en
+El `tfa-setup.exe` del original instala y actualiza el original, sin estos cambios. El número propio de este fork está en
 [EDITION](EDITION) y en F1 > Acerca de.
 
 ## Límites conocidos

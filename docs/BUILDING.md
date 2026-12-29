@@ -11,8 +11,8 @@ the port.
 - **Python 3.11 or newer** with Pillow and numpy (`pip install pillow numpy`).
 - **Git.**
 - About 15 GB of free space.
-- Your own disc image of **Transformers (USA)**, `SLUS-20668`, or of the European release, `SLES-52388`
-  (experimental).
+- Your own disc image of the European **Transformers**, `SLES-52388`, or of the USA one, `SLUS-20668` (not tried with this
+  edition's changes).
 
 `setup.ps1 -InstallPrerequisites` installs the missing tools with winget.
 

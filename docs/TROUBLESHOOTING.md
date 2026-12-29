@@ -4,8 +4,26 @@
 
 ### The setup says my disc is not supported
 
-**Transformers (USA)**, `SLUS-20668`, works, and the European release, `SLES-52388`, experimentally. The Japanese
-release does not work yet. Make sure the file is a full `.iso` image of the disc, not a compressed or partial copy.
+The downloads take the European **Transformers**, `SLES-52388`, and no other. A build by hand takes the USA one, `SLUS-20668`, too
+(nobody has tried it with this edition's changes). The Japanese release does not work yet. Make sure the file is a full `.iso` image of
+the disc, not a compressed or partial copy.
+
+### The setup says the game's code could not be made
+
+Open it again and press the same button: it goes on from where it stopped. If it stops at once every time:
+
+- **On Windows**, an antivirus may have taken away `clang.exe`, `lld.exe` or `tf-make-game.exe`, in the `maker` folder of the game's own:
+  they are the compiler that makes the game's part, and new to it. Add that folder as an exclusion and run the download again.
+- **On a phone**, free 1 GB and keep the app on the screen while it works: Android stops what an app does out of sight.
+
+### Android says "App not installed", or that the package conflicts with another
+
+The one on the phone was signed with another key, an APK made on your own PC for example. Uninstall it first. Its folder has your saved
+games: tick Android's question about keeping its data, or copy `Android/data/org.tfarmada.recomp/files` somewhere before.
+
+### The Steam Deck's icon opens as a text file
+
+Right click it > Properties > Permissions > *Is executable*, and open it again.
 
 ### "cmake not found" or "python not found" right after the setup installed it
 

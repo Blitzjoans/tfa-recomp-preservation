@@ -59,7 +59,7 @@ const REPO_BRANCH: Option<&str> = match (option_env!("TFA_REPO_BRANCH"), option_
 const EDITION: &str = include_str!("../../EDITION");
 const MODS: bool = option_env!("TFA_MODS").is_some();
 const USA_ISO_SIZE: u64 = 2_900_951_040; // Transformers (USA), SLUS-20668
-const PAL_ISO_SIZE: u64 = 4_546_691_072; // Transformers (Europe), SLES-52388: experimental, maintained by a contributor
+const PAL_ISO_SIZE: u64 = 4_546_691_072; // Transformers (Europe), SLES-52388: the one this edition is made with
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// This program's copy in the install folder, and the update script's name in the checkout.

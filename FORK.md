@@ -9,8 +9,9 @@ renderer and the sound are the original project's work. This page lists what was
 The aim is to keep the game playable as it was, on the machines people own today: a faithful PS2 mode beside the PC one, a
 Steam Deck mode, an Android version and the first steps of a PS Vita one.
 
-**There is no game here.** No disc files, no program ready to run and no APK: they would hold code made from the game. You build
-yours from your own disc, as with the original.
+**There is no game here**, nor in the downloads: they hold the program, and what comes from the disc is made on each device from its
+owner's disc ([game_module/README.md](game_module/README.md)). A program built by hand, with `setup.ps1` or `android/build_apk.py`,
+does hold the game's code and is only for whoever builds it.
 
 ## At a glance
 
@@ -50,6 +51,8 @@ its own settings, and all of them share the saved games.
 - The picture's size follows what the graphics chip manages, and each pass loads only the part of the picture it touches.
 - It asks less of the phone when it gets warm, before the phone slows itself down.
 - The touch controls show the PS2 pad's buttons. A connected gamepad shows its own.
+- With a keyboard and a mouse connected it plays as on the PC: the touch controls go away, the mouse turns the view and the
+  hints show the keys. A finger on the screen brings the touch controls back.
 - The game is installed inside the app from your disc's image, or from a `.zip` that holds it.
 - Sound up to 200 % with a limiter, and a log you can share after a crash.
 - Needs Android 13 and a GPU with the Vulkan features listed in [android/README.md](android/README.md). Most Mali GPUs lack one.
@@ -89,8 +92,13 @@ Each of these has its own row in F1.
 
 ## Installing and extras
 
-- **A setup screen inside the program** that looks like the game's main menu. It asks for your disc's image, checks it and copies
-  it. It finds by itself what lies beside the program, inside a `.zip` too.
+- **Downloads for Windows, Steam Deck and Android** in [Releases](https://github.com/Blitzjoans/tfa-recomp-preservation/releases), with no
+  need for Visual Studio, Python or Git. The program brings a translator and a compiler of its own and makes the game's part with them,
+  on the PC or on the phone itself. Cut short, it goes on from where it was.
+- **One setup screen on all of them**, which looks like the game's main menu. It finds the disc's image, the video and the manual lying
+  near, inside a `.zip` too, and takes the backgrounds, the sharp letters and the icon from the disc as soon as it has it.
+- **From the PC** it can also get a folder ready for the Steam Deck or the phone.
+- **On the Steam Deck** it adds itself to Steam, with Proton chosen.
 - **Uninstalling from the program**, with your saved games kept if you want.
 - **Two new rows in the main menu**, only if you bring the files: the *making of* from the Director's Cut (with a time line) and the
   printed *manual*. Neither is included.
@@ -112,14 +120,12 @@ Written apart, since they may be useful there as well:
 Compared with the original's PC mode: trees change by pixels, scenery morphs, shots and explosions are soft (from *Medium* up),
 transforming has a light blur and the crosshair is steady. F1 turns each one off. The PS2 mode has none of them.
 
-## Building it
+## Installing it
 
-- **PC and Steam Deck:** the steps are in the [README](README.md#install), and more in [docs/BUILDING.md](docs/BUILDING.md). For the
-  Deck, build on a PC and copy the folder.
-- **Android:** [android/README.md](android/README.md). **PS Vita:** [vita/README.md](vita/README.md). Both ask for tools installed by
-  hand, for now.
+With the downloads: the steps are in the [README](README.md#install). To build it by hand, [docs/BUILDING.md](docs/BUILDING.md) and
+[android/README.md](android/README.md). The [PS Vita](vita/README.md) has only that way, for now.
 
-Do not use the original's `tfa-setup.exe`: it installs and updates the original, without these changes. This fork's own number is in
+The original's `tfa-setup.exe` installs and updates the original, without these changes. This fork's own number is in
 [EDITION](EDITION) and in F1 > About.
 
 ## Known limits
