@@ -50,9 +50,10 @@ jobs:
           fi
           key="$RUNNER_TEMP/app.keystore"
           printf %s "$KEYSTORE" | base64 -di > "$key" || true
-          print=$(keytool -list -keystore "$key" -storepass "${PASSWORD:-android}" 2>&1 | grep 'SHA-256' || true)
-          rm -f "$key"
-          [ -n "$print" ] || { echo "::error::ANDROID_KEYSTORE is not a key store in base64, or its password is another"; exit 1; }
+          said=$("${JAVA_HOME_17_X64:+$JAVA_HOME_17_X64/bin/}keytool" -list -keystore "$key" -storepass "${PASSWORD:-android}" 2>&1 || true)
+          print=$(echo "$said" | grep 'SHA-256' || true)
+          size=$(wc -c < "$key"); rm -f "$key"
+          [ -n "$print" ] || { echo "::error::ANDROID_KEYSTORE is not a key store in base64, or its password is another: ${#KEYSTORE} characters, $size bytes; $(echo "$said" | head -1)"; exit 1; }
           echo "::notice::The app's key, ${print#*fingerprint }"
 
   windows:
