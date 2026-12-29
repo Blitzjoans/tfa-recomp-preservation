@@ -223,9 +223,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          here="https://github.com/$GITHUB_REPOSITORY/releases/download/$TF_RELEASE"
+          # (the Steam Deck's icon is also how the game is updated there: opened again, it has to bring the newest version, not its own)
+          from="https://github.com/$GITHUB_REPOSITORY/releases/latest/download"
+          if [[ "$TF_RELEASE" == *-beta* ]]; then from="https://github.com/$GITHUB_REPOSITORY/releases/download/$TF_RELEASE"; fi
           cp installer/deck/steam_deck.py files/
-          sed "s|@ADDRESS@|$here|g" installer/deck/Transformers-Armada-Steam-Deck.desktop.in > files/Transformers-Armada-Steam-Deck.desktop
+          sed "s|@ADDRESS@|$from|g" installer/deck/Transformers-Armada-Steam-Deck.desktop.in > files/Transformers-Armada-Steam-Deck.desktop
           (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           sed -e "s|@REPO@|$GITHUB_REPOSITORY|g" -e "s|@TAG@|$TF_RELEASE|g" -e "s|@COMMIT@|$GITHUB_SHA|g" installer/release/notes.md > notes.md
           kind=--latest
