@@ -1,3 +1,8 @@
+> **This is a fork.** It adds a PS2 mode, a Steam Deck mode, an Android version and more to
+> [kayliox/transformers-armada-recomp](https://github.com/kayliox/transformers-armada-recomp).
+> **[What it changes](FORK.md)** ([en español](FORK.es.md)). The rest of this page is the original's: its download buttons and
+> `tfa-setup.exe` install the original, without these changes. To get this version, [build it](docs/BUILDING.md) from here.
+
 <p align="center">
   <img src="docs/images/hero.jpg" alt="Optimus Prime on the jungle path in Amazon Basin, Direct3D 12 renderer at 21:9" width="100%">
 </p>

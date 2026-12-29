@@ -208,7 +208,7 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Draw distance | How far you see detail. Under Advanced: scenery, forest, far trees, grass and ground detail separately. |
 | Trees | Every tree as a full 3D model at any distance. Looks best, costs the most. |
 | Tree change: picture to 3D | How a far tree's flat picture turns into its 3D model as you come nearer. Dithered: pixel by pixel over a longer stretch, as newer games do it (the PC mode's). See-through (PS2): the console's own short fade. |
-| Scenery change: plain to detailed | How a bridge, a temple or a building turns from its plain far-away model into the detailed one, and how barrels, huts and pillars appear. Dithered: pixel by pixel over a longer stretch (the PC mode's). At once (PS2): as on the console. |
+| Scenery change: plain to detailed | How a bridge, a temple or stairs turn from their plain far-away model into the detailed one. Original (PS2): from one moment to the next, as on the console. Dithered: the detailed one comes in over the plain one in a fine pattern of pixels (Low's and Android's). Morph: the shapes turn into each other (the PC mode's). With both, barrels, huts and pillars appear in the pattern. |
 | Hidden objects | Skipped: what walls and hills hide from the camera is not drawn (tested against the picture of a few frames before). Less work for the processor, most in closed places. |
 | Tiny distant objects | Drops scenery a few pixels tall sooner than the console did. |
 | Beyond the picture's edges | How much is drawn just outside the view. None is the console's; a little more hides objects appearing at the edges when you turn fast. |
