@@ -4133,7 +4133,8 @@ namespace nr
                 // draws to the list or leaves this without its draw).
                 Draw &d = g_frame.draws.emplace_back();
                 d.forest = forestDrawing();
-                d.lodSide = static_cast<uint8_t>(lodShare(d.lodShare));
+                if (const LodShare l = lodShare(); l.side)
+                    d.lodSide = static_cast<uint8_t>(l.side), d.lodShare = l.share, d.lodGroup = l.piece, d.lodLevels = l.levels, d.lodLevel = l.level;
                 d.opaqueEnd = occlusion_cull::takeOpaqueEnd();
                 // The target and screen as the game set them up (func_00225D60's GS register
                 // shadow: FRAME_1; XYOFFSET_1, 12.4 fixed point; SCISSOR_1, inclusive pixels).
@@ -4643,7 +4644,8 @@ namespace nr
                 d.mesh = std::move(piece.mesh);
                 d.fromList = true;
                 d.forest = forestDrawing();
-                d.lodSide = static_cast<uint8_t>(lodShare(d.lodShare));
+                if (const LodShare l = lodShare(); l.side)
+                    d.lodSide = static_cast<uint8_t>(l.side), d.lodShare = l.share, d.lodGroup = l.piece, d.lodLevels = l.levels, d.lodLevel = l.level;
                 if (framesDeferred() || !fieldAMatrix(d.matrix))
                     std::memcpy(d.matrix, g_matrix, sizeof(g_matrix));
                 d.camera = view_turn::cameraIndex();

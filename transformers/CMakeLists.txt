@@ -58,7 +58,7 @@ endif()
 # only the core. Grows step by step (S0: the backends' base, the passes, the upscaler, the policy; S9a: the window, S9b: its swap chain). Its
 # compile flags are the game target's own, set together below (nr_core S7a: S0-S5's files had lost /Ob2 and /GS- when they
 # left the game).
-set(TF_NR_CORE_REGEX "/(nr_(d3d|backend|passes|taa|policy|core_hooks|core_api|pacelog|pace|queue|pictures|movie_core|mips|texture|hires|frame|draw|window|swapchain|submit)|ext/bc7enc/bc7(enc|decomp))\\.cpp$")
+set(TF_NR_CORE_REGEX "/(nr_(d3d|backend|passes|taa|policy|core_hooks|core_api|pacelog|pace|queue|pictures|movie_core|mips|texture|hires|frame|lodmorph|draw|window|swapchain|submit)|ext/bc7enc/bc7(enc|decomp))\\.cpp$")
 set(TF_NR_CORE_SOURCES ${TF_NATIVE_RENDER_SOURCES})
 list(FILTER TF_NR_CORE_SOURCES INCLUDE REGEX "${TF_NR_CORE_REGEX}")
 list(FILTER TF_NATIVE_RENDER_SOURCES EXCLUDE REGEX "${TF_NR_CORE_REGEX}")

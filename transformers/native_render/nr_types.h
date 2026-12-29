@@ -239,8 +239,10 @@ namespace nr
         bool hasB = false, hasClipB = false, turned = false;
         bool sceneMotion = false; // (TODO 299) the scene's 3D for the temporal upscaler: jittered, its motion written (poses::assign)
         bool forest = false;      // drawn by the forest's own drawing (0x429510): its fades may be dithered (setTreeDither)
-        uint8_t lodSide = 0;      // a piece of the level changing between two detail levels (setLodShare): 1 the nearer, 2 the next
+        uint8_t lodSide = 0;      // a piece of the level changing between two detail levels (setLodShare): 1 the nearer, 2 the next, 3 in both
         float lodShare = 0.0f;    // (the nearer one's share of the pixels)
+        uint32_t lodGroup = 0;    // (which piece: all its models' draws carry the same; 0: nothing to change into, it thins out)
+        uint8_t lodLevels = 0, lodLevel = 0; // (the detail levels this model is made for, a bit each, and the one shown now)
         bool opaqueEnd = false;   // the first draw after the scene's opaque lists: the depth for Frame::occlusion is read before it
         uint8_t camera = 255; // (N9's turn for every picture: the camera matrices it was made with - view_turn.h's index)
         float matrixB[16] = {}, clipB[16] = {};
@@ -654,8 +656,9 @@ namespace nr
         bool sceneMotion = false; // (TODO 299: Draw::sceneMotion)
         // A forest tree's change between its flat picture and its 3D model, dithered (the shader's `dither`): x 0 not, 1 the
         // picture (y its share), 2 the 3D tree (its strength in its colour's alpha). A piece of the level changing its detail
-        // (Draw::lodSide): 1 its nearer model (y its share), 3 the next one (what the first leaves).
-        float dither[2] = {};
+        // (Draw::lodSide): 1 its nearer model (y its share), 3 the next one (what the first leaves); z: drawn that far back
+        // (the pixels the other model has, for where it has nothing: nr_lodmorph.h).
+        float dither[3] = {};
     };
     void buildPasses(const Draw &draw, std::vector<Pass> &out);
     // (TODO 305 (7)) The motion trail's look (the 0x2220 after-image of flyers and dashes; TF_MOTION_TRAILS): 0 the

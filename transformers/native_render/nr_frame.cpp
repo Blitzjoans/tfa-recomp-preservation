@@ -9,6 +9,8 @@
 #include "nr_types.h"
 #include "nr_draw.h"
 #include "nr_device.h"
+#include "nr_lodmorph.h"
+#include "nr_lodshare.h"
 #include "nr_backend.h"
 #include "nr_policy.h"
 #include "nr_taa.h"
@@ -50,10 +52,9 @@ namespace nr
     void setForestDrawing(bool on) { g_forestDrawing.store(on, std::memory_order_relaxed); }
     bool forestDrawing() { return g_forestDrawing.load(std::memory_order_relaxed); }
     // (the game's thread alone: set as it draws, read as its draws are taken)
-    static int g_lodSide = 0;
-    static float g_lodShare = 0.0f;
-    void setLodShare(int side, float share) { g_lodSide = side, g_lodShare = share; }
-    int lodShare(float &share) { return share = g_lodShare, g_lodSide; }
+    static LodShare g_lodShare;
+    void setLodShare(const LodShare &share) { g_lodShare = share; }
+    LodShare lodShare() { return g_lodShare; }
     // A tree that may be fading because it is close to the camera, between it and the player (the game's own fade: from 9 units
     // on, 0x6CDF64), not because it changes: what its see-through pixels leave to be seen - the crosshair among it - stays so.
     static bool treeByCamera(const Draw &d)
@@ -4033,6 +4034,7 @@ namespace nr::frame
         static std::vector<std::vector<uint32_t>> mergeMembers; // (a host's members, in draw order, itself not among them)
         static std::vector<float> mergeExtra;                   // (the host's members' instance entries, 52 floats each, lean)
         mergeHost.assign(input.draws.size(), -1);
+        lodmorph::begin(input.draws); // (the level's pieces changing their detail)
         for (auto &mm : mergeMembers)
             mm.clear();
         if (mergeMembers.size() < input.draws.size())
@@ -4043,7 +4045,7 @@ namespace nr::frame
             const bool ditherOn = g_treeDither.load(std::memory_order_relaxed); // (the trees by the camera apart: ditherTree)
             auto keyOf = [&](const Draw &d) -> uint64_t {
                 const Qword *block = d.shader.blockOf(Routine::Instances);
-                if (instOff || !block || !d.mesh || d.lodSide || d.cloud || d.meshB || layersoft::isLayer(d) || d.mesh->immediate || d.mesh->sprites ||
+                if (instOff || !block || !d.mesh || d.lodSide == 1u || d.lodSide == 2u || d.cloud || d.meshB || layersoft::isLayer(d) || d.mesh->immediate || d.mesh->sprites ||
                     block - d.shader.data.data() + 13 > static_cast<std::ptrdiff_t>(d.shader.data.size()))
                     return 0u;
                 if (glow.found && glow.role[static_cast<size_t>(&d - input.draws.data())] != 0u)
@@ -4194,14 +4196,17 @@ namespace nr::frame
             // size - in the frame's ring; the rest read a zero stride's one entry)
             gfx::RingSpan vertexB; // (empty: none)
             bool hasVertexB = false;
-            if (m && draw.meshB && draw.meshB->vertices.size() == draw.mesh->vertices.size())
+            // (a piece of the level sliding from one detail model onto the other: its vertices' places there in the same stream)
+            const lodmorph::Place *const slide = draw.lodSide ? lodmorph::of(static_cast<size_t>(&draw - input.draws.data())) : nullptr;
+            const std::shared_ptr<const Mesh> &meshB = slide && slide->places ? slide->places : draw.meshB;
+            if (m && meshB && meshB->vertices.size() == draw.mesh->vertices.size())
             {
-                const uint64_t bytes = draw.meshB->vertices.size() * kVertexBStride;
+                const uint64_t bytes = meshB->vertices.size() * kVertexBStride;
                 gfx::RingSpan vbSpan;
                 if (dev.ringAlloc(gfx::RingKind::Vertices, static_cast<uint32_t>(bytes), 16u, vbSpan))
                 {
                     std::vector<uint8_t> packed(static_cast<size_t>(bytes));
-                    const std::vector<Vertex> &verticesB = softLayer ? layersoft::entry(draw.meshB).vertices : draw.meshB->vertices;
+                    const std::vector<Vertex> &verticesB = softLayer && meshB == draw.meshB ? layersoft::entry(meshB).vertices : meshB->vertices;
                     for (size_t k = 0; k < verticesB.size(); ++k)
                     {
                         const Vertex &v = verticesB[k];
@@ -4276,12 +4281,41 @@ namespace nr::frame
                     }
                 }
             }
-            if (draw.lodSide)
-                for (Pass &p : g.passes)
+            if (draw.lodSide == 1u || draw.lodSide == 2u)
+            {
+                // Which pixels: `under` those the pattern has under y, `over` the others.
+                constexpr float all = 0.0f, under = 1.0f, over = 3.0f;
+                const bool nearer = draw.lodSide == 1u, slides = slide && slide->places && hasVertexB;
+                for (size_t k = 0; k < g.passes.size(); ++k)
                 {
-                    p.dither[0] = draw.lodSide == 1u ? 1.0f : 3.0f;
+                    Pass &p = g.passes[k];
+                    p.dither[0] = nearer ? under : over;
                     p.dither[1] = draw.lodShare;
+                    if (!slide || ((p.test >> 16) & 1u) == 0u || ((p.test >> 17) & 3u) < 2u) // (no other model, or no depth test)
+                        continue;
+                    // What lies behind the piece is not to show through it: one of the two models is always there whole, some of
+                    // its pixels a little further back, seen where the other one has nothing (nr_lodmorph.h).
+                    float behind = -1.0f; // (which pixels are drawn a second time, further back)
+                    if (slides) // (the two shapes are one or nearly: both whole)
+                        behind = nearer ? over : under;
+                    else if (draw.lodShare < 0.5f) // (the detailed one comes in over the plain one,
+                    {
+                        p.dither[1] = 2.0f * draw.lodShare;
+                        behind = nearer ? -1.0f : under;
+                    }
+                    else if (nearer) // then the plain one goes, from behind the detailed one)
+                        p.dither[0] = all;
+                    else
+                        p.dither[1] = 2.0f * draw.lodShare - 1.0f, p.dither[2] = slide->back;
+                    if (behind >= 0.0f)
+                    {
+                        Pass second = p;
+                        second.dither[0] = behind;
+                        second.dither[2] = slide->back;
+                        g.passes.insert(g.passes.begin() + static_cast<std::ptrdiff_t>(++k), std::move(second));
+                    }
                 }
+            }
             if (draw.forest && g_treeDither.load(std::memory_order_relaxed))
             {
                 const bool byCamera = treeByCamera(draw);
@@ -4654,8 +4688,9 @@ namespace nr::frame
                 c.fogx[3] = 1.0f;
                 c.dither[0] = pass.dither[0];
                 c.dither[1] = pass.dither[1];
+                c.dither[3] = pass.dither[2];
                 if (pass.dither[0] > 0.5f && taa::upscalerOn()) // (FSR 3 / 4 gathers the pattern of many frames into a smooth mix)
-                    c.dither[2] = c.dither[3] = 5.588238f * static_cast<float>(taaUp::g_frames % 64u);
+                    c.dither[2] = 5.588238f * static_cast<float>(taaUp::g_frames % 64u);
                 c.screen[0] = draw.originX;
                 c.screen[1] = draw.originY;
                 // The GS covers the pixels whose integer coordinates the primitive holds - pixel n shows
@@ -4889,7 +4924,7 @@ namespace nr::frame
                         taaUp::sampleCamera(c.rows, input.depthScale);
                 }
                 if (hasVertexB)
-                    c.pose[1] = 1.0f; // (N9 stage 3: the vertices blended from the frame before's)
+                    c.pose[1] = slide && slide->places ? 2.0f + slide->own : 1.0f; // (N9 stage 3: the vertices blended from the frame before's; or lodmorph's)
                 if (clips)
                 {
                     std::memcpy(c.clipRows, pass.clip, sizeof(c.clipRows));

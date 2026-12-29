@@ -115,7 +115,7 @@ cbuffer Draw : register(b0)
     float4 clipRowsM[4];           // (TODO 101 a) clipRows halfway between the two poses, along the turn (nr_passes.cpp midPose)
     float4 fogx;                   // (TODO 399) x: a 3D tree takes the depth fog in its own shader (t1 = the fog's palette); y: the fog's strength, used when w is set
     float4 dither;                 // a forest tree changing between its flat picture and its 3D model (3: a level piece's next detail, over the share): x 0 not, 1 the picture (y its share),
-                                   // 2 the 3D tree (its strength the vertex's alpha); zw where the pattern lies (it moves under FSR 3 / 4)
+                                   // 2 the 3D tree (its strength the vertex's alpha); z where the pattern lies (it moves under FSR 3 / 4); w how far back it is drawn (nr_lodmorph.h)
 };
 // (N9 stage 3) The picture: one frame's recording drawn once for each picture between frames, these its own - where it lies
 // between the frame before's pose and this frame's (each matrix blended so), and the camera's turn since the frame's input.
@@ -189,7 +189,9 @@ float4 posed3(float4 b, float4 m, float4 a)
 VsOut vs(VsIn i)
 {
     VsOut o;
-    if (pose.y > 0.5 && picture.x < 1.0)
+    if (pose.y > 1.5) // (a piece of the level between two detail models: from its place on the other, nr_lodmorph.h)
+        i.pos = i.posB + (i.pos - i.posB) * (pose.y - 2.0);
+    else if (pose.y > 0.5 && picture.x < 1.0)
     {
         // (the vertex blended from the frame before's: the grass's sway, the beams' turning - N9 stage 3)
         i.pos = i.posB + (i.pos - i.posB) * picture.x;
@@ -357,6 +359,8 @@ VsOut vs(VsIn i)
     // from the same VU1 sums and land on the same Z; on the GPU a triangle clipped one way in one pass and another way
     // in the next can land a few bits off, and the second pass then fails in places from one frame to the next.
     o.pos.z *= 1.0 + pose.z;
+    if (dither.w > 0.0 && w > 0.0)
+        o.pos.z *= w / (w + dither.w); // (the depth goes with 1 / w: that far back)
     // (TODO 299, the temporal upscaler) The vertex where it was the frame before: the draw's matrix in the frame before's
     // pose (iRowB, the poses' matching, nr_thread.cpp) and, for a mesh made anew each frame, its vertex then (posB) -
     // the scene's 3D only (pose.x); everything else does not move.
@@ -364,7 +368,7 @@ VsOut vs(VsIn i)
     o.prevC = o.pos;
     if ((taa.x > 0.5 || taa.y > 0.5) && pose.w > 0.5 && mode.w < 0.5)
     {
-        const float3 pp = ipos + (pose.y > 0.5 ? i.posB - i.pos : float3(0.0, 0.0, 0.0));
+        const float3 pp = ipos + (pose.y > 0.5 && pose.y < 1.5 ? i.posB - i.pos : float3(0.0, 0.0, 0.0));
         const float4 sp = i.iRowB0 * pp.x + i.iRowB1 * pp.y + i.iRowB2 * pp.z + i.iRowB3;
         const float2 gp = sp.xy / sp.w;
         o.prevC = float4(float2((gp.x - screen.x) * screen.z - 1.0, 1.0 - (gp.y - screen.y) * screen.w) * sp.w, 0.0, sp.w);
@@ -929,7 +933,7 @@ float4 psColour(VsOut i)
         // A pattern over the screen (interleaved gradient noise) shares the pixels out: the picture takes the ones under its
         // share, the 3D tree the ones over it, each drawn whole. The two meet without a gap (a hair more than their sum,
         // for the strength's rounding) and nothing is see-through, so no sorting and no thin double image.
-        const float th = frac(52.9829189 * frac(dot(floor(i.pos.xy) + dither.zw, float2(0.06711056, 0.00583715))));
+        const float th = frac(52.9829189 * frac(dot(floor(i.pos.xy) + dither.zz, float2(0.06711056, 0.00583715))));
         if (dither.x > 2.5) // (a piece of the level: its next detail level, what the nearer one leaves)
         {
             if (th < dither.y)

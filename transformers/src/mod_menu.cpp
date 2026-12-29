@@ -2337,7 +2337,7 @@ namespace mod_menu
                     o.pairs.push_back({"TF_NATIVE_UPSCALER", "auto", {"fsr1", "fsr"}});
                 o.pairs.push_back({"TF_EXACT_SCALE", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_TREE_DITHER", low ? "0" : "1", {}});
-                o.pairs.push_back({"TF_LOD_DITHER", "1", {}});
+                o.pairs.push_back({"TF_LOD_DITHER", low ? "1" : "2", {low ? "2" : "1"}}); // (either way is the preset's: the player's taste)
                 o.pairs.push_back({"TF_SOFT_SHOTS", low ? "0" : "1", {}});
                 o.pairs.push_back({"TF_OCCLUSION_CULL", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_SMALL_OBJECTS", low ? "2" : "1", {}});
@@ -5270,6 +5270,8 @@ namespace mod_menu
                     for (int i = 0; i < static_cast<int>(std::size(kPages)); ++i)
                         if (std::strcmp(tab, kPages[i].name) == 0)
                             g_page = i;
+                if (const char *down = std::getenv("TF_MOD_MENU_SCROLL")) // (a test: the page that many of its own pixels down)
+                    g_restoreScroll = static_cast<float>(std::atof(down));
             }
             drawMenu(runtime);
             navLog();

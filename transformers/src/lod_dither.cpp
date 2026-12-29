@@ -58,12 +58,17 @@ namespace lod_dither
             }();
             return b;
         }
-        float held() // (a test, TF_LOD_DITHER_HOLD=<share>: every piece in its band held at that share)
+        uint32_t g_frames = 0; // (the game's, for the test below)
+        float held() // (a test, TF_LOD_DITHER_HOLD=<share>: every piece in its band held at that share; =s<frames>: to and fro)
         {
-            static const float h = []() {
-                const char *e = std::getenv("TF_LOD_DITHER_HOLD");
-                return e && *e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : -1.0f;
-            }();
+            static const char *const e = std::getenv("TF_LOD_DITHER_HOLD");
+            if (e && *e == 's')
+            {
+                static const uint32_t way = std::max(2, std::atoi(e + 1));
+                const uint32_t at = g_frames % (2u * way);
+                return static_cast<float>(at < way ? at : 2u * way - at) / static_cast<float>(way);
+            }
+            static const float h = e && *e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : -1.0f;
             return h;
         }
         bool logging()
@@ -104,7 +109,9 @@ namespace lod_dither
         struct Tag
         {
             float share = 0.0f; // (the nearer level's share of the pixels)
-            uint8_t side = 0;   // 1 the nearer level's (under the share), 2 the next one's (the rest)
+            uint8_t side = 0;   // 1 the nearer level's (under the share), 2 the next one's (the rest), 3 in both, or not changing now
+            uint32_t piece = 0; // (the switcher: all its models are matched by it, nr_lodmorph.h; 0: an object thinning out)
+            uint8_t levels = 0, level = 0; // (the levels it is made for; the one shown now)
         };
         // (a node's depth as the game's culls work it out: its sphere's centre in the camera's space, less its radius)
         bool depthOf(const uint8_t *rdram, uint32_t gp, const uint8_t *node, uint32_t sphereAt, float &depth)
@@ -141,6 +148,7 @@ namespace lod_dither
         struct Open
         {
             uint32_t node = 0, ra = 0, sp = 0, masks = 0;
+            bool instance = false; // (a vlSceneNodeInstance's: the model it stands for hangs from somewhere else in the tree)
             std::vector<std::pair<uint32_t, Tag>> children; // (those that change)
             std::vector<std::pair<uint32_t, uint8_t>> kept; // (a child's byte as it was: its place, its value)
         };
@@ -168,6 +176,54 @@ namespace lod_dither
             }
         }
 
+        // The levels a switcher has a model for (0: not one).
+        uint8_t levelsOf(const uint8_t *rdram, const uint8_t *node)
+        {
+            const uint32_t masks = wordAt(node, 0x60u);
+            if (!guest(rdram, masks))
+                return 0u;
+            uint8_t all = 0u;
+            uint32_t child = wordAt(node, 0xCu);
+            for (uint32_t i = 0; child && i < 32u; ++i)
+            {
+                const uint8_t *c = guest(rdram, child);
+                if (!c)
+                    break;
+                all |= rdram[masks + i];
+                child = wordAt(c, 8u);
+            }
+            return all & ((1u << kLevels) - 1u);
+        }
+        // The name of the piece a switcher is of (nr_lodmorph.h): its own address - or, for one with a model for some of the levels
+        // alone, the first of those that take its place at the others: the great stairs and the wall of the Mid-Atlantic's ruins are
+        // two switchers each, with the same sphere, one for the near levels and one for the rest.
+        std::vector<uint32_t> g_partial; // (those with a model for some levels alone, as they are met)
+        uint32_t pieceOf(const uint8_t *rdram, uint32_t at, const uint8_t *node)
+        {
+            const uint8_t own = levelsOf(rdram, node);
+            if (own == (1u << kLevels) - 1u)
+                return at;
+            if (std::find(g_partial.begin(), g_partial.end(), at) == g_partial.end())
+            {
+                if (g_partial.size() >= 64u) // (a level's few; what is left of the levels before)
+                    g_partial.erase(g_partial.begin());
+                g_partial.push_back(at);
+            }
+            const float radius = floatAt(node, 0x2Cu);
+            uint32_t first = at;
+            for (const uint32_t other : g_partial)
+            {
+                const uint8_t *o = guest(rdram, other);
+                if (other == at || !o || wordAt(o, 0u) != wordAt(node, 0u))
+                    continue;
+                const float x = floatAt(o, 0x20u) - floatAt(node, 0x20u), y = floatAt(o, 0x24u) - floatAt(node, 0x24u), z = floatAt(o, 0x28u) - floatAt(node, 0x28u);
+                if (x * x + y * y + z * z < 0.01f * radius * radius && std::fabs(floatAt(o, 0x2Cu) - radius) < 0.1f * radius)
+                    if (const uint8_t its = levelsOf(rdram, o); its && !(its & own))
+                        first = std::min(first, other);
+            }
+            return first;
+        }
+
         PS2Runtime::RecompiledFunction g_switcherCull = nullptr;
         bool openSwitcher(uint8_t *rdram, R5900Context *ctx, Open &o)
         {
@@ -184,11 +240,11 @@ namespace lod_dither
             if (level < 0)
                 return false;
             const float end = floatAt(table, 4u * level), start = end * (1.0f - band());
-            if (!(end < kNoLimit) || depth <= start)
-                return false;
+            const bool changes = end < kNoLimit && depth > start;
             const uint8_t here = static_cast<uint8_t>(1u << level), next = level > 0 ? static_cast<uint8_t>(1u << (level - 1)) : 0u;
             const float share = held() >= 0.0f ? held() : (end - depth) / (end - start);
-            uint32_t child = wordAt(node, 0xCu);
+            const uint32_t piece = pieceOf(rdram, at, node);
+            uint32_t child = wordAt(node, 0xCu), changing = 0u;
             for (uint32_t i = 0; child && i < 32u; ++i)
             {
                 const uint8_t *c = guest(rdram, child);
@@ -196,9 +252,12 @@ namespace lod_dither
                     break;
                 const uint8_t m = rdram[masks + i];
                 const bool now = m & here, then = m & next;
-                if (now != then)
+                if (now && (then || !changes)) // (what the others grow out of, nr_lodmorph.h)
+                    o.children.push_back({child, Tag{1.0f, 3u, piece, m, static_cast<uint8_t>(level)}});
+                else if (changes && now != then)
                 {
-                    o.children.push_back({child, Tag{share, static_cast<uint8_t>(now ? 1 : 2)}});
+                    ++changing;
+                    o.children.push_back({child, Tag{share, static_cast<uint8_t>(now ? 1 : 2), piece, m, static_cast<uint8_t>(level)}});
                     if (then)
                     {
                         o.kept.push_back({masks + i, m});
@@ -213,15 +272,18 @@ namespace lod_dither
             o.ra = getRegU32(ctx, 31);
             o.sp = getRegU32(ctx, 29);
             o.masks = masks;
-            ++g_counts.switched;
-            if (logging())
+            g_counts.switched += changing != 0u;
+            if (logging() && changing)
             {
                 static std::unordered_map<uint32_t, int> told;
                 if (int &n = told[at]; n < 4)
                 {
                     ++n;
-                    std::fprintf(stderr, "[lod] switcher %08x '%s': depth %.1f, level %d to %.1f, share %.2f, %zu children change\n", at,
-                                 nameOf(rdram, at).c_str(), depth, level, end, share, o.children.size());
+                    std::fprintf(stderr, "[lod] switcher %08x '%s' of piece %08x (sphere %.1f %.1f %.1f, %.1f): depth %.1f, level %d to %.1f, share %.2f, %u children change\n", at,
+                                 nameOf(rdram, at).c_str(), piece, floatAt(node, 0x20u), floatAt(node, 0x24u), floatAt(node, 0x28u), floatAt(node, 0x2Cu), depth, level, end, share, changing);
+                    if (n == 1)
+                        for (uint32_t c = wordAt(node, 0xCu), i = 0; c && i < 32u && guest(rdram, c); ++i, c = wordAt(rdram + c, 8u))
+                            std::fprintf(stderr, "[lod]   child %u %08x '%s': levels %02x\n", i, c, nameOf(rdram, c).c_str(), rdram[masks + i]);
                 }
             }
             return true;
@@ -310,26 +372,51 @@ namespace lod_dither
             }
         }
 
+        // vlSceneNodeInstance::Cull (a0 it): culls the model it stands for, whose nodes know nothing of it.
+        constexpr uint32_t kInstanceCull = 0x002173D0u;
+        PS2Runtime::RecompiledFunction g_instanceCull = nullptr;
+        void instanceCull(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (ctx->pc == kInstanceCull && !g_open.empty())
+            {
+                closeEnded(rdram, getRegU32(ctx, 29));
+                if (!g_open.empty()) // (of a piece that changes, or of an object)
+                {
+                    Open o;
+                    o.node = getRegU32(ctx, 4);
+                    o.ra = getRegU32(ctx, 31);
+                    o.sp = getRegU32(ctx, 29);
+                    o.instance = true;
+                    g_open.push_back(std::move(o));
+                }
+            }
+            g_instanceCull(rdram, ctx, runtime);
+            if (!g_open.empty() && g_open.back().instance && ctx->pc == g_open.back().ra && getRegU32(ctx, 29) == g_open.back().sp)
+                g_open.pop_back();
+        }
+
         // What a node on its way to a list carries: the nearest above it that changes; an object that thins out holding a switcher
         // that changes too has the lesser of the two.
         Tag tagOf(const uint8_t *rdram, uint32_t node)
         {
             Tag found;
-            for (int up = 0; up < 24 && node; ++up)
+            size_t within = g_open.size(); // (the instances not gone through yet: those under it)
+            for (int up = 0; up < 48 && node; ++up)
             {
                 for (const Open &o : g_open)
                     for (const auto &[child, tag] : o.children)
                         if (child == node)
                         {
-                            if (!found.side)
+                            if (!found.side || (found.side == 3u && tag.side != 3u))
                                 found = tag;
                             else if (found.side == 1u && tag.side == 1u)
                                 found.share = std::min(found.share, tag.share);
                         }
                 const uint8_t *n = guest(rdram, node);
-                if (!n)
-                    break;
-                node = wordAt(n, 4u);
+                node = n ? wordAt(n, 4u) : 0u;
+                while (!node && within) // (the top of a model that instances share: on from the one being culled)
+                    if (const Open &o = g_open[--within]; o.instance)
+                        node = o.node;
             }
             return found;
         }
@@ -353,7 +440,7 @@ namespace lod_dither
                 return;
             const uint32_t entry = wordAt(l, 0x24u) + 0x10u + (wordAt(l, 0x10u) - 1u) * wordAt(l, 8u);
             if (a.tag.side)
-                g_entries[entry] = a.tag, ++g_counts.tagged;
+                g_entries[entry] = a.tag, g_counts.tagged += a.tag.side != 3u;
             else
                 g_entries.erase(entry); // (its block used again)
         }
@@ -372,7 +459,7 @@ namespace lod_dither
             }
             const uint32_t list = getRegU32(ctx, 4), node = getRegU32(ctx, 5), ra = getRegU32(ctx, 31);
             const Tag tag = g_open.empty() ? Tag{} : tagOf(rdram, node);
-            if (tag.side && logging())
+            if (tag.side && tag.side != 3u && logging())
             {
                 static std::unordered_map<uint32_t, int> told;
                 if (int &n = told[node]; n < 1)
@@ -383,7 +470,7 @@ namespace lod_dither
                                  p ? wordAt(p, 0x4Cu) : 99u, I, guest(rdram, list) ? wordAt(rdram + list, 0u) : 0u);
                 }
             }
-            if (tag.side && I >= kTold)
+            if (tag.side && tag.side != 3u && I >= kTold)
             {
                 ++g_counts.whole;
                 if (tag.side == 2u) // (its entry could not be told apart: as in the game, the level's own alone)
@@ -414,8 +501,8 @@ namespace lod_dither
             if (!tag.side && !g_drawing)
                 return;
             g_drawing = tag.side != 0u;
-            g_counts.drawn += g_drawing;
-            nr::setLodShare(tag.side, tag.share);
+            g_counts.drawn += tag.side == 1u || tag.side == 2u;
+            nr::setLodShare(nr::LodShare{tag.side, tag.share, tag.piece, tag.levels, tag.level});
         }
         // The entry a render is at (0x35F890, 0x360CE0 and the like): its iterator lies in its frame - the list, the block, the
         // entry, the block's last one - and saved registers point into it. The word two before the entry's is the list's; the
@@ -457,16 +544,19 @@ namespace lod_dither
             s.section = "Graphics";
             s.label = "Scenery change: plain to detailed";
             s.order = 43;
-            s.help = "How the level's large pieces (a bridge, a temple, a building) change from their plain far-away model to "
-                     "the detailed one as you come nearer, and how its small objects (barrels, huts, pillars) appear. "
-                     "Dithered: pixel by pixel in a fine pattern over a longer stretch, as the trees do. At once (PS2): from "
-                     "one moment to the next, as on the console. Live.";
+            s.help = "How the level's large pieces (a bridge, a temple, stairs) change from their plain far-away model to the "
+                     "detailed one as you come nearer. Original: from one moment to the next, as on the PS2. Dithered: the "
+                     "detailed one comes in over the plain one in a fine pattern of pixels; the cheapest of the two smooth "
+                     "ways. Morph: the shapes themselves turn into each other - the most solid, and a little more work for the "
+                     "graphics chip. With both, the small objects (barrels, huts, pillars) appear in the pattern. Live.";
+            s.choices.push_back(ps2_settings::Choice{"0", "Original (PS2)"});
             s.choices.push_back(ps2_settings::Choice{"1", "Dithered"});
-            s.choices.push_back(ps2_settings::Choice{"0", "At once (PS2)"});
-            s.defaultValue = play_mode::ps2() ? "0" : graphics_driver::defaultFor("TF_LOD_DITHER", "1");
+            s.choices.push_back(ps2_settings::Choice{"2", "Morph"});
+            s.defaultValue = play_mode::ps2() ? "0" : graphics_driver::defaultFor("TF_LOD_DITHER", "2");
             s.apply = [](const std::string &value)
             {
                 g_on.store(value != "0", std::memory_order_relaxed);
+                nr::setLodMorph(value == "2");
                 return true;
             };
             s.available = []()
@@ -481,6 +571,7 @@ namespace lod_dither
 
     void endFrame(uint8_t *rdram)
     {
+        ++g_frames;
         tell(Tag{});
         closeEnded(rdram, ~0u);
         g_added = Added{};
@@ -498,6 +589,7 @@ namespace lod_dither
         addSettings();
         const char *e = std::getenv("TF_LOD_DITHER");
         g_on.store(e && *e ? *e != '0' : !play_mode::ps2(), std::memory_order_relaxed);
+        nr::setLodMorph(e && *e ? *e == '2' : ps2_settings::choice("TF_LOD_DITHER") == "2");
         g_switcherCull = runtime.lookupFunction(kSwitcherCull);
         g_entrySize = runtime.lookupFunction(kEntrySize);
         g_drawList = runtime.lookupFunction(kDrawList);
@@ -510,6 +602,8 @@ namespace lod_dither
         runtime.registerFunction(kSwitcherCull, switcherCull);
         runtime.registerFunction(kEntrySize, entrySize);
         runtime.registerFunction(kDrawList, drawList);
+        if ((g_instanceCull = runtime.lookupFunction(kInstanceCull)) != nullptr)
+            runtime.registerFunction(kInstanceCull, instanceCull);
         g_objectCull = runtime.lookupFunction(kObjectCull);
         g_viewFactorOf = runtime.lookupFunction(kViewFactor);
         if (g_objectCull && g_viewFactorOf)

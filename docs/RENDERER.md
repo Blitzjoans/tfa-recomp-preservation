@@ -1075,9 +1075,14 @@ moments as without, the default pictures the golden sets. The user played them a
 off) with 4x multisampling and said to make them the default: the screen's refresh, the texture
 cache and 4x multisampling are the defaults since (test runs keep 120 without the two).
 
-## The level's detail changes, dithered
+## The level's detail changes: dithered or morphed
 
-`transformers/src/lod_dither.cpp`, `TF_LOD_DITHER` (F1 > Graphics > Scenery change; on in the PC mode, off in the PS2 mode).
+`transformers/src/lod_dither.cpp` (the game's side), `native_render/nr_lodmorph.cpp` (the shapes) and the pass logic in
+`nr_frame.cpp`. `TF_LOD_DITHER`, F1 > Graphics > Scenery change:
+
+- `0`, Original (PS2): from one frame to the next, as on the console. The PS2 mode's.
+- `1`, Dithered: a pattern of pixels, solid throughout. The Low preset's and the phone's.
+- `2`, Morph: one model's shape grows into the other's. The PC mode's otherwise.
 
 The game changes the detail of its level pieces from one frame to the next:
 
@@ -1088,9 +1093,33 @@ The game changes the detail of its level pieces from one frame to the next:
 - **Loose objects** (`taIncidentalObjectStreamlined`, its cull at 0x33FEE0 / PAL 0x33FED0): one model, or a switcher, left out from
   a distance on: the lesser of their level's (+0x16C, when +0x174 is set) and 750 over the view's factor (0x2B2130).
 
-Over the last 15% of that distance both levels are put on the game's draw lists, each entry noted with its share of the pixels,
-and the renderer draws the nearer level under the share and the next one over it, in the pattern the trees use: no gap, nothing
-see-through. An object with nothing beyond its distance thins out the same way.
+- **Shared models** (`vlSceneNodeInstance`, its cull at 0x2173D0): one model drawn in many places, inside a switcher or not. Their
+  parts carry the switcher's share too; until 0.18 they did not, and changed at once in the middle of everybody else's change
+  (15 meshes of the bridge, 111 of the boat, the temple's rocks and plants, the stairs).
+- **Two switchers taking turns** (`Swap_LoBrick` / `Swap_HiBrick`, `Swap_loStairs` / `Swap_HiStairs`): one piece in two objects,
+  each with the levels the other lacks. Paired by the same sphere and levels that do not meet.
+
+Over the last 15% of that distance both levels are put on the game's draw lists, each entry noted with its share, its piece and
+its level (`nr_lodshare.h`).
+
+**Dithered.** Up to 0.17 the nearer level was drawn under the share and the next one over it. That is solid only where both cover
+the same pixels: a rock of one model alone, or an edge the two do not share, let the trees behind through for the whole change.
+Now it takes two halves, as in Giegl and Wimmer's "Unpopping" (2007), with the pattern in place of blending: in the first the next
+level stays whole and the nearer one comes in over it, in the second the nearer one is whole and the next one goes away behind it.
+What is not that pixel's turn is still drawn, pushed back (`Pass::dither.w`, in the piece's own units), so that it shows only where
+the other model has nothing. A part of the nearer model alone still comes in by the pattern, in the first half only.
+
+**Morph.** Each vertex of either model is given the nearest point of the other model's surface (a box tree a level,
+`lodmorph::of`), and the two are drawn between their own shape and that one: the nearer goes from the far one's shape to its own
+and the next one from its own to the nearer's. So both have nearly the same shape at every moment, the pattern has little more
+than their colours to exchange, and both are always whole: a rock grows out of the ramp instead of appearing on it. The places are worked out
+a piece on a thread of their own (1 to 70 ms a batch) and again as more of the piece comes into view; until they are ready the
+piece uses the dithered way. The two models' meshes are lined up from what the renderer is given (each mesh's own matrix), so
+nothing has to be known about the piece beforehand. An object with nothing beyond its distance has no shape to go to: it thins out
+by the pattern in both modes.
+
+What it costs, at the temple of the first level (470 draws, 165 of them changing) on an RTX 3060 at 1920x1080, original /
+dithered / morph: 3.60 / 3.60 / 3.65 ms on the GPU and 7.42 / 7.54 / 7.70 ms on the render thread; nothing on the game's thread.
 
 One trap: the game's scheduler may stop a recompiled function part-way and finish it past the wrapper, which then never sees it
 return. What a wrapper opens is closed by whoever comes next (its stack pointer tells) and at the frame's end; without that, a
@@ -1100,7 +1129,9 @@ Another: a list's render keeps an iterator in its frame - the list, the block, t
 registers pointing into it. Only the word two after the list's is the entry being drawn. Taking the last one's for it gave a whole
 block, the ground with it, the share of its last piece, and the sky showed through the level.
 
-`TF_LOD_DITHER_LOG=1` tells what changes; `TF_LOD_DITHER_HOLD=<share>` and `TF_LOD_DITHER_BAND=<share>` hold it for a picture.
+`TF_LOD_DITHER_LOG=1` tells what changes and what was placed; `TF_LOD_DITHER_HOLD=<share>` and `TF_LOD_DITHER_BAND=<share>` hold
+it for a picture, and `TF_LOD_DITHER_HOLD=s<frames>` takes it to and fro in that many frames. `TF_MOD_MENU_SCROLL=<pixels>` opens
+F1 that far down its page (with `TF_MOD_MENU_AT` and `TF_MOD_MENU_TAB`).
 
 ## Shots and explosions, softened
 
