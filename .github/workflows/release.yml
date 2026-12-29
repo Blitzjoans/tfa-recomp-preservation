@@ -39,6 +39,21 @@ jobs:
           [ -z "$TF_RELEASE" ] || [[ "$TF_RELEASE" =~ ^v${edition/./\\.}(-[0-9]+|-beta[0-9]+)?$ ]] || { echo "::error::$TF_RELEASE does not go with EDITION, $edition"; exit 1; }
       - name: The Steam Deck's program
         run: python3 tests/check_steam_deck.py
+      - name: The key the app is signed with
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }} # (an app only updates one signed with the same key: a release without it stops here)
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            [[ -z "$TF_RELEASE" || "$TF_RELEASE" == *-beta* ]] || { echo "::error::There is no ANDROID_KEYSTORE secret to sign $TF_RELEASE with"; exit 1; }
+            exit 0
+          fi
+          key="$RUNNER_TEMP/app.keystore"
+          printf %s "$KEYSTORE" | base64 -di > "$key" || true
+          print=$(keytool -list -keystore "$key" -storepass "${PASSWORD:-android}" 2>&1 | grep 'SHA-256' || true)
+          rm -f "$key"
+          [ -n "$print" ] || { echo "::error::ANDROID_KEYSTORE is not a key store in base64, or its password is another"; exit 1; }
+          echo "::notice::The app's key, ${print#*fingerprint }"
 
   windows:
     needs: tag
