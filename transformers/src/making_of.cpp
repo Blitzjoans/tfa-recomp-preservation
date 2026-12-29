@@ -5,6 +5,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "runtime/ps2_memory.h"
+#include "ps2x/iop/iop_subsystem.h"
 
 #include <cctype>
 #include <chrono>
@@ -81,9 +82,11 @@ namespace making_of
         {
             next = now + std::chrono::seconds(2);
             const bool was = there;
-            there = look();
+            const bool file = look();
+            there = file && ps2x::iop::extraFilmListed();
             if (there != was)
-                std::fprintf(stderr, "[making of] the film %s: the main menu's row is %s\n", there ? "is there" : "is gone", there ? "on" : "off");
+                std::fprintf(stderr, "[making of] the film %s: the main menu's row is %s\n",
+                             there ? "is there" : file ? "was added after this save state was made (it will be there at the next start)" : "is gone", there ? "on" : "off");
         }
         return there;
     }
