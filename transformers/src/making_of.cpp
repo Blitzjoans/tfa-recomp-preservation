@@ -1,6 +1,7 @@
 ﻿// The "making of" film on the main menu (making_of.h has the long form).
 
 #include "making_of.h"
+#include "film_player.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -44,7 +45,7 @@ namespace making_of
         }
 
         // (the names' case is the disc's or a copying program's: the folder is read rather than one spelling asked for)
-        bool look()
+        fs::path look()
         {
             const fs::path root = PS2Runtime::getIoPaths().cdRoot;
             std::error_code e;
@@ -57,10 +58,10 @@ namespace making_of
                     if (upper(j->path().filename().string()) == "MAKINGOF.PSS")
                     {
                         std::error_code g;
-                        return j->file_size(g) > 0u && !g;
+                        return j->file_size(g) > 0u && !g ? j->path() : fs::path{};
                     }
             }
-            return false;
+            return {};
         }
 
         // Where the film's name starts in "FMV/NATTRACT.PSS" (npos: another film).
@@ -73,6 +74,8 @@ namespace making_of
         }
     }
 
+    fs::path file() { return look(); }
+
     bool available()
     {
         static bool there = false;
@@ -82,8 +85,8 @@ namespace making_of
         {
             next = now + std::chrono::seconds(2);
             const bool was = there;
-            const bool file = look();
-            there = file && ps2x::iop::extraFilmListed();
+            const bool file = !look().empty();
+            there = file && (film_player::available() || ps2x::iop::extraFilmListed()); // (the game's player finds it by the disc's list)
             if (there != was)
                 std::fprintf(stderr, "[making of] the film %s: the main menu's row is %s\n",
                              there ? "is there" : file ? "was added after this save state was made (it will be there at the next start)" : "is gone", there ? "on" : "off");

@@ -6,6 +6,8 @@
 #include <string>
 
 class PS2Runtime;
+struct Texture; // (raylib.h's)
+struct Rectangle;
 
 namespace hd_movies
 {
@@ -40,5 +42,8 @@ namespace hd_movies
     // PC showed it; this way needs neither the game's 1024 x 512 texture of each picture nor its frame. Not the previews'.
     void gamePicture(const uint8_t *rgba, uint32_t width, uint32_t height);
     void gamePictureDrawn(); // (a frame of the game draws the picture: nr_movie.cpp's texture made)
+    // A film's picture at its place in the window: through the CRT filter when it is on (nr_crt.h), as the game's; `lines`: the
+    // console's under it. The window's thread, in a build with ImGui (film_player.cpp's too).
+    void showPicture(const ::Texture &texture, const ::Rectangle &from, const ::Rectangle &to, int lines);
     bool pictureWaiting();   // (a picture the window has not drawn for some time: nr_present.cpp's pacer)
 }

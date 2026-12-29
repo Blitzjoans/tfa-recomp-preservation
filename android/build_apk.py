@@ -126,6 +126,32 @@ def package(tools, serial):
         shutil.copytree(ROOT / "setup_screen", work / "assets" / "setup_screen")
         names = sorted(f.name for f in (ROOT / "setup_screen").iterdir())
         (work / "assets" / "setup_screen.txt").write_text("\n".join(names) + "\n", encoding="utf-8", newline="\n") # (android_main.cpp)
+    # the button prompts and the sharp letters (hd_textures/crisp_fonts), at half the PC's size: 4 times the game's own, for the
+    # phone's memory. Beside them the game's own font images, which say where each goes (nr_hires.cpp).
+    fonts = ROOT / "hd_textures" / "crisp_fonts"
+    own = ROOT / "hd_textures" / "converted" / "textures" / "TFA2" / "FONTS"
+    if (fonts / "text_xbox").is_dir() and own.is_dir():
+        from PIL import Image
+
+        names = []
+        def add(image, to):
+            to = pathlib.Path("hd_textures") / to
+            (work / "assets" / to).parent.mkdir(parents=True, exist_ok=True)
+            image.save(work / "assets" / to, "PNG", optimize=True)
+            names.append(to.as_posix())
+        used = set()
+        for kind in ("text_ps5", "text_xbox", "text_switch"):
+            for f in sorted((fonts / kind).rglob("*.png")):
+                image = Image.open(f).convert("RGBA")
+                size = (image.width // 2, image.height // 2)
+                plain = image.getchannel("A").getextrema() == (255, 255)
+                image = image.convert("RGB" if plain else "RGBa").resize(size, Image.BOX)
+                add(image if plain else image.convert("RGBA"), f.relative_to(fonts.parent))
+                used.add(f.stem)
+        for f in sorted(own.glob("*.png")):
+            if f.stem in used:
+                add(Image.open(f), f.relative_to(ROOT / "hd_textures"))
+        (work / "assets" / "fonts.txt").write_text("\n".join(names) + "\n", encoding="utf-8", newline="\n") # (android_main.cpp)
     base = work / "base.apk"
     run([bt / "aapt2.exe", "link", "-o", base, "-I", jar, "--manifest", here / "AndroidManifest.xml", "-A", work / "assets",
          "--version-name", version, "--version-code", int(major) * 1000 + int(minor), "--rename-manifest-package", PACKAGE, "--min-sdk-version", MIN_API, "--target-sdk-version", TARGET_API, "--java", work / "r", work / "res.zip"])

@@ -266,8 +266,7 @@ namespace hd_movies
     }
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
-    // A movie's picture at its place in the window: through the CRT filter when it is on (nr_crt.h), as the game's.
-    static void showPicture(const Texture2D &texture, const Rectangle &from, const Rectangle &to, int lines)
+    void showPicture(const Texture2D &texture, const Rectangle &from, const Rectangle &to, int lines)
     {
         g_covers.store(true, std::memory_order_relaxed);
         if (!nr::crt::on() || !nr::crt::draw(texture.id, texture.width, texture.height, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height, lines))

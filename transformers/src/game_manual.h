@@ -20,6 +20,7 @@ namespace game_manual
     // The row was chosen (the game's thread).
     void open();
     bool isOpen();
+    void leave(); // (closed at its next picture)
 
     struct Input
     {

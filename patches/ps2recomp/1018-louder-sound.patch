@@ -1,0 +1,240 @@
+Louder sound: a volume up to 200%, and Android's two ways out
+
+PS2X_AUDIO_VOLUME goes up to 2 (the panel has 125 to 200%): over 1 the sound is made louder than it was mixed and
+its peaks are held under the top by a limiter that sees them 2 ms ahead (ps2_limiter.h), not cut flat.
+PS2X_AUDIO_VOLUME_DEFAULT says what it is when nobody chose it (the Android build: 1.5).
+
+raudio_android.c is raylib's raudio.c with the device opened as TF_PHONE_SOUND says: miniaudio's fast path, or the one
+other apps use, with the phone's own sound processing.
+
+PS2X_TEST_PAD=<name> (tests, SDL3's platform): a gamepad of that name that nobody touches, seen as any other.
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -317,8 +317,12 @@
+         if(PS2X_ANDROID_SDL3)
+             # raylib for its images, fonts, audio (miniaudio: AAudio) and types; its own window never opens (SDL3's does),
+             # so any platform of it that builds here will do: SDL's.
++            set(_ps2x_raudio "${raylib_SOURCE_DIR}/src/raudio.c")
++            if(ANDROID) # (the same, its sound device opened as the player chose)
++                set(_ps2x_raudio "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/android/raudio_android.c")
++            endif()
+             add_library(raylib STATIC
+-                "${raylib_SOURCE_DIR}/src/raudio.c" "${raylib_SOURCE_DIR}/src/rcore.c" "${raylib_SOURCE_DIR}/src/rmodels.c"
++                "${_ps2x_raudio}" "${raylib_SOURCE_DIR}/src/rcore.c" "${raylib_SOURCE_DIR}/src/rmodels.c"
+                 "${raylib_SOURCE_DIR}/src/rshapes.c" "${raylib_SOURCE_DIR}/src/rtext.c" "${raylib_SOURCE_DIR}/src/rtextures.c"
+                 "${raylib_SOURCE_DIR}/src/utils.c")
+             target_include_directories(raylib PUBLIC "${raylib_SOURCE_DIR}/src"
+diff --git a/ps2xRuntime/include/runtime/ps2_audio_stream.h b/ps2xRuntime/include/runtime/ps2_audio_stream.h
+--- a/ps2xRuntime/include/runtime/ps2_audio_stream.h
++++ b/ps2xRuntime/include/runtime/ps2_audio_stream.h
+@@ -13,12 +13,14 @@
+ // crackling.
+ //
+ //   PS2X_AUDIO=0             no sound (the samples are still produced, and dumped)
+-//   PS2X_AUDIO_VOLUME=<f>    0..1 (default 1)
++//   PS2X_AUDIO_VOLUME=<f>    0..2 (default 1, or PS2X_AUDIO_VOLUME_DEFAULT); over 1 the sound is made louder than
++//                            it was mixed, its peaks held under the top (ps2_limiter.h)
+ //   PS2X_AUDIO_DUMP=<file>   writes everything the SPU2 produces to a WAV file
+ //                            (16 bit, stereo, 48 kHz), whatever the host plays of it
+ //   PS2X_AUDIO_SIM=1         with PS2X_AUDIO=0: the frames taken by a clock at 48 kHz instead
+ //                            of a sound card, so a silent run measures the buffer as one with
+ //                            sound would (PS2X_AUDIO_STATS: its fill, how often it ran dry)
++//   PS2X_AUDIO_SIM_DUMP=<file>  with it: what the sound card would have been given (raw, 16 bit, stereo)
+ namespace ps2_audio_stream
+ {
+     // Frames of a left and a right sample at 48 kHz, from the thread that runs the IOP.
+diff --git a/ps2xRuntime/include/runtime/ps2_limiter.h b/ps2xRuntime/include/runtime/ps2_limiter.h
+new file mode 100644
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_limiter.h
+@@ -0,0 +1,36 @@
++#ifndef PS2_LIMITER_H
++#define PS2_LIMITER_H
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++// Sound made louder than it was mixed (a volume over 100%, a quiet film) without its peaks being cut flat: each pair of
++// samples goes out 2 ms late, so that the level is already down when a peak too tall for the output comes, and it comes back
++// over about a tenth of a second. Below the output's top nothing is changed. 48 kHz, samples from -1 to 1.
++class Ps2Limiter
++{
++public:
++    void run(float &left, float &right)
++    {
++        constexpr float kTop = 0.97f;
++        constexpr float kRelease = 0.99979f; // (a pair's share: 100 ms)
++        constexpr float kAttack = 0.05f;     // (within the 2 ms)
++        m_peak = std::max(std::max(std::fabs(left), std::fabs(right)), m_peak * kRelease);
++        const float want = m_peak > kTop ? kTop / m_peak : 1.0f;
++        m_level = want < m_level ? m_level + (want - m_level) * kAttack : want;
++        std::swap(m_line[m_at][0], left);
++        std::swap(m_line[m_at][1], right);
++        m_at = (m_at + 1) % kAhead;
++        left = std::clamp(left * m_level, -1.0f, 1.0f);
++        right = std::clamp(right * m_level, -1.0f, 1.0f);
++    }
++
++private:
++    static constexpr int kAhead = 96;
++    float m_line[kAhead][2] = {};
++    int m_at = 0;
++    float m_peak = 0.0f, m_level = 1.0f;
++};
++
++#endif
+diff --git a/ps2xRuntime/src/lib/android/raudio_android.c b/ps2xRuntime/src/lib/android/raudio_android.c
+new file mode 100644
+--- /dev/null
++++ b/ps2xRuntime/src/lib/android/raudio_android.c
+@@ -0,0 +1,38 @@
++// raylib's sound (raudio.c, as it is) with the device opened the way the player chose (TF_PHONE_SOUND).
++//
++// miniaudio asks Android for its fast path, which on many phones goes round the phone's own sound processing (Dolby and the
++// like), and that is part of how loud its other apps are. TF_PHONE_SOUND=apps: the path those use, some 50 to 100 ms later.
++#include "raylib.h"
++#include "config.h"
++#include <stdlib.h>
++#include <string.h>
++
++#define MA_MALLOC RL_MALLOC
++#define MA_FREE RL_FREE
++#define MA_NO_JACK
++#define MA_NO_WAV
++#define MA_NO_FLAC
++#define MA_NO_MP3
++#define MA_NO_RESOURCE_MANAGER
++#define MA_NO_NODE_GRAPH
++#define MA_NO_ENGINE
++#define MA_NO_GENERATION
++#define MINIAUDIO_IMPLEMENTATION
++#include "external/miniaudio.h"
++
++static ma_device_config ps2xDeviceConfig(ma_device_type type)
++{
++    ma_device_config config = ma_device_config_init(type);
++    const char *path = getenv("TF_PHONE_SOUND");
++    config.aaudio.usage = ma_aaudio_usage_media;
++    if (path && strcmp(path, "apps") == 0)
++    {
++        config.performanceProfile = ma_performance_profile_conservative;
++        config.periodSizeInMilliseconds = 20;
++        config.periods = 4;
++    }
++    return config;
++}
++
++#define ma_device_config_init(type) ps2xDeviceConfig(type)
++#include "raudio.c"
+diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+--- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/ps2_audio_stream.h"
++#include "runtime/ps2_limiter.h"
+ #include "ps2_host_backend.h"
+ 
+ #include <algorithm>
+@@ -60,6 +61,7 @@
+         bool simulateStarted = false;
+         bool muted = false;       // setMuted: the game's own silence (a fast load), whatever enabled says
+         float volume = 1.0f;
++        Ps2Limiter limiter;       // (a volume over 1: the peaks held)
+         bool deviceStarted = false;
+ #if !defined(PLATFORM_VITA)
+         AudioStream device{};
+@@ -124,8 +126,9 @@
+         s.configured = true;
+         if (const char *env = std::getenv("PS2X_AUDIO"))
+             s.enabled = !(env[0] == '0');
+-        if (const char *env = std::getenv("PS2X_AUDIO_VOLUME"); env && *env)
+-            s.volume = std::clamp(static_cast<float>(std::atof(env)), 0.0f, 1.0f);
++        for (const char *name : {"PS2X_AUDIO_VOLUME_DEFAULT", "PS2X_AUDIO_VOLUME"})
++            if (const char *env = std::getenv(name); env && *env)
++                s.volume = std::clamp(static_cast<float>(std::atof(env)), 0.0f, 2.0f);
+         if (const char *env = std::getenv("PS2X_AUDIO_STATS"))
+             s.stats = !(env[0] == '0' || env[0] == '\0');
+         if (const char *env = std::getenv("PS2X_AUDIO_SIM"))
+@@ -210,6 +213,12 @@
+                 r = r * (1.0 - w) + f[1] * w;
+                 s.fadeFrom = (s.fadeFrom + 1u) % kCapacity;
+                 --s.fadeLeft;
++            }
++            if (s.volume > 1.0f)
++            {
++                float left = static_cast<float>(l / 32768.0) * s.volume, right = static_cast<float>(r / 32768.0) * s.volume;
++                s.limiter.run(left, right);
++                l = left * 32767.0, r = right * 32767.0;
+             }
+             s.last[0] = static_cast<int16_t>(std::clamp(l, -32768.0, 32767.0));
+             s.last[1] = static_cast<int16_t>(std::clamp(r, -32768.0, 32767.0));
+@@ -247,6 +256,9 @@
+                 continue;
+             scratch.resize(static_cast<size_t>(frames) * 2u);
+             deviceCallback(scratch.data(), frames);
++            static std::FILE *const dump = std::getenv("PS2X_AUDIO_SIM_DUMP") ? std::fopen(std::getenv("PS2X_AUDIO_SIM_DUMP"), "wb") : nullptr;
++            if (dump)
++                std::fwrite(scratch.data(), 4u, frames, dump);
+         }
+     }
+ 
+@@ -284,7 +296,7 @@
+ #endif
+         s.device = LoadAudioStream(kSampleRate, 16u, 2u);
+         SetAudioStreamCallback(s.device, deviceCallback);
+-        SetAudioStreamVolume(s.device, s.volume);
++        SetAudioStreamVolume(s.device, std::min(s.volume, 1.0f));
+         PlayAudioStream(s.device);
+     }
+ #endif
+@@ -414,8 +426,8 @@
+             std::lock_guard<std::mutex> lock(s.mutex);
+             if (!s.configured)
+                 configure(s);
+-            s.volume = std::clamp(volume, 0.0f, 1.0f);
+-            volume = s.volume;
++            s.volume = std::clamp(volume, 0.0f, 2.0f);
++            volume = std::min(s.volume, 1.0f); // (what is over it: deviceCallback's)
+             started = s.deviceStarted;
+         }
+ #if !defined(PLATFORM_VITA)
+diff --git a/ps2xRuntime/src/lib/ps2_platform.cpp b/ps2xRuntime/src/lib/ps2_platform.cpp
+--- a/ps2xRuntime/src/lib/ps2_platform.cpp
++++ b/ps2xRuntime/src/lib/ps2_platform.cpp
+@@ -678,6 +678,18 @@
+             std::fprintf(stderr, "[platform] SDL could not start: %s\n", SDL_GetError());
+             return false;
+         }
++        // PS2X_TEST_PAD=<name> (tests): a gamepad of that name that nobody touches, seen as any other.
++        if (const char *name = std::getenv("PS2X_TEST_PAD"); name && *name)
++        {
++            SDL_VirtualJoystickDesc d;
++            SDL_INIT_INTERFACE(&d);
++            d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
++            d.naxes = SDL_GAMEPAD_AXIS_COUNT;
++            d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
++            d.name = name;
++            if (!SDL_AttachVirtualJoystick(&d))
++                std::fprintf(stderr, "[platform] PS2X_TEST_PAD: %s\n", SDL_GetError());
++        }
+         SDL_WindowFlags flags = static_cast<SDL_WindowFlags>(s.presenter.windowFlags);
+         if (s.config & FLAG_WINDOW_RESIZABLE) flags |= SDL_WINDOW_RESIZABLE;
+         if (s.config & FLAG_WINDOW_HIDDEN) flags |= SDL_WINDOW_HIDDEN;
+diff --git a/ps2xRuntime/src/lib/ps2_settings_panel.cpp b/ps2xRuntime/src/lib/ps2_settings_panel.cpp
+--- a/ps2xRuntime/src/lib/ps2_settings_panel.cpp
++++ b/ps2xRuntime/src/lib/ps2_settings_panel.cpp
+@@ -1081,7 +1081,10 @@
+         s.help = "How loud the game plays.";
+         for (int n = 0; n <= 10; ++n)
+             s.choices.push_back(Choice{n == 10 ? "1" : (n == 0 ? "0" : "0." + std::to_string(n)), std::to_string(n * 10) + "%"});
+-        s.defaultValue = "1";
++        for (const char *more : {"1.25", "1.5", "1.75", "2"}) // (louder than it was mixed: ps2_limiter.h)
++            s.choices.push_back(Choice{more, std::to_string(static_cast<int>(std::atof(more) * 100.0 + 0.5)) + "%"});
++        const char *usual = std::getenv("PS2X_AUDIO_VOLUME_DEFAULT");
++        s.defaultValue = usual && std::any_of(s.choices.begin(), s.choices.end(), [usual](const Choice &c) { return c.value == usual; }) ? usual : "1";
+         s.apply = [](const std::string &value)
+         {
+             ps2_audio_stream::setVolume(static_cast<float>(std::atof(value.c_str())));

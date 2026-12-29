@@ -163,7 +163,7 @@ namespace nr::frame
     inline float softParticles() { return strengthOf(g_softParticles, "TF_SOFT_PARTICLES", 20000.0f, 1000000.0f); }
     inline void setSoftParticles(float r) { g_softParticles.store(std::clamp(r, 0.0f, 1000000.0f), std::memory_order_relaxed); }
     // The same for the smoke and the flash of a shot on a wall (nr_frame.cpp's spriteForward), which the wall cuts in a straight
-    // line on the console and here: off by default, so a shot looks as it always did. TF_SOFT_SHOTS=1, or the F1 row, live.
+    // line on the console, and an explosion's light: on but in the Low preset. TF_SOFT_SHOTS=0 or 1, or the F1 row, live.
     inline std::atomic<int> g_softShots{-1};
     inline bool softShots()
     {
@@ -172,7 +172,7 @@ namespace nr::frame
         {
             const char *e = std::getenv("TF_SOFT_SHOTS");
             int expected = -1;
-            g_softShots.compare_exchange_strong(expected, e && *e == '1' ? 1 : 0);
+            g_softShots.compare_exchange_strong(expected, e && *e == '0' ? 0 : 1);
             v = g_softShots.load(std::memory_order_relaxed);
         }
         return v == 1;

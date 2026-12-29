@@ -1096,4 +1096,16 @@ One trap: the game's scheduler may stop a recompiled function part-way and finis
 return. What a wrapper opens is closed by whoever comes next (its stack pointer tells) and at the frame's end; without that, a
 piece kept an old share and flickered between its two models in about one run of five.
 
+Another: a list's render keeps an iterator in its frame - the list, the block, the entry, the block's last entry - with saved
+registers pointing into it. Only the word two after the list's is the entry being drawn. Taking the last one's for it gave a whole
+block, the ground with it, the share of its last piece, and the sky showed through the level.
+
 `TF_LOD_DITHER_LOG=1` tells what changes; `TF_LOD_DITHER_HOLD=<share>` and `TF_LOD_DITHER_BAND=<share>` hold it for a picture.
+
+## Shots and explosions, softened
+
+`TF_SOFT_SHOTS` (F1 > Graphics > Soft shots and explosions; off in the Low preset and in the PS2 mode), `spriteForward` in
+`nr_frame.cpp`. The game's own particles were softened already (`TF_SOFT_PARTICLES`: smoke columns, spray), but nothing of a fight
+is one of them: the smoke and the flash of a shot are effects' quads, the light of an explosion is a sprite of VU1's (0x22a0,
+ALPHA 0x48). Both cut a wall in a straight line, as on the console. Softened, such a sprite comes nearer by a quarter of its size
+and fades out over that distance before whatever is behind it. Quads lying on something - marks, rings, shadows - stay as they are.

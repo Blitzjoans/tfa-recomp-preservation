@@ -7176,17 +7176,17 @@ namespace nr
             s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
             ps2_settings::add(s);
         }
-        // The smoke and the flash of a shot on a wall softened too (frame::softShots): the game's own look unless asked for.
+        // The smoke, the flash and the light of a shot or an explosion softened too (frame::softShots).
         {
             ps2_settings::Setting s;
             s.key = "TF_SOFT_SHOTS";
             s.section = "Graphics";
-            s.label = "Smoke of shots on walls (native renderer)";
+            s.label = "Soft shots and explosions (native renderer)";
             s.order = 58;
-            s.help = "Native renderer: the smoke and the flash of a shot that hits a wall. Original: the wall cuts them in a straight line, "
-                     "as on the console. Whole: they are seen in front of the wall. The mark the shot leaves is the same in both.";
-            s.choices = {{"0", "Original"}, {"1", "Whole"}};
-            s.defaultValue = "0";
+            s.help = "Native renderer: the smoke, the flashes and the light of shots and explosions where they meet a wall or the ground. "
+                     "Original: cut in a straight line, as on the console. Soft: they fade out there. Off in the Low preset.";
+            s.choices = {{"0", "Original"}, {"1", "Soft"}};
+            s.defaultValue = "1"; // (the user, 2026-12-29)
             s.apply = [](const std::string &value) {
                 frame::setSoftShots(value == "1");
                 return true;

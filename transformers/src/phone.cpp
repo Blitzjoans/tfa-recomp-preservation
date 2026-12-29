@@ -2,6 +2,7 @@
 
 #include "phone.h"
 
+#include "runtime/ps2_settings.h"
 #include "screen_rate.h"
 
 #include <algorithm>
@@ -31,6 +32,22 @@ namespace phone
 #endif
         }();
         return is;
+    }
+
+    void addSettings()
+    {
+        if (!on())
+            return;
+        ps2_settings::Setting s;
+        s.key = "TF_PHONE_SOUND";
+        s.section = "Sound";
+        s.label = "Sound output";
+        s.order = 25;
+        s.help = "Fast: the sound right with the picture. As other apps: with the phone's own sound effects (Dolby and the like), "
+                 "louder on many phones, but a moment later. Takes a restart.";
+        s.choices.push_back(ps2_settings::Choice{"", "Fast"});
+        s.choices.push_back(ps2_settings::Choice{"apps", "As other apps"});
+        ps2_settings::add(s);
     }
 
     void setHeat(int status)

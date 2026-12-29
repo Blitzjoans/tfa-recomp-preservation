@@ -22,4 +22,8 @@ namespace phone
     Held held();
     void hold(Held why, double gpuMs); // (the game's thread: dynamic_scale.cpp)
     void release();                    // (the limit chosen again)
+
+    // F1 > Sound's row of the phone's own: which of Android's two ways the sound goes out by (TF_PHONE_SOUND,
+    // raudio_android.c). None on a PC.
+    void addSettings();
 }

@@ -212,7 +212,7 @@ namespace graphics_driver
                                                    // and tiny far things left out, three quarters of the pixels across - which
                                                    // only counts once the render scale above is raised over 75%)
                                                    {"TF_EXACT_SCALE", "1"}, {"TF_NATIVE_SCALE_X", "75"},
-                                                   {"TF_TREE_DITHER", "0"}, {"TF_CULL_MARGIN", "1"},
+                                                   {"TF_TREE_DITHER", "0"}, {"TF_SOFT_SHOTS", "0"}, {"TF_CULL_MARGIN", "1"},
                                                    {"TF_OCCLUSION_CULL", "1"}, {"TF_SMALL_OBJECTS", "2"}};
     }
 

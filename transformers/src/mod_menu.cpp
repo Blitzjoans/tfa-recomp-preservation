@@ -20,6 +20,7 @@
 #include "support_report.h"
 #include "photo_mode.h"
 #include "game_manual.h"
+#include "film_player.h"
 #include "menu_logo.h"
 #include "menu_text.h"
 #include "menu_style.h"
@@ -2337,6 +2338,7 @@ namespace mod_menu
                 o.pairs.push_back({"TF_EXACT_SCALE", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_TREE_DITHER", low ? "0" : "1", {}});
                 o.pairs.push_back({"TF_LOD_DITHER", "1", {}});
+                o.pairs.push_back({"TF_SOFT_SHOTS", low ? "0" : "1", {}});
                 o.pairs.push_back({"TF_OCCLUSION_CULL", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_SMALL_OBJECTS", low ? "2" : "1", {}});
                 o.pairs.push_back({"TF_CULL_MARGIN", low ? "1" : "1.15", {}});
@@ -2393,7 +2395,7 @@ namespace mod_menu
                     port("TF_FOREST_TRUNK_PICTURES", "1"), port("TF_TRUNK_SOFT", "0"), port("TF_FOREST_TRUNK_LEAVES", "0"),
                     port("TF_NEAR_TREES", "fade"), port("TF_SMOOTH_TEXTURES", ""), port("TF_NATIVE_BLOOM", "0"),
                     port("TF_NATIVE_BLOOM_STRENGTH", "1.5"), port("TF_FOG_STRENGTH", "1"), port("TF_MOTION_TRAILS", "smooth"),
-                    port("TF_SOFT_PARTICLES", "20000"), port("TF_SOFT_SHOTS", "0"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
+                    port("TF_SOFT_PARTICLES", "20000"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
                     port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0"),
                     port("TF_CRT", "0"), port("TF_CRT_STRENGTH", "100"), port("TF_CRT_CURVE", "1"),
                     port("TF_IMAGE_BLUR", "off"), port("TF_TRANSFORM_BLUR", "soft")};
@@ -2651,7 +2653,7 @@ namespace mod_menu
             // key prompts on (nr_prompt_style.h), so an older settings.ini without it still reads as it did:
             // PlayStation and PS2 accept auto. (An old ps2 + key prompts on still shows PS2: prompts 1 is accepted
             // there; Xbox keeps either symbol set, so choosing it needs no restart.)
-            return {{"Match device", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "auto", {}}}},
+            std::vector<Option> list{{"Match device", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "auto", {}}}},
                     {"PlayStation", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "ps", {"auto"}}}},
                     {"Xbox", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "xbox", {}}}},
                     {"Steam Deck", {{"TF_BUTTON_SYMBOLS", "ps5", {"ps2"}}, {"TF_KEY_PROMPTS", "0", {}}, {"TF_PAD_PROMPTS", "steam", {}}}},
@@ -2660,6 +2662,11 @@ namespace mod_menu
                     {"Keyboard", {{"TF_BUTTON_SYMBOLS", "ps5", {}}, {"TF_KEY_PROMPTS", "1", {}}, {"TF_PAD_PROMPTS", "keys", {}}}},
                     {"PS2 (original)",
                      {{"TF_BUTTON_SYMBOLS", "ps2", {}}, {"TF_KEY_PROMPTS", "0", {"1"}}, {"TF_PAD_PROMPTS", "ps", {"auto"}}}}};
+            if (phone::on()) // (the pictures of these are not in the app: android/build_apk.py)
+                list.erase(std::remove_if(list.begin(), list.end(), [](const Option &o)
+                                          { const std::string &n = o.label; return n == "Steam Deck" || n == "Xbox 360" || n == "Keyboard"; }),
+                           list.end());
+            return list;
         }
 
         std::vector<Option> volumes()
@@ -3803,6 +3810,9 @@ namespace mod_menu
         menu_style::NavInput g_navIn;
         bool g_restartWaits = false, g_restartOffered = false, g_restartFocus = false; // (the Restart button and the pad's focus)
 
+        // The manual's pages or the making of are over the game, with its input theirs.
+        bool overMenu() { return game_manual::isOpen() || film_player::isOpen(); }
+
         struct MenuPad
         {
             bool up = false, down = false, left = false, right = false, cross = false, circle = false, any = false;
@@ -3834,7 +3844,7 @@ namespace mod_menu
                 return false;
             static int64_t start = 0;
             static size_t logged = 0;
-            if (!g_open && !game_manual::isOpen())
+            if (!g_open && !overMenu())
                 return true; // (nothing pressed until the menu is open)
             if (start == 0)
                 start = navNowMs() + 1000; // (a second for the menu to settle)
@@ -4105,6 +4115,35 @@ namespace mod_menu
             }
             in.hint = manualKeys();
             if (!game_manual::draw(in, !g_open))
+                g_holdBlock = true; // (the button that closed it is still down)
+        }
+
+        const char *filmKeys()
+        {
+            ps2x::sonypad::InputState s;
+            if (menu_style::touch())
+                return ""; // (its buttons are on the picture)
+            if (ps2x::sonypad::readHostPad(s))
+                return "CROSS  PAUSE     LEFT / RIGHT  10 SECONDS     CIRCLE  CLOSE";
+            if (IsGamepadAvailable(0))
+                return "A  PAUSE     LEFT / RIGHT  10 SECONDS     B  CLOSE";
+            return "SPACE  PAUSE     LEFT / RIGHT  10 SECONDS     ESC  CLOSE";
+        }
+
+        // The making of's controls (film_player.h), as the manual's pages.
+        void filmFrame()
+        {
+            film_player::Input in;
+            if (!g_open)
+            {
+                const MenuPad pad = readMenuPad();
+                const menu_style::NavInput press = navPresses(pad);
+                in.up = press.up, in.down = press.down, in.left = press.left, in.right = press.right;
+                in.confirm = press.confirm, in.back = press.back;
+                in.any = pad.any;
+            }
+            in.hint = filmKeys();
+            if (!film_player::draw(in, !g_open))
                 g_holdBlock = true; // (the button that closed it is still down)
         }
 
@@ -4558,6 +4597,7 @@ namespace mod_menu
         apex_keys::addSettings(); // Apex movement: the extra jump and move forward keys (apex_keys.h, TODO 326)
 #endif
         hd_pack::addSettings();        // (no rows: the pack's folder, kept in the settings file)
+        phone::addSettings();
         start_screens::addSettings();  // Gameplay: what the game shows from boot to its main menu (start_screens.h, TODO 110)
         {
             // (TODO 243) The native renderer's HD textures on or off (TF_HIRES, read when the renderer starts: a restart).
@@ -4570,6 +4610,10 @@ namespace mod_menu
                       "Takes effect after a restart.";
             hd.choices = {ps2_settings::Choice{"", "On"}, ps2_settings::Choice{"0", "Off"}};
             hd.defaultValue = "";
+            // (a phone: Off until the player turns them on - its memory does not hold them - so On is a value of its own)
+            static const bool offFirst = std::getenv("TF_HIRES_DEFAULT") && *std::getenv("TF_HIRES_DEFAULT") == '0';
+            if (offFirst)
+                hd.choices[0].value = "1", hd.defaultValue = "0";
             // The value in effect as one of the two choices: a settings file written by hand or by an older version can
             // hold "1", "on" or "true", which the row showed as a third button "1". As the renderer reads it (nr_hires.cpp:
             // Off only when the value starts with "0"), anything else is On. (From the environment, as the renderer reads
@@ -4577,6 +4621,8 @@ namespace mod_menu
             hd.current = []()
             {
                 const char *v = std::getenv("TF_HIRES");
+                if (offFirst)
+                    return std::string(v && *v && *v != '0' ? "1" : "0");
                 return std::string(v && *v == '0' ? "0" : "");
             };
             hd.apply = [](const std::string &) { return false; };
@@ -4781,7 +4827,11 @@ namespace mod_menu
         const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
         if (const int f1 = ps2_host_input::takeKeyPresses(KEY_F1); f1 % 2 == 1 && !ctrl)
         {
-            g_open = !g_open;
+            // (a phone's back button or gesture comes as F1: out of the film or the manual before anything else)
+            if (!g_open && overMenu() && menu_style::touch())
+                film_player::close(), game_manual::leave();
+            else
+                g_open = !g_open;
             if (!g_open)
                 g_closeWhy = "F1";
             else if (openPictures == 0u)
@@ -4889,7 +4939,7 @@ namespace mod_menu
         }
         // The game gets no keys, pad or mouse while the menu is open (the cursor is the menu's).
         static bool wasOpen = false;
-        const bool blocked = g_open || g_holdBlock || game_manual::isOpen();
+        const bool blocked = g_open || g_holdBlock || overMenu();
         if (blocked != wasOpen)
         {
             ps2_host_input::setGameInputBlocked(blocked);
@@ -5107,7 +5157,7 @@ namespace mod_menu
             }
         }
         static bool menuFramed = false; // (TODO 431: the menu's ImGui frame ran last picture)
-        if (!g_open && !game_manual::isOpen())
+        if (!g_open && !overMenu())
         {
             menuFramed = false;
             return;
@@ -5203,6 +5253,8 @@ namespace mod_menu
         }
         if (game_manual::isOpen())
             manualFrame();
+        if (film_player::isOpen())
+            filmFrame();
         if (g_open)
         {
             // The menu's own look, put back after it for the runtime's debugger (the same ImGui).
@@ -5224,6 +5276,29 @@ namespace mod_menu
             ImGui::GetStyle() = saved;
         }
         ps2_overlay::end();
+        // TF_OVERLAY_SHOT=<vblank>,<vblank>... (tests): the same at each of those VBlanks, to runs/overlay_shot_<vblank>.png.
+        {
+            static std::vector<unsigned long long> shots = []
+            {
+                std::vector<unsigned long long> list;
+                for (const char *s = std::getenv("TF_OVERLAY_SHOT"); s && *s;)
+                {
+                    char *end = nullptr;
+                    list.push_back(std::strtoull(s, &end, 10));
+                    s = end && *end == ',' ? end + 1 : nullptr;
+                }
+                return list;
+            }();
+            if (!shots.empty() && runtime.eeScheduler().currentVSyncTick() >= shots.front())
+            {
+                ps2_host_present::overlayLayerBreak();
+                Image shot = LoadImageFromScreen();
+                ExportImage(shot, ("runs/overlay_shot_" + std::to_string(shots.front()) + ".png").c_str());
+                UnloadImage(shot);
+                ps2_host_present::overlayLayerResume();
+                shots.erase(shots.begin());
+            }
+        }
         // TF_MENU_SHOT=<vblank> (tests): the window's picture with the menu (or the manual) over it, once it has been open from
         // that VBlank for 30 frames, to runs/menu_shot.png (what the overlay looks like, on a machine nobody watches).
         // TF_MENU_SHOT_PAGES=all or <page>,<page>... with it: one picture of each shown page in turn, 30 frames apart, to
@@ -5247,7 +5322,7 @@ namespace mod_menu
             static int openFrames = 0;
             if (!done && next < pages.size() && openFrames == 0)
                 g_page = pages[next];
-            openFrames = !done && (g_open || game_manual::isOpen()) && runtime.eeScheduler().currentVSyncTick() >= shotAt ? openFrames + 1 : 0;
+            openFrames = !done && (g_open || overMenu()) && runtime.eeScheduler().currentVSyncTick() >= shotAt ? openFrames + 1 : 0;
             if (openFrames == 30)
             {
                 std::string file = "runs/menu_shot.png";

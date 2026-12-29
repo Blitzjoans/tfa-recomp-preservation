@@ -302,12 +302,19 @@ namespace nr
             return why;
         }
 
+        // (TF_HIRES_DEFAULT: what TF_HIRES is when nothing says it - 0 on a phone)
+        const char *hiresSwitch()
+        {
+            const char *set = std::getenv("TF_HIRES");
+            return set && *set ? set : std::getenv("TF_HIRES_DEFAULT");
+        }
+
         void build()
         {
             g.ready = true;
             // (TF_HIRES=0, F1 > Graphics > HD textures Off - TODO 243: the game's own textures; the sharp text still
             // follows its own setting)
-            const char *off = std::getenv("TF_HIRES");
+            const char *off = hiresSwitch();
             bool hdOff = off && *off == '0';
             std::error_code ec;
             g.upscaled = resolveUpscaled();
@@ -1392,7 +1399,7 @@ namespace nr
     // made, else where it would be looked for (no scan here). Empty with TF_HIRES=0 or none anywhere.
     std::filesystem::path hdTextureFolder()
     {
-        if (const char *off = std::getenv("TF_HIRES"); off && *off == '0')
+        if (const char *off = hiresSwitch(); off && *off == '0')
             return {};
         {
             std::lock_guard<std::mutex> lock(g_queueMutex);

@@ -5,6 +5,7 @@
 #include "game_menu_list.h"
 #include "guest_code.h"
 #include "game_manual.h"
+#include "film_player.h"
 #include "making_of.h"
 #include "mod_menu.h"
 
@@ -1828,9 +1829,9 @@ namespace pc_settings_row
         bool startChoice(Host &host, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t self, uint32_t &given)
         {
             const auto idle = [rdram, self](float seconds) { std::memcpy(getMemPtr(rdram, self + kIdleTime), &seconds, sizeof(seconds)); };
-            if (game_manual::isOpen())
+            if (game_manual::isOpen() || film_player::isOpen())
             {
-                idle(0.0f); // (being read: the demonstration film waits)
+                idle(0.0f); // (being read or seen: the demonstration film waits)
                 given = 0u;
                 return false;
             }
@@ -1847,6 +1848,8 @@ namespace pc_settings_row
             given = 0u;
             if (row == kManual)
                 game_manual::open();
+            else if (film_player::available())
+                film_player::open(making_of::file());
             else
             {
                 // The menu's own way to a film: its idle time is up, with no input this frame. The screen that comes is the

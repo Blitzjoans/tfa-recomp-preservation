@@ -16,7 +16,7 @@
 //
 // How: the children of the next level get this level's bit in their byte for the one call, and lose it after it. A list's Add
 // (its vtable's third entry) tells which entry of the list a node became; the lists' renders ask the entry's size (0x2B7AB0)
-// as they take each entry, with the entry in a saved register: from there on the renderer's draws are that entry's.
+// as they take each entry, the entry in the list's iterator (entryAt): from there on the renderer's draws are that entry's.
 #include "lod_dither.h"
 
 #include "game_version.h"
@@ -417,6 +417,17 @@ namespace lod_dither
             g_counts.drawn += g_drawing;
             nr::setLodShare(tag.side, tag.share);
         }
+        // The entry a render is at (0x35F890, 0x360CE0 and the like): its iterator lies in its frame - the list, the block, the
+        // entry, the block's last one - and saved registers point into it. The word two before the entry's is the list's; the
+        // last one's is not to be taken for it: a whole block, the ground with it, then had the last piece's share.
+        uint32_t entryAt(const uint8_t *rdram, const R5900Context *ctx)
+        {
+            const uint32_t list = getRegU32(ctx, 4);
+            for (int r = 16; r <= 23; ++r)
+                if (const uint32_t at = getRegU32(ctx, r); at >= 0x00100000u && at < PS2_RAM_SIZE - 8u && !(at & 3u) && wordAt(rdram, at - 8u) == list)
+                    return wordAt(rdram, at);
+            return 0u;
+        }
         PS2Runtime::RecompiledFunction g_entrySize = nullptr;
         void entrySize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
@@ -424,13 +435,8 @@ namespace lod_dither
                 noteEntry(rdram);
             if (g_drawing || !g_entries.empty())
             {
-                // (the renders keep the entry they are at in the frame: a saved register, s1 to s4, holds its place)
-                Tag tag;
-                for (int r = 17; r <= 20 && !tag.side; ++r)
-                    if (const uint32_t at = getRegU32(ctx, r); at >= 0x00100000u && at < PS2_RAM_SIZE - 4u && !(at & 3u))
-                        if (const auto e = g_entries.find(wordAt(rdram, at)); e != g_entries.end())
-                            tag = e->second;
-                tell(tag);
+                const auto e = g_entries.find(entryAt(rdram, ctx));
+                tell(e != g_entries.end() ? e->second : Tag{});
             }
             g_entrySize(rdram, ctx, runtime);
         }

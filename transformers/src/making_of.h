@@ -3,12 +3,14 @@
 //
 // That disc (a DVD of its own, sold with some editions) is not part of the game: the player brings the film. Once it is at
 // FMV/MAKINGOF.PSS, beside the game's own films and in their format, the main menu has one more row; without it the menu is
-// the game's. The film is played by the game's own player, on the screen the title's demonstration film uses ("Attract").
+// the game's. The film is played by a small player of the port's own, with a time line (film_player.h); in a build without
+// it by the game's own, on the screen the title's demonstration film uses ("Attract"), which is what most of this is for.
 //
 // The menu's row is pc_settings_row.cpp's; the calls below come from there, from the films' hook (overrides.cpp) and from
 // the start screens' (start_screens.cpp).
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 struct R5900Context;
@@ -17,6 +19,7 @@ namespace making_of
 {
     // The film is there (looked for again every couple of seconds, so it can be added with the game open).
     bool available();
+    std::filesystem::path file(); // (empty: none)
 
     // The row was chosen: the next demonstration film is this one. TEST AID: TF_MAKING_OF_LOG=1.
     void ask();

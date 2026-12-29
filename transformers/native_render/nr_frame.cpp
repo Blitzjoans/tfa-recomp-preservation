@@ -2322,9 +2322,36 @@ namespace nr::frame
     // straight cut (on the PS2 too, in its softer picture). How far to bring it nearer the eye, in Z24 units: a quarter of
     // its size. What the wall is in front of fades out over as much, so all that was seen stays as it was and the cut is
     // gone. 0: not such a sprite - a quad lying on something (a mark, a ring, a shadow) has its corners at different depths.
+    // The glows VU1's sprite routine makes (a microcode primitive's: an explosion's light, a muzzle's) the same way, their
+    // size on the screen from the routine's own numbers (nr_d3d.cpp's vertex shader); added light only: the others of that
+    // routine are flat trees and shadows.
     float spriteForward(const Draw &draw, const Pass &pass)
     {
         const std::vector<Vertex> &vs = draw.mesh->vertices;
+        if (draw.mesh->primitive && draw.mesh->sprites)
+        {
+            const Qword *b = draw.shader.count == 1u ? draw.shader.blockOf(Routine::Sprites) : nullptr;
+            if (!b || draw.shader.first[0] + 19u > draw.shader.data.size() || !((pass.prim >> 6) & 1u) || (pass.alpha & 0xFFu) != 0x48u || vs.empty() || vs.size() > 256u)
+                return 0.0f;
+            const float *m = pass.matrix;
+            // (the picture's pixels a unit at distance 1: the matrix's x without the screen's middle, which it carries too)
+            const float middle = draw.originX + draw.width * 0.5f;
+            const float px[3] = {m[0] - middle * m[3], m[4] - middle * m[7], m[8] - middle * m[11]};
+            const float unit = std::sqrt(px[0] * px[0] + px[1] * px[1] + px[2] * px[2]);
+            float least = 1e30f;
+            for (size_t i = 0; i < vs.size() && unit > 0.0f; i += 4u)
+            {
+                const Vertex &v = vs[i];
+                const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                if (!(w > 1.0f))
+                    continue; // (behind the eye: not drawn)
+                const float side = v.size * (b[15].v[0] + b[18].v[0]) / unit;
+                const float z = (m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14]) / w;
+                const float share = std::min(0.25f * side / w, 0.25f);
+                least = std::min(least, z * share / (1.0f - share));
+            }
+            return least >= 1.0f && least < 1e30f ? least : 0.0f;
+        }
         if (!draw.mesh->effect || draw.mesh->immediate || !((pass.prim >> 6) & 1u) || vs.empty() || vs.size() % 4u != 0u || vs.size() > 256u)
             return 0.0f;
         const float *m = pass.matrix;
@@ -4526,7 +4553,7 @@ namespace nr::frame
                 }
                 // (TODO 351 b) Soft particles: a particle draw that tests the depth and does not write it reads the scene's depth in its
                 // shader like the fog's pass does (the read-only view), and fades near the surface behind it.
-                // An effect's sprite (the smoke and the flash of a shot on a wall) as well where the player asks for it: spriteForward.
+                // An effect's sprite (the smoke and the flash of a shot on a wall, an explosion's light) as well, off in Low: spriteForward.
                 const bool mayBeSoft = softParticles() > 0.0f && !fog && !tg.main && tgDepth && draw.mesh &&
                                        ((pass.test >> 16) & 1u) != 0u && ((pass.zbuf >> 32) & 1u) != 0u;
                 const float forward = mayBeSoft && softShots() && !draw.mesh->particle ? spriteForward(draw, pass) * std::min(softParticles() / 20000.0f, 2.0f) : 0.0f;

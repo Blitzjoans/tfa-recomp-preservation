@@ -40,7 +40,7 @@ namespace game_manual
 
         constexpr int kSide = 2048; // the texture's (a page drawn larger is stretched)
 
-        std::atomic<bool> g_open{false};
+        std::atomic<bool> g_open{false}, g_leave{false};
 
         // ---- The pages on the disc ----
         struct Book
@@ -402,6 +402,7 @@ namespace game_manual
     }
 
     void open() { g_open.store(true); }
+    void leave() { g_leave.store(g_open.load()); }
     bool isOpen() { return g_open.load(std::memory_order_relaxed); }
 
     bool draw(const Input &in, bool takes)
@@ -428,14 +429,14 @@ namespace game_manual
         const bool keyBack = key(KEY_ESCAPE) || key(KEY_BACKSPACE), keyZoom = key(KEY_ENTER) || key(KEY_SPACE);
         const bool pageUp = key(KEY_PAGE_UP), pageDown = key(KEY_PAGE_DOWN);
         const float wheel = mod_menu::pictureWheel();
-        bool zoom = false, leave = false;
+        bool zoom = false, leave = g_leave.exchange(false);
         if (!s.armed)
             s.armed = takes && !in.any && !io.MouseDown[0];
         else if (takes)
         {
             left |= in.left, right |= in.right, up |= in.up, down |= in.down;
             zoom = in.confirm || keyZoom;
-            leave = in.back || keyBack;
+            leave = leave || in.back || keyBack;
             const float overX = std::max(0.0f, g_drawn.shownWidth - width), overY = std::max(0.0f, g_drawn.shownHeight - (height - foot));
             // A page larger than the screen moves with the directions held; at its edge a new press to the side turns it over.
             const float step = height * 1.1f * std::min(io.DeltaTime, 0.1f);
@@ -567,6 +568,7 @@ namespace game_manual
     bool available() { return false; }
     void open() {}
     bool isOpen() { return false; }
+    void leave() {}
     bool draw(const Input &, bool) { return true; }
 }
 

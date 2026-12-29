@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "film_player.h"
 #include "mod_menu.h"
 #include "setup_screen.h"
 #include "runtime/ps2_android.h"
@@ -265,12 +266,12 @@ int androidScreenRate(int limit)
 }
 
 // For the touch controls (android/java/.../GameActivity.java): 1 the window is there, 2 the F1 menu or the setup
-// screen is open, 4 the setup screen (no menu to open there).
+// screen is open, 4 the setup screen or the making of (no menu to open there: every touch is theirs).
 extern "C" JNIEXPORT jint JNICALL Java_org_tfarmada_recomp_GameActivity_nativeState(JNIEnv *, jclass)
 {
     if (!ps2_platform::sdlWindow())
         return 0;
-    return 1 | (setup_screen::isOpen() ? 6 : mod_menu::isOpen() ? 2 : 0);
+    return 1 | (setup_screen::isOpen() || film_player::isOpen() ? 6 : mod_menu::isOpen() ? 2 : 0);
 }
 
 extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
@@ -306,6 +307,8 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     setDefault("PS2X_MOUSE", "0");              // (a finger is not a mouse to turn the view with)
     setDefault("PS2X_GAMEPAD_BACKEND", "glfw"); // (every pad through SDL: nothing here reads Sony's by its USB reports)
     setDefault("TF_LOW_END", "1");              // (the Low preset's values where settings.ini has none)
+    setDefault("TF_HIRES_DEFAULT", "0");        // (HD textures only when the player turns them on: a phone's memory does not hold them)
+    setDefault("PS2X_AUDIO_VOLUME_DEFAULT", "1.5"); // (a phone's speakers, beside other apps: ps2_audio_stream.h)
     setDefault("TF_DRIVER_WARN_BOX", "0");
     setenv("TMPDIR", (g_folder + "/runs/temp").c_str(), 1);
     setenv("HOME", g_folder.c_str(), 1);
@@ -328,6 +331,21 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
             fromAssets(("setup_screen/" + f).c_str(), true);
     }
     fs::remove("setup_screen/levels.m2v", ec); // (the background until 0.14)
+    // The button prompts of each pad and the sharp letters, the same way (tools/hd_textures): only the disc's files are copied
+    // from the PC, so without these every pad had the PlayStation 2's. A set the player put there is left as it is.
+    const bool ours = fs::exists("hd_textures/.from_the_app", ec);
+    if (ours || !fs::exists("hd_textures/crisp_fonts", ec))
+        if (void *data = SDL_LoadFile("fonts.txt", &length))
+        {
+            std::istringstream names(std::string(static_cast<const char *>(data), length));
+            SDL_free(data);
+            for (std::string f; names >> f;)
+            {
+                fs::create_directories(fs::path(f).parent_path(), ec);
+                fromAssets(f.c_str(), true);
+            }
+            std::ofstream("hd_textures/.from_the_app") << "";
+        }
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
