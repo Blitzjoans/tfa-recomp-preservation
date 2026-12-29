@@ -30,16 +30,26 @@
 // then started again normally, once (afterRun).
 //
 // A program that was downloaded whole (game_module.h: without the game's code) has no copy of the repository to update. Its check asks
-// which release is the newest, and About opens the page it is downloaded from: its setup goes over this one (setup_place.h).
+// which release is the newest, 3 s after start and then every 4 hours. When there is one the main menu asks, once in a run, whether to
+// update (pc_settings_row.cpp), and About has the same button: the game starts again as the setup screen, which downloads that release's
+// file for this device, checks it and opens it (setup_place.h). On Windows it is the setup, which puts itself over this program and
+// starts the game; on Android the app, which Android's own installer asks about. The game, the saves and the settings stay. Under
+// Proton the program cannot replace itself (it ends with the process Steam started): there the notice and About say how it is done.
+// The PS2 mode checks too: its "nothing over the network" is of the copies that git updates.
 //
 // Testing aids: TF_UPDATE_REPO=<an installed copy> (the copy to check and update, instead
 // of the one the game's folder is in), TF_UPDATE_HIDDEN=1 (the updater without a window: worker
 // tests), TF_UPDATE_TEST=<vblank> (presses "Update now" at that tick), TF_UPDATE_CHECK_AT=<seconds>
 // (the first automatic check that many seconds after start, instead of 20), TF_RESUME=0 (a resume
-// left by an update is not loaded), TF_UPDATE_WEB=1 (the check over HTTPS even where git is there).
+// left by an update is not loaded), TF_UPDATE_WEB=1 (the check over HTTPS even where git is there); for a program that was
+// downloaded: TF_RELEASE_LATEST=<tag> (the newest release there is, without asking), TF_RELEASE_FROM=<address> (a release's files are
+// at <address>/<tag>/ instead of GitHub's).
 
+#include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 class PS2Runtime;
 
@@ -71,8 +81,18 @@ namespace updates
     // This edition's number ("0.13", the EDITION file), "" where there is none (and on the Vita, whose package has its own).
     // The F1 menu's header, the setup screen and the log say it.
     std::string edition();
-    // The address of a file of the release this program came in (the newest one's, when it was not made for a release).
-    std::string releaseFile(const std::string &name);
+    // The address of a file of the release this program came in (the newest one's, when it was not made for a release), or of `tag`'s.
+    std::string releaseFile(const std::string &name, const std::string &tag = {});
+    // A program that was downloaded, and a newer release: its number ("" none); whether the main menu asks about it now (true once);
+    // and the update itself (the window thread).
+    std::string latestName();
+    bool askNow();
+    void startUpdate(PS2Runtime &runtime);
+#if defined(_WIN32)
+    // Another program started in `folder` with the environment this one was started with, but for `variables` (an empty value: none).
+    bool startProgram(const std::filesystem::path &program, const std::filesystem::path &folder,
+                      const std::vector<std::pair<std::wstring, std::wstring>> &variables);
+#endif
     // "0.13 (2026-12-28, 1a2b3c4)" with an edition; without: "v0.1.3 (2026-11-01)" (the VERSION file's number, TODO 111), "v0.1.3 development build (...)" in a
     // checkout, "1a2b3c4 (2026-10-31)" for a build from before the file.
     std::string versionText();

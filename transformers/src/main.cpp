@@ -605,10 +605,11 @@ int main(int argc, char *argv[])
                                     : install_layout::isNew() ? install_layout::root() / "data" / "game"
                                                               : fs::current_path() / "game";
             const bool play = setup_screen::run({folder, {kElfName, kGameSerial, kElfCrc32}});
+            for (const char *name : {"TF_SETUP", "TF_SETUP_GET"})
 #if defined(_WIN32)
-            _putenv_s("TF_SETUP", "");
+                _putenv_s(name, "");
 #else
-            unsetenv("TF_SETUP");
+                unsetenv(name);
 #endif
             std::string error;
             const bool again = play && ps2_settings::detail::startAgain({}, error);

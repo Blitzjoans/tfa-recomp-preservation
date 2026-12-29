@@ -34,7 +34,8 @@ its own settings, and all of them share the saved games.
 
 - **PC** (called *Mobile* on Android): the original port's look, with the additions below.
 - **PS2:** as on the console. 30 frames a second, 4:3, the disc's own textures, letters, trees, distances, crosshair, controls and
-  sound, with the port's extras off.
+  sound, with the port's extras off. F1 > Display > *Main menu extras* takes the added rows out of the main menu too, *Quit Game*
+  among them: the disc's four are left.
 - **PS2 original**, in F1 > Graphics > Render scale, draws with the console's own pixels (512x448) in any mode. In the PS2 mode the
   automatic scale starts there and only goes down.
 - **PS2 at 50 Hz:** the disc's own 50 / 60 Hz question counts again. At 50 Hz the European game runs at 25 frames a second with its
@@ -99,6 +100,8 @@ Each of these has its own row in F1.
   near, inside a `.zip` too, and takes the backgrounds, the sharp letters and the icon from the disc as soon as it has it.
 - **From the PC** it can also get a folder ready for the Steam Deck or the phone.
 - **On the Steam Deck** it adds itself to Steam, with Proton chosen.
+- **It updates itself.** The main menu says when a newer version is out, and *Update now* downloads it from this fork's releases, checks it
+  and puts it over the old one, on Windows and on Android. On a Steam Deck it only says so.
 - **Uninstalling from the program**, with your saved games kept if you want.
 - **Two new rows in the main menu**, only if you bring the files: the *making of* from the Director's Cut (with a time line) and the
   printed *manual*. Neither is included.

@@ -114,7 +114,7 @@ says what to do with it. It is for when you would rather download nothing there.
 | | |
 |---|---|
 | **Go back to the setup screen** | F1 > *About*. Add the video or the manual there, or uninstall |
-| **Update** | F1 > *About* says whether there is a newer version and opens its page. It installs over the old one; your saved games and settings stay |
+| **Update** | When there is a newer version, the main menu says so as the game starts. *Update now* downloads it and puts it over the old one; on the phone, Android asks before installing it. Your game, your saves and your settings stay. It is in F1 > *About* too, where the check can be turned off. On a Steam Deck, open the file you installed it with again, in desktop mode |
 | **Uninstall** | From the setup screen, keeping your saved games if you want |
 | **HD textures** | Not in this downloaded version: they need the game built by hand, as told below |
 

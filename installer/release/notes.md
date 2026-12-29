@@ -6,6 +6,8 @@
 | **Steam Deck** | [Transformers-Armada-Steam-Deck.desktop](https://github.com/@REPO@/releases/download/@TAG@/Transformers-Armada-Steam-Deck.desktop) | En el modo escritorio, con la imagen del disco en Descargas, ábrelo y di que sí. Queda en tu biblioteca de Steam |
 | **Móvil Android** | [Transformers-Armada.apk](https://github.com/@REPO@/releases/download/@TAG@/Transformers-Armada.apk) | Con la imagen del disco en Descargas, instálala, ábrela y pulsa *Instalar el juego*. No hace falta un PC |
 
+**Si ya lo tienes instalado:** el menú principal avisa de cada versión nueva y la descarga. Desde una anterior a la 0.22, o en la Steam Deck, abre la descarga de tu aparato: se pone encima, y el juego, las partidas y los ajustes se quedan.
+
 Los pasos, con imágenes: [README](https://github.com/@REPO@/blob/@COMMIT@/README.es.md#instalar). Si Windows avisa de que protegió tu PC, el programa no va firmado: *Más información > Ejecutar de todas formas*.
 
 **English** — you need your European *Transformers* disc (SLES-52388) as an `.iso` file. There is nothing of the game here: each device makes its part from your disc.
@@ -15,6 +17,8 @@ Los pasos, con imágenes: [README](https://github.com/@REPO@/blob/@COMMIT@/READM
 | **Windows PC** | [Transformers-Armada-setup.exe](https://github.com/@REPO@/releases/download/@TAG@/Transformers-Armada-setup.exe) | Open it and press *Install the game*. It ends with an icon on your desktop |
 | **Steam Deck** | [Transformers-Armada-Steam-Deck.desktop](https://github.com/@REPO@/releases/download/@TAG@/Transformers-Armada-Steam-Deck.desktop) | In desktop mode, with the disc's image in Downloads, open it and say yes. It stays in your Steam library |
 | **Android phone** | [Transformers-Armada.apk](https://github.com/@REPO@/releases/download/@TAG@/Transformers-Armada.apk) | With the disc's image in Downloads, install it, open it and press *Install the game*. No PC needed |
+
+**If you have it installed already:** the main menu says when there is a new version, and downloads it. From one before 0.22, or on a Steam Deck, open your device's download: it goes over the old one, and your game, your saves and your settings stay.
 
 The steps, with pictures: [README](https://github.com/@REPO@/blob/@COMMIT@/README.md#install). If Windows says it protected your PC, the program is not signed: *More info > Run anyway*.
 

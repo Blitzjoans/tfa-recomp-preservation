@@ -34,7 +34,8 @@ guarda sus propios ajustes y todos comparten las partidas.
 
 - **PC** (en Android se llama *Móvil*): el aspecto del port original, con lo que se cuenta abajo.
 - **PS2:** como en la consola. 30 imágenes por segundo, 4:3, y las texturas, letras, árboles, distancias, mira, controles y sonido
-  del disco, con los extras del port apagados.
+  del disco, con los extras del port apagados. F1 > Pantalla > *Extras del menú principal* quita también las filas añadidas del menú
+  principal, *Salir del juego* incluida: quedan las cuatro del disco.
 - **Original de PS2**, en F1 > Gráficos > Escala de dibujo, dibuja con los píxeles de la consola (512x448) en cualquier modo. En el
   modo PS2 la escala automática parte de ahí y solo baja.
 - **PS2 a 50 Hz:** la pregunta de 50 / 60 Hz del disco vuelve a servir. A 50 Hz el juego europeo va a 25 imágenes por segundo con sus
@@ -98,6 +99,8 @@ Cada cosa tiene su propia fila en F1.
   que haya cerca, también dentro de un `.zip`, y saca del disco los fondos, las letras nítidas y el icono en cuanto lo tiene.
 - **Desde el PC** prepara también una carpeta para la Steam Deck o para el móvil.
 - **En la Steam Deck** se añade solo a Steam, con Proton elegido.
+- **Se actualiza solo.** El menú principal dice cuándo hay una versión nueva, y *Actualizar ahora* la descarga de las versiones de este
+  fork, la comprueba y la pone encima de la que tienes, en Windows y en Android. En una Steam Deck solo avisa.
 - **Desinstalar desde el programa**, conservando las partidas si quieres.
 - **Dos filas nuevas en el menú principal**, solo si pones tú los archivos: el *Cómo se hizo* del Director's Cut (con línea de
   tiempo) y el *Manual* impreso. No van incluidos.

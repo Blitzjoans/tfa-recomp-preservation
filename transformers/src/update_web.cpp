@@ -497,6 +497,9 @@ namespace update_web
         return r;
     }
     Response httpsGet(const std::string &host, const std::string &path, const std::string &accept) { return get(host, path, accept, true); }
+#elif defined(__ANDROID__)
+    static Response get(const std::string &host, const std::string &path, const std::string &accept, bool) { return androidGet("https://" + host + path, accept); }
+    Response httpsGet(const std::string &host, const std::string &path, const std::string &accept) { return get(host, path, accept, true); }
 #else
     // (Linux / other builds: the native build runs the system's git, so this check over the web is only the
     // fallback for a PC without Git; there is no HTTPS client here yet)

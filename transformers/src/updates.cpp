@@ -11,6 +11,7 @@
 #include "guest_code.h"
 #include "install_layout.h"
 #include "making_of.h"
+#include "play_mode.h"
 #include "tf_version.h"
 #include "update_web.h"
 
@@ -726,7 +727,8 @@ namespace updates
         void runReleaseCheck(Check &c)
         {
             c.web = true;
-            const std::string latest = update_web::latestRelease(kOwner, kRepository, c.error);
+            const char *told = std::getenv("TF_RELEASE_LATEST"); // (tests)
+            const std::string latest = told && *told ? told : update_web::latestRelease(kOwner, kRepository, c.error);
             if (latest.empty())
             {
                 c.status = Status::Failed;
@@ -734,6 +736,8 @@ namespace updates
             }
             c.latestName = latest.substr(1);
             c.status = update_web::newer(ownRelease(), latest) ? Status::Available : Status::UpToDate;
+            if (std::error_code e; c.status == Status::UpToDate)
+                fs::remove_all(fs::path("runs") / "update", e); // (what this version came from: setup_place::getUpdate)
         }
 
         Check runCheck()
@@ -843,7 +847,8 @@ namespace updates
         void checkerLoop()
         {
             const char *firstEnv = std::getenv("TF_UPDATE_CHECK_AT");
-            auto next = Clock::now() + std::chrono::seconds(firstEnv && *firstEnv ? std::atoi(firstEnv) : 20);
+            const bool release = game_module::needed(); // (one small question over the web: at once, for the main menu to know)
+            auto next = Clock::now() + std::chrono::seconds(firstEnv && *firstEnv ? std::atoi(firstEnv) : release ? 3 : 20);
             for (;;)
             {
                 bool asked = false;
@@ -869,11 +874,12 @@ namespace updates
                                                                            : "could not check: " + result.error;
                 std::fprintf(stderr, "[updates] %s%s: %s\n", asked ? "checked (asked)" : "checked",
                              result.web ? " over the web (no Git here)" : "", what.c_str());
+                // (a console or a phone just woken up may not be on the network yet)
+                next = Clock::now() + (release && result.status == Status::Failed ? std::chrono::minutes(5) : std::chrono::minutes(240));
                 {
                     std::lock_guard lock(g_checkLock);
                     g_check = std::move(result);
                 }
-                next = Clock::now() + std::chrono::hours(4);
             }
         }
 
@@ -1134,16 +1140,28 @@ namespace updates
         s.help = "At start and every few hours, the game asks the repository whether a newer version is there (in the "
                  "background, never while you wait). A small notice says so; About shows what changed and updates.";
         s.choices = {{"1", "On"}, {"0", "Off"}};
-        s.defaultValue = "1";
-        s.apply = [](const std::string &value)
+        // (A program that was downloaded has a word of its own for off: until 0.21 the PS2 mode's file said 0 without the player's
+        // having chosen it, and this one asks in that mode too.)
+        const bool release = game_module::needed();
+        if (release)
         {
-            g_auto.store(value != "0");
-            if (value != "0")
+            s.help = "When the game starts and every few hours, it asks GitHub whether there is a new version. If there is one, the main "
+                     "menu says so and offers to download it.";
+            s.choices[1].value = "off";
+        }
+        s.defaultValue = "1";
+        const auto on = [](const std::string &value) { return value != "0" && value != "off"; };
+        s.apply = [on](const std::string &value)
+        {
+            g_auto.store(on(value));
+            if (on(value))
                 g_wake.notify_all();
             return true;
         };
         ps2_settings::add(s);
-        g_auto.store(ps2_settings::value("TF_UPDATE_CHECK") != "0");
+        if (release && ps2_settings::value("TF_UPDATE_CHECK") == "0")
+            ps2_settings::noteChanged("TF_UPDATE_CHECK", play_mode::ps2() ? "1" : "off");
+        g_auto.store(on(ps2_settings::value("TF_UPDATE_CHECK")));
         startChecker();
     }
 
@@ -1462,11 +1480,88 @@ namespace updates
                TF_VERSION_DATE + " (" + TF_VERSION_KIND + (TF_VERSION_LOCAL ? ", with local changes" : "") + ")";
     }
 
-    std::string releaseFile(const std::string &name)
+    std::string releaseFile(const std::string &name, const std::string &tag)
     {
-        const std::string all = std::string("https://github.com/") + kOwner + "/" + kRepository + "/releases/";
-        return all + (*TF_RELEASE ? std::string("download/") + TF_RELEASE : std::string("latest/download")) + "/" + name;
+        const char *from = std::getenv("TF_RELEASE_FROM"); // (tests)
+        const std::string all = from && *from ? std::string(from) + "/" : std::string("https://github.com/") + kOwner + "/" + kRepository + "/releases/";
+        const std::string which = !tag.empty() ? tag : TF_RELEASE;
+        return all + (from && *from ? which : !which.empty() ? "download/" + which : "latest/download") + "/" + name;
     }
+
+    // Whether this program can put a newer one in its own place.
+    static bool selfUpdates()
+    {
+#if defined(_WIN32) || defined(__ANDROID__)
+        return game_module::needed() && canUpdateHere();
+#else
+        return false;
+#endif
+    }
+
+    static void setHere(const char *name, const std::string &value)
+    {
+#if defined(_WIN32)
+        _putenv_s(name, value.c_str());
+#else
+        setenv(name, value.c_str(), 1);
+#endif
+    }
+
+    std::string latestName()
+    {
+        const Check c = checkNowState();
+        return c.status == Status::Available ? c.latestName : std::string();
+    }
+
+    bool askNow()
+    {
+        if (!g_auto.load() || !selfUpdates())
+            return false;
+        const std::string latest = latestName();
+        const char *asked = std::getenv("TF_UPDATE_ASKED"); // (a game started again by a setting does not ask again)
+        if (latest.empty() || (asked && latest == asked))
+            return false;
+        setHere("TF_UPDATE_ASKED", latest);
+        std::fprintf(stderr, "[updates] the main menu asks about %s\n", latest.c_str());
+        return true;
+    }
+
+    static std::string g_releaseProblem;
+
+    void startUpdate(PS2Runtime &runtime)
+    {
+        const std::string latest = latestName();
+        if (latest.empty() || !selfUpdates())
+            return;
+        setHere("TF_SETUP", "1");
+        setHere("TF_SETUP_GET", "v" + latest);
+        if (ps2_settings::detail::startAgain({}, g_releaseProblem))
+            runtime.requestStop();
+        else
+            std::fprintf(stderr, "[updates] the setup screen could not be opened: %s\n", g_releaseProblem.c_str());
+    }
+
+#if defined(_WIN32)
+    bool startProgram(const fs::path &program, const fs::path &folder, const std::vector<std::pair<std::wstring, std::wstring>> &variables)
+    {
+        std::vector<std::wstring> env = childEnvironment();
+        for (const auto &[name, value] : variables)
+            setVariable(env, name, value);
+        std::wstring block = environmentBlock(env), line = quoted(program);
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT, block.data(), folder.c_str(), &startup, &process))
+        {
+            std::fprintf(stderr, "[setup] %ls could not be started (error %lu)\n", program.filename().c_str(), GetLastError());
+            return false;
+        }
+        AllowSetForegroundWindow(process.dwProcessId);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return true;
+    }
+#endif
 
 #if defined(PS2X_ENABLE_DEBUG_UI)
     static void openAddress(const std::string &address)
@@ -1481,15 +1576,19 @@ namespace updates
     }
 
     // (About, for a program that was downloaded)
-    static void drawRelease(const std::function<void()> &settings)
+    static void drawRelease(PS2Runtime &runtime, const std::function<void()> &settings)
     {
-#if defined(_WIN32)
         if (settings)
             settings(); // (Check for updates automatically)
         const Check c = checkNowState();
         const ImVec4 amber = ImGui::ColorConvertU32ToFloat4(menu_style::colour("amber")), blue = ImGui::ColorConvertU32ToFloat4(menu_style::colour("blue"));
         char when[32] = "";
-        if (std::tm tm{}; c.at != 0 && localtime_s(&tm, &c.at) == 0)
+        std::tm tm{};
+#if defined(_WIN32)
+        if (c.at != 0 && localtime_s(&tm, &c.at) == 0)
+#else
+        if (c.at != 0 && localtime_r(&c.at, &tm))
+#endif
             std::strftime(when, sizeof(when), "%H:%M", &tm);
         switch (c.status)
         {
@@ -1497,13 +1596,20 @@ namespace updates
         case Status::UpToDate: say::coloured(blue, "Up to date (checked at %s).", when); break;
         case Status::Available:
             say::coloured(amber, "%s", menu_text::fill("A new version is out: {0}.", {c.latestName}).c_str());
-            say::wrapped("Download it and open it: it is put over this one, and your game, saves and settings stay.");
+            say::wrapped(selfUpdates() ? "It is put over this one: your game, your saves and your settings stay."
+                                       : "On a Steam Deck, in desktop mode, open again the file you installed the game with. It downloads the new version and puts it over this one: your game, your saves and your settings stay.");
             break;
         case Status::Failed: say::coloured(ImGui::ColorConvertU32ToFloat4(menu_style::colour("red")), "Could not check (at %s): %s", when, c.error.c_str()); break;
         default: say::disabled("Not checked yet."); break;
         }
         ImGui::Dummy(ImVec2(0.0f, 4.0f));
         ImGui::BeginDisabled(c.status == Status::Checking);
+        if (c.status == Status::Available && selfUpdates())
+        {
+            if (menu_style::button("Update now", true))
+                startUpdate(runtime);
+            ImGui::SameLine();
+        }
         if (menu_style::button("Check now"))
         {
             g_checkNow.store(true);
@@ -1511,12 +1617,10 @@ namespace updates
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-#else
-        (void)settings;
-        say::disabled("This version does not update itself: a new one comes as files to copy over these, or as an APK on Android.");
-#endif
         if (menu_style::button("Open the download page"))
             openAddress(std::string("https://github.com/") + kOwner + "/" + kRepository + "/releases/latest");
+        if (!g_releaseProblem.empty())
+            say::wrapped("%s", g_releaseProblem.c_str());
     }
 #endif
 
@@ -1554,11 +1658,7 @@ namespace updates
         static std::string setupError;
         if (menu_style::button("Making of, manual or uninstall"))
         {
-#if defined(_WIN32)
-            _putenv_s("TF_SETUP", "1");
-#else
-            setenv("TF_SETUP", "1", 1);
-#endif
+            setHere("TF_SETUP", "1");
             if (ps2_settings::detail::startAgain({}, setupError))
                 runtime.requestStop();
         }
@@ -1570,7 +1670,7 @@ namespace updates
         menu_style::heading("Updates");
         if (game_module::needed())
         {
-            drawRelease(settings);
+            drawRelease(runtime, settings);
             return;
         }
         if (!installed() || repoRoot().empty())

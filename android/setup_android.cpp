@@ -2,6 +2,7 @@
 // gives, which only Java opens (SetupFiles.java). The film's encoder is the PC tool's (tools/film_to_pss/film_encoder.h), fed
 // with what the phone's codecs decode.
 #include "setup_screen.h"
+#include "update_web.h"
 
 #include "runtime/ps2_platform.h"
 
@@ -222,6 +223,37 @@ std::string androidFilm(const std::string &address, const std::string &file, set
 {
     Watched w(progress);
     return Java().ask("setupFilm", address, file);
+}
+
+bool androidDownload(const std::string &address, const std::string &file, setup_disc::Progress &progress)
+{
+    Watched w(progress);
+    return Java().ask("setupDownload", address, file).empty();
+}
+
+bool androidInstall()
+{
+    Java j;
+    const jmethodID m = j.type ? j.env->GetStaticMethodID(j.type, "setupInstall", "()Z") : nullptr;
+    const bool opened = m && j.env->CallStaticBooleanMethod(j.type, m) == JNI_TRUE;
+    return !(j.type && j.failed()) && opened;
+}
+
+update_web::Response update_web::androidGet(const std::string &address, const std::string &accept)
+{
+    // (a line each: the status, where it sends on to, what was wrong)
+    const std::string all = Java().ask("webGet", address, accept);
+    const size_t a = all.find('\n'), b = a == std::string::npos ? a : all.find('\n', a + 1);
+    Response r;
+    if (b == std::string::npos)
+    {
+        r.error = all;
+        return r;
+    }
+    r.status = std::atoi(all.c_str());
+    r.location = all.substr(a + 1, b - a - 1);
+    r.error = all.substr(b + 1);
+    return r;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_org_tfarmada_recomp_SetupFiles_told(JNIEnv *, jclass, jlong done, jlong total)

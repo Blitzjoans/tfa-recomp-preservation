@@ -8,6 +8,8 @@
 #include "film_player.h"
 #include "making_of.h"
 #include "mod_menu.h"
+#include "play_mode.h"
+#include "updates.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -75,6 +77,7 @@ namespace pc_settings_row
         constexpr const char *kMakingOf = "MAKING OF"; // (its row, before QUIT GAME, only with the film there: making_of.h)
         constexpr const char *kManual = "MANUAL";       // (the same, only with its pages there: game_manual.h)
         constexpr const char *kQuitGame = "QUIT GAME";
+        constexpr const char *kNewVersion = "NEW VERSION {0}"; // (the update page's title: its number is filled in when it is shown)
         constexpr uint32_t kMaxRows = 7u, kMaxValues = 4u;
         constexpr uint32_t kInputConfirm = 5u, kInputBack = 6u, kInputRight = 4u; // krInput (1 up, 2 down, 3 left, 4 right)
 
@@ -154,7 +157,8 @@ namespace pc_settings_row
                                    // red REQUIRES RESTART line: the text-only list counts its rows up to its title, so the line needs a row),
                                    // 4: out of the pages and the confirm given to the game's own row (the pause menu's Audio Settings),
                                    // 5: the game's Screen Position mode (the Start Options screen's own), then back to the hub,
-                                   // 6: the game's button layout screen (the HQ's Options only)
+                                   // 6: the game's button layout screen (the HQ's Options only),
+                                   // 9: the new version downloaded and put in this one's place (updates::startUpdate)
             bool preset = false;   // the graphics preset: its last choice is "Custom" (no settings), shown once a member row was changed
             bool member = false;   // a setting the preset sets: changing it by hand makes the preset Custom
             int legacy = 0;        // the game's own options, written through the game's setters, not the settings registry: 1 Sound Mode
@@ -195,6 +199,7 @@ namespace pc_settings_row
         constexpr int kControlsPage = 3, kGamepadPage = 8, kMousePage = 9, kControlsHqPage = 10; // Controls and its sub menus
         constexpr int kSticksPage = 11, kGameplayPage = 12, kOtherPage = 13;                   // the pages after them
         constexpr int kRestartPage = 14; // the prompt shown on leaving a page with a change that waits for a restart
+        constexpr int kUpdatePage = 15;  // a newer version of the program is out: asked once in a run, on the Start menu (updates.h)
 
         // The game's own options (the Start Options screen's, read and written through the game's functions): a table of bytes
         // from +0 (4 = the widescreen switch) and words from +8 (1 = the sound mode: 1 Mono, 2 Stereo, 3 Surround).
@@ -311,6 +316,7 @@ namespace pc_settings_row
                 // F1's words: a change that only applies at the next start is tagged RESTART, and its button says Restart to apply. The
                 // prompt is a page like the QUIT GAME one: Later (the first, selected) goes on, Restart to apply starts F1's own restart.
                 {"RESTART REQUIRED", {act("Later", 1), act("Restart to apply", 7)}},
+                {kNewVersion, {act("Update now", 9), act("Later", 1)}}, // (kUpdatePage)
             };
             return list;
         }
@@ -392,7 +398,16 @@ namespace pc_settings_row
 
         // Our rows in the game's language, as the game's own text around them is (menu_text.h). A key stays the English text's: a save
         // state made in one language is read in any.
-        const std::string *inTheGamesLanguage(const std::string *text) { return text ? &menu_text::inGameFont(*text) : nullptr; }
+        const std::string *inTheGamesLanguage(const std::string *text)
+        {
+            if (!text || *text != kNewVersion)
+                return text ? &menu_text::inGameFont(*text) : nullptr;
+            static std::string filled; // (the game thread's alone)
+            filled = menu_text::inGameFont(*text);
+            if (const size_t at = filled.find("{0}"); at != std::string::npos)
+                filled.replace(at, 3u, updates::latestName());
+            return &filled;
+        }
 
         // The text of one of our keys ("PC" and eight hex digits), or null.
         const std::string *ourText(const uint8_t *rdram, uint32_t key)
@@ -1435,7 +1450,7 @@ namespace pc_settings_row
         {
             // (TF_PC_SETTINGS_PROMPT=0: no prompt, the red notice stays)
             static const bool prompt = !(std::getenv("TF_PC_SETTINGS_PROMPT") && *std::getenv("TF_PC_SETTINGS_PROMPT") == '0');
-            if (prompt && g_page != kRestartPage && g_page != kQuitPage)
+            if (prompt && g_page != kRestartPage && g_page != kQuitPage && g_page != kUpdatePage)
             {
                 // A change that only applies at the next start was made on this page: asked about before the page is left. Leaving the
                 // pages for the screen they sit on (Back at the first page) asks once more about every change that still waits, on
@@ -1487,9 +1502,16 @@ namespace pc_settings_row
         constexpr char kLayoutName[] = "ControllerConfiguration"; // the game's button layout screen
         constexpr uint32_t kScreens = 0x00316A60u, kChangeScreen = 0x00318090u, kCloseScreen = 0x001A0E50u; // (owner), (owner, name, 1), (screen, 3)
 
+        // The update page comes by itself: a press meant for the menu under it, made as it came, is not an answer.
+        std::chrono::steady_clock::time_point g_updateShown{};
+        constexpr std::chrono::milliseconds kUpdateDeaf{700};
+        std::atomic<bool> g_updateAsked{false}; // ("Update now": the window thread does it, pump)
+
         uint32_t pageInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t self, uint32_t input, bool pending)
         {
             const Page &page = g_cur;
+            if (g_page == kUpdatePage && std::chrono::steady_clock::now() - g_updateShown < kUpdateDeaf)
+                return 0u;
             if (input == kInputConfirm || pending)
             {
                 const uint32_t selected = read32(rdram, self + kSelected);
@@ -1534,6 +1556,13 @@ namespace pc_settings_row
                 {
                     playTone(rdram, ctx, runtime, true);
                     g_restartAsked.store(true); // (the window thread starts F1's restart: pump)
+                    return 0u;
+                }
+                if (row.action == 9)
+                {
+                    playTone(rdram, ctx, runtime, true);
+                    leavePages(rdram, self); // (should it not start, the menu is there)
+                    g_updateAsked.store(true);
                     return 0u;
                 }
                 if (row.action == 4)
@@ -1732,8 +1761,12 @@ namespace pc_settings_row
             *getMemPtr(rdram, self + kSkipped + row) = 0;
         }
 
-        // The Start menu's rows after its own four: MAKING OF when its film is there, MANUAL when its pages are, and with these
-        // pages on, QUIT GAME, always the last. (The PS2 play mode has the first two alone: what the player brought.)
+        // The PS2 play mode's Start menu can be the console's own, with none of our rows (F1 > Display > Main menu extras).
+        std::atomic<bool> g_menuExtras{true};
+        bool menuExtras() { return !play_mode::ps2() || g_menuExtras.load(std::memory_order_relaxed); }
+
+        // The Start menu's rows after its own four: MAKING OF when its film is there, MANUAL when its pages are, and QUIT GAME,
+        // always the last. (A test's run with the pages off and no play mode keeps the game's four and what the player brought.)
         struct StartRows
         {
             const char *names[kMaxRows - kRows] = {};
@@ -1742,11 +1775,13 @@ namespace pc_settings_row
         StartRows startRows()
         {
             StartRows r;
+            if (!menuExtras())
+                return r;
             if (making_of::available())
                 r.names[r.count++] = kMakingOf;
             if (game_manual::available())
                 r.names[r.count++] = kManual;
-            if (g_on)
+            if (g_on || play_mode::ps2())
                 r.names[r.count++] = kQuitGame;
             return r;
         }
@@ -1899,6 +1934,16 @@ namespace pc_settings_row
             return returned;
         }
 
+        // The update page's turn: the menu has been there a moment with nothing over it, and there is a version not asked about yet.
+        bool updateTurn(const uint8_t *rdram, uint32_t self, uint32_t input)
+        {
+            static uint32_t still = 0u, screen = 0u;
+            if (input != 0u || screen != self || read32(rdram, self + kPending) != 0u || game_manual::isOpen() || film_player::isOpen() || mod_menu::isOpen())
+                still = 0u;
+            screen = self;
+            return ++still > 20u && updates::askNow();
+        }
+
         // A screen's input handler. The game's code sets the row count back in some of its states and knows nothing of the
         // new rows: they are put back around its call. A confirm on one of the new rows opens its page; while they are open the handler
         // is given only the moves (up, down, left, right), the pages take the confirm and the back.
@@ -2045,8 +2090,16 @@ namespace pc_settings_row
             bool openF1 = false;
             if (start)
             {
-                if (ensureRow(rdram, self, host) && startChoice(host, rdram, ctx, runtime, self, given))
-                    enter = kQuitPage;
+                if (ensureRow(rdram, self, host))
+                {
+                    if (startChoice(host, rdram, ctx, runtime, self, given))
+                        enter = kQuitPage;
+                    else if (updateTurn(rdram, self, given))
+                    {
+                        enter = kUpdatePage;
+                        g_updateShown = std::chrono::steady_clock::now();
+                    }
+                }
             }
             else if (ensureRow(rdram, self, host) && input == kInputConfirm)
             {
@@ -2114,31 +2167,19 @@ namespace pc_settings_row
         }
 
         // With the pages off (TF_PC_SETTINGS_ROW=0, the PS2 play mode): a state made with them on - the PC mode's, play_mode.h -
-        // may hold our rows or an open page on one of these screens, with nothing here to serve them. The Start menu's QUIT GAME
-        // row is dropped; any other of ours is closed as processInput closes a left page: the screen filled by the game itself.
+        // may hold our rows or an open page on one of the options screens, with nothing here to serve them. They are closed as
+        // processInput closes a left page: the screen filled by the game itself. (The Start menu has processInput in that mode too:
+        // its rows and their questions are not options.)
         template <int I> void cleanInput(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             Host &host = g_hosts[I];
             const uint32_t self = getRegU32(ctx, 4);
             if (ctx->pc == host.input && inRam(self) && read32(rdram, self) == host.vtable)
             {
-                const bool start = host.kind == kStartMenu;
                 const uint32_t count = std::min(read32(rdram, self + kCount), kMaxRows);
                 bool page = leftoverPage(rdram, self);
-                if (start && !page)
-                {
-                    // (QUIT GAME goes; the making of's row and the manual's are there in this mode too)
-                    uint32_t given = getRegU32(ctx, 5);
-                    if (ensureRow(rdram, self, host))
-                        startChoice(host, rdram, ctx, runtime, self, given);
-                    SET_GPR_U32(ctx, 5, given);
-                    host.inputOriginal(rdram, ctx, runtime);
-                    ensureRow(rdram, self, host);
-                    return;
-                }
-                else if (!start)
-                    for (uint32_t row = 0; row < count && !page; ++row)
-                        page = ourText(rdram, self + kLabels + row * kStringSize) != nullptr;
+                for (uint32_t row = 0; row < count && !page; ++row)
+                    page = ourText(rdram, self + kLabels + row * kStringSize) != nullptr;
                 if ((g_closeSelf == self && g_closeTries < kCloseTries) || page)
                 {
                     if (g_closeSelf != self)
@@ -2147,7 +2188,7 @@ namespace pc_settings_row
                         g_closeTries = 0;
                     }
                     ++g_closeTries;
-                    if (closeLeftPage(host, rdram, ctx, runtime, self, start))
+                    if (closeLeftPage(host, rdram, ctx, runtime, self, false))
                     {
                         g_closeSelf = 0u;
                         std::fprintf(stderr, "[pc settings] the PC mode's page left on the %s by a save state: closed, the screen filled again\n", host.name);
@@ -2818,6 +2859,24 @@ namespace pc_settings_row
     void install(PS2Runtime &runtime)
     {
         addStoredOptions();
+        {
+            ps2_settings::Setting s;
+            s.key = "TF_MENU_EXTRAS";
+            s.section = "Gameplay";
+            s.label = "Main menu extras";
+            s.order = 7;
+            s.help = "PS2 mode only. On: the main menu has the extra rows too, Making of and Manual (when they are installed) and Quit "
+                     "Game. Off: only the four rows of the PS2 game. At once.";
+            s.choices = {{"1", "On"}, {"0", "Off"}};
+            s.defaultValue = "1";
+            s.apply = [](const std::string &value)
+            {
+                g_menuExtras.store(value != "0", std::memory_order_relaxed);
+                return true;
+            };
+            ps2_settings::add(s);
+            g_menuExtras.store(ps2_settings::value("TF_MENU_EXTRAS") != "0", std::memory_order_relaxed);
+        }
         // On by default; TF_PC_SETTINGS_ROW=0 turns it off (the original game menus alone).
         const char *on = std::getenv("TF_PC_SETTINGS_ROW");
         const bool off = on && *on == '0';
@@ -2853,16 +2912,16 @@ namespace pc_settings_row
             runtime.registerFunction(kAudioShowFn, audioShowHook);
         else
             std::fprintf(stderr, "[pc settings] the in-game options screen's show function is not in this build\n");
+        g_runtime = &runtime;
         if (off)
         {
-            static const PS2Runtime::RecompiledFunction kCleanHooks[] = {cleanInput<0>, cleanInput<1>, cleanInput<2>, cleanInput<3>};
+            static const PS2Runtime::RecompiledFunction kCleanHooks[] = {startInput, cleanInput<1>, cleanInput<2>, cleanInput<3>};
             for (size_t i = 0; i < std::size(g_hosts); ++i)
                 if (runtime.hasFunction(g_hosts[i].input) && (g_hosts[i].inputOriginal = runtime.lookupFunction(g_hosts[i].input)) != nullptr)
                     runtime.registerFunction(g_hosts[i].input, kCleanHooks[i]);
             g_clean = true;
             return;
         }
-        g_runtime = &runtime;
         g_on = true;
         static const PS2Runtime::RecompiledFunction kInputHooks[] = {startInput, startOptionsInput, optionsInput, pauseInput};
         static const PS2Runtime::RecompiledFunction kInitHooks[] = {nullptr, startOptionsInit, optionsInit, pauseInit};
@@ -3019,6 +3078,8 @@ namespace pc_settings_row
                 }
             }
         }
+        if (g_updateAsked.exchange(false) && g_runtime)
+            updates::startUpdate(*g_runtime);
         if (g_restartAsked.exchange(false) && g_runtime && !ps2_settings::restarting())
         {
             if (trace())

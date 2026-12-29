@@ -19,6 +19,7 @@
 // folder of its own counts by its kind; beside the program its name must say what it is, and in Downloads name the game too.
 //
 // TF_SETUP=1 opens it with the game installed too (F1 > About: "Add the making of or the manual"); TF_SETUP=0 never.
+// TF_SETUP_GET=<tag> with it: that release is downloaded and put in this one's place (updates.h, setup_place.h).
 // Tests: TF_SETUP_BESIDE=<folder>;?<folder>: beside the program is there (? as a phone's Downloads). TF_SETUP_PLACES=<folder>;<folder>: the file list looks there and nowhere else. TF_SETUP_SCRIPT=<step>,<step>...:
 // up down left right ok back, wait:<seconds>, done (waits for the work), shot:<file.png>, click:<x>:<y> (0 to 1), quit.
 
@@ -128,4 +129,8 @@ void androidAskSearch();
 std::filesystem::path androidPrograms();
 // The files the game's code is made with, out of the app into its own storage while it is made ({}: the app has none).
 std::filesystem::path androidMaker();
+// A file of the web's (https). False: not there, not whole, or stopped.
+bool androidDownload(const std::string &address, const std::string &file, setup_disc::Progress &progress);
+// Android's installer opened on the version downloaded (UpdateFile.java): it asks the player.
+bool androidInstall();
 #endif

@@ -41,6 +41,10 @@ namespace update_web
     // GET https://<host><path> with that Accept header.
     using Fetch = std::function<Response(const std::string &host, const std::string &path, const std::string &accept)>;
     Response httpsGet(const std::string &host, const std::string &path, const std::string &accept);
+#if defined(__ANDROID__)
+    // (android/setup_android.cpp: Java's.) The status and where it sends on to, not followed: no body.
+    Response androidGet(const std::string &address, const std::string &accept);
+#endif
 
     struct Result
     {

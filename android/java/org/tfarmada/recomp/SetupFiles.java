@@ -20,6 +20,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Locale;
@@ -27,7 +31,7 @@ import java.util.Locale;
 /**
  * The setup screen's work that needs Android's own (transformers/src/setup_screen.h is the screen, android/setup_android.cpp
  * calls these from its thread): a picked file opened, the Steam Deck's zip unpacked, a PDF's pages made into pictures, a film
- * decoded with the phone's codecs. Each returns "" or what went wrong.
+ * decoded with the phone's codecs, a new version downloaded. Each returns "" or what went wrong.
  */
 final class SetupFiles {
     private static final String TAG = "TransformersArmada";
@@ -68,6 +72,72 @@ final class SetupFiles {
         } catch (Exception x) {
             Log.e(TAG, "the file", x);
             return -1;
+        }
+    }
+
+    // ---- the web, for the new versions ----
+    private static HttpURLConnection ask(String address) throws IOException {
+        HttpURLConnection web = (HttpURLConnection) new URL(address).openConnection();
+        web.setConnectTimeout(15_000);
+        web.setReadTimeout(30_000);
+        web.setRequestProperty("User-Agent", "transformers-armada-setup");
+        web.setRequestProperty("Accept-Encoding", "identity"); // (or its length would not be the file's)
+        return web;
+    }
+
+    /** An address asked, not followed on: the answer's status, where it sends on to and what was wrong, a line each. */
+    static String get(String address, String accept) {
+        HttpURLConnection web = null;
+        try {
+            web = ask(address);
+            web.setInstanceFollowRedirects(false);
+            web.setRequestProperty("Accept", accept);
+            int status = web.getResponseCode();
+            String on = web.getHeaderField("Location");
+            return status + "\n" + (on == null ? "" : on) + "\n";
+        } catch (Exception x) {
+            return "0\n\n" + (x instanceof UnknownHostException ? "no internet connection" : problem("the web", x)).replace('\n', ' ');
+        } finally {
+            if (web != null) {
+                web.disconnect();
+            }
+        }
+    }
+
+    /** A file of the web's, whole or not at all. */
+    static String download(String address, String file) {
+        File part = new File(file + ".part");
+        HttpURLConnection web = null;
+        try {
+            web = ask(address);
+            if (web.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                throw new IOException("status " + web.getResponseCode());
+            }
+            long total = Math.max(0, web.getContentLengthLong()), done = 0;
+            try (InputStream in = web.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
+                byte[] block = new byte[1 << 16];
+                for (int n; (n = in.read(block)) >= 0; done += n) {
+                    if (!told(done, total)) {
+                        throw new Stopped();
+                    }
+                    out.write(block, 0, n);
+                }
+            }
+            if (done == 0 || (total > 0 && done != total) || !part.renameTo(new File(file))) {
+                throw new IOException(done + " of " + total + " bytes");
+            }
+            told(done, done);
+            return "";
+        } catch (Stopped x) {
+            part.delete();
+            return "Stopped.";
+        } catch (Exception x) {
+            part.delete();
+            return problem("the download", x);
+        } finally {
+            if (web != null) {
+                web.disconnect();
+            }
         }
     }
 

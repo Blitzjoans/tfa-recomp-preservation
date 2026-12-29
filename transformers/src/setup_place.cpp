@@ -4,11 +4,13 @@
 #include "setup_place.h"
 #include "game_module.h"
 #include "menu_text.h"
+#include "sha256.h"
 #include "updates.h"
 
 #include <algorithm>
 #include <cstdlib>
 #include <cwctype>
+#include <sstream>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -30,7 +32,7 @@ namespace setup_place
 #if defined(_WIN32)
     namespace
     {
-        constexpr const wchar_t *kProgram = L"Transformers Armada.exe", *kFolder = L"Transformers Armada", *kIcon = L"Transformers Armada.lnk";
+        constexpr const wchar_t *kProgram = L"Transformers Armada.exe", *kFolder = L"Transformers Armada", *kIcon = L"Transformers Armada.lnk", *kSecondIcon = L"Transformers Armada (2).lnk";
         constexpr uint64_t kRoom = 8ull << 30; // (the game, its code being made, and some to spare)
 
         const wchar_t *variable(const wchar_t *name)
@@ -92,6 +94,8 @@ namespace setup_place
             std::error_code e;
             return fs::equivalent(a, b, e) && !e;
         }
+
+        fs::path desktopFolder() { return variable(L"TF_SETUP_DESKTOP") ? fs::path(variable(L"TF_SETUP_DESKTOP")) : known(FOLDERID_Desktop); } // (tests: another folder)
 
         // The player's own, or made while it ran: not part of the program.
         bool stays(const std::wstring &name)
@@ -318,8 +322,10 @@ namespace setup_place
         std::error_code e;
         if (const wchar_t *asked = variable(L"TF_SETUP_INSTALL_TO")) // (tests)
             return asked;
-        if (const fs::path before = opensOf(known(FOLDERID_Desktop) / kIcon); !before.empty() && before.filename() == kProgram && fs::exists(before, e))
-            return before.parent_path();
+        // (one this installer made: a game built by hand may have a program and an icon of the same name, and is not written over)
+        for (const wchar_t *icon : {kIcon, kSecondIcon})
+            if (const fs::path before = opensOf(desktopFolder() / icon); !before.empty() && before.filename() == kProgram && fs::exists(before, e) && fs::exists(before.parent_path() / L"maker", e))
+                return before.parent_path();
         // The drive the installer was opened from when it is one of the PC's own, then the system's, then the one with most room.
         std::vector<std::pair<uint64_t, std::wstring>> drives;
         const auto add = [&](const std::wstring &root)
@@ -362,6 +368,23 @@ namespace setup_place
         const fs::path from = fs::current_path(e);
         if (same(from, to))
             return {};
+        // (nothing is touched while the program there runs; an update waits for the one that asked for it to end)
+        for (int tries = updating() ? 80 : 1; tries > 0 && !progress.stop; --tries)
+        {
+            const HANDLE file = CreateFileW((to / kProgram).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            const DWORD why = file == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            if (file != INVALID_HANDLE_VALUE)
+                CloseHandle(file);
+            if (why != ERROR_SHARING_VIOLATION && why != ERROR_ACCESS_DENIED)
+                break;
+            if (tries > 1)
+                Sleep(250);
+            else
+            {
+                parts = {setup_disc::text(kProgram)};
+                return "{0} is in use: close the game and try again.";
+            }
+        }
         Files files;
         files.gather(from, {}, stays);
         files.gather(from / "game" / "ART", fs::path("game") / "ART"); // (the disc's pictures, made already)
@@ -377,16 +400,19 @@ namespace setup_place
     {
         std::error_code e;
         const fs::path program = folder / kProgram;
-        const fs::path desktop = variable(L"TF_SETUP_DESKTOP") ? fs::path(variable(L"TF_SETUP_DESKTOP")) : known(FOLDERID_Desktop); // (tests: another folder)
+        const fs::path desktop = desktopFolder();
         if (setup_work::underWine() || !fs::exists(program, e) || desktop.empty())
             return false;
+        // (an icon of that name that opens a game in another folder stays as it is)
+        const fs::path opens = opensOf(desktop / kIcon);
+        const wchar_t *name = !opens.empty() && fs::exists(opens, e) && !same(opens.parent_path(), folder) ? kSecondIcon : kIcon;
         const Shell shell;
         Held<IShellLinkW> it;
         Held<IPersistFile> file;
         const bool good = SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&it.p))) && SUCCEEDED(it->SetPath(program.c_str())) &&
                           SUCCEEDED(it->SetWorkingDirectory(folder.c_str())) && SUCCEEDED(it->SetDescription(L"Transformers Armada")) &&
                           (!fs::exists(picture, e) || SUCCEEDED(it->SetIconLocation(picture.c_str(), 0))) && SUCCEEDED(it->QueryInterface(IID_PPV_ARGS(&file.p))) &&
-                          SUCCEEDED(file->Save((desktop / kIcon).c_str(), TRUE));
+                          SUCCEEDED(file->Save((desktop / name).c_str(), TRUE));
         std::fprintf(stderr, "[setup] the desktop's icon: %s\n", good ? "made" : "not made");
         return good;
     }
@@ -394,33 +420,24 @@ namespace setup_place
     void removeIcon(const fs::path &folder)
     {
         std::error_code e;
-        const fs::path link = (variable(L"TF_SETUP_DESKTOP") ? fs::path(variable(L"TF_SETUP_DESKTOP")) : known(FOLDERID_Desktop)) / kIcon;
-        if (const fs::path opens = opensOf(link); !opens.empty() && same(opens.parent_path(), folder))
-            fs::remove(link, e);
+        for (const wchar_t *name : {kIcon, kSecondIcon})
+        {
+            const fs::path link = desktopFolder() / name;
+            if (const fs::path opens = opensOf(link); !opens.empty() && same(opens.parent_path(), folder))
+                fs::remove(link, e);
+        }
     }
 
     bool start(const fs::path &folder)
     {
-        // (as from its icon: without this program's own variables, that say it is the installer)
-        for (const wchar_t *name : {L"TF_SETUP_FROM", L"TF_SETUP", L"TF_SETUP_INSTALL_TO", L"TF_SETUP_DESKTOP", L"TF_SETUP_SCRIPT", L"TRANSFORMERS_GAME_DIR"})
-            SetEnvironmentVariableW(name, nullptr);
-        for (const wchar_t *name : {L"TMP", L"TEMP"}) // (this one's own are in its temporary folder: main.cpp, keepTemporaryFilesHere)
-            SetEnvironmentVariableW(name, (known(FOLDERID_LocalAppData) / "Temp").c_str());
-        const fs::path program = folder / kProgram;
-        std::wstring line = L"\"" + program.wstring() + L"\"";
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        PROCESS_INFORMATION process{};
-        if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &startup, &process))
-        {
-            std::fprintf(stderr, "[setup] %s could not be started (error %lu)\n", setup_disc::text(program).c_str(), GetLastError());
-            return false;
-        }
-        AllowSetForegroundWindow(process.dwProcessId);
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-        return true;
+        // (as from its icon: without this program's own variables, that say it is the installer, nor the settings files of the game that asked for the update)
+        const std::wstring temporary = (known(FOLDERID_LocalAppData) / "Temp").wstring(); // (this one's own are in its temporary folder: main.cpp, keepTemporaryFilesHere)
+        return updates::startProgram(folder / kProgram, folder,
+                                     {{L"TF_SETUP_FROM", L""}, {L"TF_SETUP", L""}, {L"TF_SETUP_GET", L""}, {L"TF_SETUP_UPDATE", L""}, {L"TF_SETUP_INSTALL_TO", L""}, {L"TF_SETUP_DESKTOP", L""},
+                                      {L"TF_SETUP_SCRIPT", L""}, {L"TRANSFORMERS_GAME_DIR", L""}, {L"TF_PLAY_MODE_BASE", L""}, {L"PS2X_SETTINGS_FILE", L""}, {L"TMP", temporary}, {L"TEMP", temporary}});
     }
+
+    bool updating() { return installing() && variable(L"TF_SETUP_UPDATE"); }
 #else
     bool installing() { return false; }
     fs::path installerFolder() { return {}; }
@@ -430,11 +447,119 @@ namespace setup_place
     bool icon(const fs::path &, const fs::path &) { return false; }
     void removeIcon(const fs::path &) {}
     bool start(const fs::path &) { return false; }
+    bool updating() { return false; }
     bool others() { return false; }
     fs::path folderFor(Device, const fs::path &in) { return in; }
     std::string makeFor(Device, const fs::path &, const setup_screen::Game &, const setup_work::Pack &, const fs::path &, Progress &, std::vector<std::string> &) { return {}; }
     void show(const fs::path &) {}
 #endif
+
+    // ---- an update ----
+    namespace
+    {
+#if defined(__ANDROID__)
+        constexpr const char *kUpdate = "Transformers-Armada.apk"; // (UpdateFile.java's too)
+#else
+        constexpr const char *kUpdate = "Transformers-Armada-setup.exe";
+#endif
+        fs::path updateFolder()
+        {
+            std::error_code e;
+            return fs::absolute(fs::path("runs") / "update", e);
+        }
+
+        bool fetch(const std::string &address, const fs::path &file, Progress &progress)
+        {
+#if defined(_WIN32)
+            return download(std::wstring(address.begin(), address.end()), file, progress);
+#elif defined(__ANDROID__)
+            return androidDownload(address, file.string(), progress);
+#else
+            (void)address, (void)file, (void)progress;
+            return false;
+#endif
+        }
+
+        std::string sumOf(const fs::path &file)
+        {
+            FILE *f = setup_disc::openFile(file, "rb");
+            if (!f)
+                return {};
+            Sha256 sum;
+            std::vector<uint8_t> block(1u << 20);
+            for (size_t n; (n = std::fread(block.data(), 1, block.size(), f)) > 0u;)
+                sum.add(block.data(), n);
+            const bool whole = std::ferror(f) == 0;
+            std::fclose(f);
+            return whole ? sum.text() : std::string();
+        }
+
+        // The sum of `name` in a list as sha256sum writes it ("<sum>  <name>", a * before the name for a binary file).
+        std::string listed(const fs::path &list, const std::string &name)
+        {
+            FILE *f = setup_disc::openFile(list, "rb");
+            if (!f)
+                return {};
+            std::string text(1u << 16, '\0'), found;
+            text.resize(std::fread(text.data(), 1, text.size(), f));
+            std::fclose(f);
+            std::istringstream lines(text);
+            for (std::string sum, file; lines >> sum >> file;)
+                if (sum.size() == 64u && (file == name || file == "*" + name))
+                    found = sum;
+            return found;
+        }
+    }
+
+    std::string getUpdate(const std::string &tag, Progress &progress, std::vector<std::string> &parts)
+    {
+        constexpr const char *kNotDownloaded = "The new version could not be downloaded. Is there an internet connection?";
+        const fs::path folder = updateFolder(), file = folder / kUpdate, list = folder / "SHA256SUMS.txt";
+        std::error_code e;
+        fs::create_directories(folder, e);
+        if (const uint64_t room = setup_disc::freeAt(folder); room > 0u && room < (200ull << 20))
+        {
+            char amount[32];
+            std::snprintf(amount, sizeof(amount), "%.1f", std::max(0.1, static_cast<double>((200ull << 20) - room) / 1e9));
+            parts = {"", amount};
+            return "There is not enough room: {1} GB more are needed.";
+        }
+        if (!fetch(updates::releaseFile("SHA256SUMS.txt", tag), list, progress))
+            return progress.stop ? "Stopped." : kNotDownloaded;
+        const std::string right = listed(list, kUpdate);
+        if (right.empty())
+            return kNotDownloaded;
+        if (sumOf(file) != right)
+        {
+            progress.done = 0;
+            progress.total = 0;
+            progress.file(kUpdate);
+            if (!fetch(updates::releaseFile(kUpdate, tag), file, progress))
+                return progress.stop ? "Stopped." : kNotDownloaded;
+            if (sumOf(file) != right)
+            {
+                fs::remove(file, e);
+                return "The download arrived damaged. Try again in a while.";
+            }
+        }
+        std::fprintf(stderr, "[setup] %s of %s: downloaded, and its sum is right\n", kUpdate, tag.c_str());
+        return {};
+    }
+
+    bool openUpdate()
+    {
+#if defined(_WIN32)
+        std::error_code e;
+        const std::wstring temporary = (known(FOLDERID_LocalAppData) / "Temp").wstring();
+        return updates::startProgram(updateFolder() / kUpdate, updateFolder(),
+                                     {{L"TF_SETUP_UPDATE", L"1"}, {L"TF_SETUP_INSTALL_TO", fs::current_path(e).wstring()}, {L"TF_SETUP", L""}, {L"TF_SETUP_GET", L""}, {L"TF_SETUP_SCRIPT", L""},
+                                      {L"TRANSFORMERS_GAME_DIR", L""}, {L"TF_PLAY_MODE_BASE", L""}, {L"PS2X_SETTINGS_FILE", L""}, {L"TMP", temporary}, {L"TEMP", temporary}});
+#elif defined(__ANDROID__)
+        return androidInstall();
+#else
+        return false;
+#endif
+    }
 }
 
 #endif

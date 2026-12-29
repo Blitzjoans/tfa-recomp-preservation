@@ -446,7 +446,8 @@ namespace setup_screen
             Place,   // (a folder to put it in)
             Deck,    // (a folder with all a Steam Deck needs, and one for a phone: setup_place.h)
             Phone,
-            Out // (where that folder is made)
+            Out, // (where that folder is made)
+            Update // (a newer version of the program, downloaded: updates.h)
         };
 
         struct Entry
@@ -953,12 +954,23 @@ namespace setup_screen
                 m_art.load();
                 m_row = m_placed && setup_work::gameThere(m_game) ? (setup_work::filmThere(m_game) ? (setup_work::manualThere(m_game) ? 3 : 2) : 1) : 0;
                 noteFiles();
-                lookBeside();
+                if (const char *tag = variable("TF_SETUP_GET"); tag && m_placed)
+                {
+                    m_release = tag;
+                    m_row = kPlay;
+                    newWork();
+                    m_what = What::Update;
+                    begin();
+                }
+                else if (setup_place::updating() && setup_work::filesThere(m_game))
+                    choose(What::Game); // (the program, and the game's code if it needs another: nothing to ask)
+                else
+                    lookBeside();
                 std::fprintf(stderr, "[setup] open: the game's files %s in %s\n", m_there[0] ? "are" : "are not", setup_disc::text(m_game.folder).c_str());
                 if (setup_work::filesThere(m_game))
                 {
                     m_dresser.start(disc_art::made(m_game.folder) ? m_game : m_artGame, {m_game.folder, {}, {}});
-                    if (!m_there[0] && m_placed) // (another version of the program: the game's code is made again, and nothing copied)
+                    if (!m_there[0] && m_placed && m_release.empty()) // (another version of the program: the game's code is made again, and nothing copied)
                     {
                         newWork();
                         m_what = What::Code;
@@ -1204,6 +1216,8 @@ namespace setup_screen
                     case Way::ForPhone: makeFor(What::Phone); break;
                     case Way::Remove: askRemove(); break;
                     case Way::Keep: m_page = Page::Main; break;
+                    case Way::Install: openUpdate(); break;
+                    case Way::Play: m_play = m_leave = true; break;
                     case Way::RemoveGame:
                     case Way::RemoveAll:
                         m_removeAll = m_ways[static_cast<size_t>(m_way)].does == Way::RemoveAll;
@@ -1360,8 +1374,9 @@ namespace setup_screen
                 m_page = Page::Working;
                 m_status.clear();
                 m_more = std::make_shared<setup_work::Pack>();
-                m_work.start([game = m_game, out = m_out, pack = m_pack, program = home(), from = m_from, what = m_what, more = m_more, place = m_place, all = m_removeAll, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
+                m_work.start([game = m_game, out = m_out, pack = m_pack, program = home(), from = m_from, what = m_what, tag = m_release, more = m_more, place = m_place, all = m_removeAll, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
                              { return what == What::Remove ? setup_work::removeGame(game, all, p, parts)
+                                      : what == What::Update ? setup_place::getUpdate(tag, p, parts)
                                       : what == What::Program ? setup_place::put(place, p, parts)
                                       : what == What::Code ? setup_work::makeCode(game, p, parts)
                                       : what == What::Deck || what == What::Phone ? setup_place::makeFor(what == What::Deck ? setup_place::Device::Deck : setup_place::Device::Phone, program, game, pack, out, p, parts)
@@ -1377,7 +1392,7 @@ namespace setup_screen
                 const bool game = m_what == What::Game || m_what == What::Code || m_what == What::Program; // (the first row's work)
                 m_placed = m_placed || (m_what == What::Program && problem.empty());
                 noteFiles();
-                std::fprintf(stderr, "[setup] %s: %s\n", m_what == What::Remove ? "uninstalled" : m_what == What::Deck || m_what == What::Phone ? "another device's folder" : m_what == What::Program ? "the program" : m_what == What::Code ? "the game's code" : m_what == What::Game ? "the game" : m_what == What::Film ? "the film" : "the manual", problem.empty() ? "done" : problem.c_str());
+                std::fprintf(stderr, "[setup] %s: %s\n", m_what == What::Update ? "the new version" : m_what == What::Remove ? "uninstalled" : m_what == What::Deck || m_what == What::Phone ? "another device's folder" : m_what == What::Program ? "the program" : m_what == What::Code ? "the game's code" : m_what == What::Game ? "the game" : m_what == What::Film ? "the film" : "the manual", problem.empty() ? "done" : problem.c_str());
                 if (problem.empty())
                     ++m_added;
                 else if (!stopped && m_failed.empty())
@@ -1394,7 +1409,8 @@ namespace setup_screen
                 if (game && m_there[0])
                 {
                     m_dresser.stop();
-                    m_icon = setup_place::icon(home(), disc_art::folderOf(m_game.folder) / "icon.ico") || m_icon;
+                    if (!setup_place::updating()) // (the player may have put the icon elsewhere, or taken it away)
+                        m_icon = setup_place::icon(home(), disc_art::folderOf(m_game.folder) / "icon.ico") || m_icon;
                 }
                 if (m_what == What::Remove && problem.empty())
                     setup_place::removeIcon(m_game.folder.parent_path());
@@ -1403,6 +1419,16 @@ namespace setup_screen
                 if (!m_queue.empty())
                 {
                     next();
+                    return;
+                }
+                if (m_what == What::Update && problem.empty())
+                {
+                    openUpdate();
+                    return;
+                }
+                if (game && m_there[0] && setup_place::updating())
+                {
+                    m_play = m_leave = true; // (put in its place: the game goes on by itself)
                     return;
                 }
                 m_page = Page::Main;
@@ -1447,6 +1473,25 @@ namespace setup_screen
                 }
             }
 
+            // The version downloaded, opened: this one ends for it, or Android asks about it meanwhile.
+            void openUpdate()
+            {
+                const bool opened = setup_place::openUpdate();
+#if defined(__ANDROID__)
+                m_shown.clear();
+                m_waysTitle = menu_text::fill("NEW VERSION {0}", {m_release.substr(1)});
+                m_note = opened ? t("The new version is downloaded, and Android asks whether to install it. The first time it also asks you to let this app install others. When it is done, open the game again.")
+                                : t("The new version is downloaded, but Android's installer could not be opened.");
+                m_ways = {{Way::Install, t("Install the new version")}, {Way::Play, t("Go on with this one")}};
+                m_way = 0;
+                m_page = Page::Ways;
+#else
+                m_leave = opened;
+                m_page = Page::Message;
+                m_message = t("The new version could not be opened. An antivirus may have stopped it.");
+#endif
+            }
+
             bool enabled(int row) const { return row == 0 || row == m_rows - 1 || m_there[0]; }
 
             // True: the screen is left.
@@ -1454,6 +1499,8 @@ namespace setup_screen
             {
                 if (m_page == Page::Working && !m_work.running())
                     finished();
+                if (m_leave)
+                    return true;
                 if (m_dresser.finished())
                 {
                     dress();
@@ -1552,7 +1599,7 @@ namespace setup_screen
                         m_page = Page::Main;
                     break;
                 }
-                return false;
+                return m_leave;
             }
 
             // Up and down over `count` rows, or the pointer over their places; a click is OK.
@@ -2142,7 +2189,7 @@ namespace setup_screen
 
             void drawWorking()
             {
-                const Rectangle r = drawPanel(m_what == What::Remove ? t("UNINSTALL THE GAME") : m_what == What::Deck || m_what == What::Phone ? t("MAKING THE FOLDER") : m_what == What::Code ? t("GETTING THE GAME READY") : m_what == What::Game || m_what == What::Program ? t("INSTALLING THE GAME") : m_what == What::Film ? t("ADDING THE MAKING OF") : t("ADDING THE MANUAL"), 0.46f);
+                const Rectangle r = drawPanel(m_what == What::Update ? t("DOWNLOADING THE NEW VERSION") : setup_place::updating() ? t("UPDATING THE GAME") : m_what == What::Remove ? t("UNINSTALL THE GAME") : m_what == What::Deck || m_what == What::Phone ? t("MAKING THE FOLDER") : m_what == What::Code ? t("GETTING THE GAME READY") : m_what == What::Game || m_what == What::Program ? t("INSTALLING THE GAME") : m_what == What::Film ? t("ADDING THE MAKING OF") : t("ADDING THE MANUAL"), 0.46f);
                 const setup_disc::Progress &p = m_work.progress();
                 const double done = static_cast<double>(p.done.load()), total = static_cast<double>(p.total.load());
                 const float share = total > 0.0 ? static_cast<float>(std::clamp(done / total, 0.0, 1.0)) : 0.0f;
@@ -2173,6 +2220,8 @@ namespace setup_screen
                         }
                     }
                 }
+                else if (m_what == What::Update && total > 0.0)
+                    line = menu_text::fill("{0} of {1} MB", {decimal(done / 1e6, 0), decimal(total / 1e6, 0)});
                 else if (total > 0.0)
                 {
                     line = std::to_string(static_cast<int>(share * 100.0f)) + " %";
@@ -2189,7 +2238,7 @@ namespace setup_screen
                 if (const std::string file = p.file(); !file.empty() && !m_work.stopped())
                     write(fitting(file, m_small, r.width), r.x, y + high + m_small * 0.7f, m_small, shade(kSoft, 0.8f));
                 float ty = r.y + r.height - m_small * 2.7f;
-                for (const std::string &l : lines(m_what == What::Remove || m_what == What::Program || m_what == What::Deck || m_what == What::Phone ? "" : m_what == What::Code ? t("The game's code is made for this device from your disc. It is done once, and it goes on from here if it is stopped.") : m_what == What::Game ? t("The disc's files are only copied from it: nothing in it changes.") : m_what == What::Film ? t("The film is made into the game's own format: it takes some minutes.") : t("Each page is made into a picture."), m_small, r.width))
+                for (const std::string &l : lines(m_what == What::Update || (m_what == What::Program && setup_place::updating()) ? t("It is put over this one: your game, your saves and your settings stay.") : m_what == What::Remove || m_what == What::Program || m_what == What::Deck || m_what == What::Phone ? "" : m_what == What::Code ? t("The game's code is made for this device from your disc. It is done once, and it goes on from here if it is stopped.") : m_what == What::Game ? t("The disc's files are only copied from it: nothing in it changes.") : m_what == What::Film ? t("The film is made into the game's own format: it takes some minutes.") : t("Each page is made into a picture."), m_small, r.width))
                 {
                     write(l, r.x, ty, m_small, kSoft);
                     ty += m_small * 1.25f;
@@ -2259,7 +2308,9 @@ namespace setup_screen
                     RemoveAll,
                     ForDeck,
                     ForPhone,
-                    WhereOut
+                    WhereOut,
+                    Install, // (the version downloaded, and the game as it is)
+                    Play
                 } does;
                 std::string text;
             };
@@ -2271,7 +2322,8 @@ namespace setup_screen
             Page m_page = Page::Main;
             What m_what = What::Game;
             setup_work::Chosen m_from;
-            bool m_there[3] = {}, m_play = false, m_good = false, m_touched = false, m_removeAll = false;
+            bool m_there[3] = {}, m_play = false, m_good = false, m_touched = false, m_removeAll = false, m_leave = false;
+            std::string m_release; // (the version to download)
             int m_row = 0, m_file = 0, m_tongue = 0, m_visible = 1, m_rowFirst = 0;
             float m_first = 0.0f;
             double m_since = 0.0;
@@ -2318,9 +2370,9 @@ namespace setup_screen
         const char *asked = variable("TF_SETUP");
         if (asked && *asked == '0')
             return false;
-        // (a run nobody watches must end by itself, unless a test plays this screen)
+        // (a run nobody watches must end by itself, unless a test plays this screen; an update asks nothing, and does)
         const char *unseen = variable("PS2X_WINDOW_HIDDEN");
-        if (unseen && *unseen == '1' && !variable("TF_SETUP_SCRIPT"))
+        if (unseen && *unseen == '1' && !variable("TF_SETUP_SCRIPT") && !variable("TF_SETUP_UPDATE"))
             return false;
         return !gameThere || (asked && *asked == '1');
     }

@@ -3,7 +3,8 @@
 // game's own are (docs/PC_SETTINGS.md has the pages and what each row sets):
 //   - the Start menu: Options opens the hub (Display, Graphics with a preset, Audio, Controls, Gameplay, Other, More settings =
 //     the F1 menu); the game's old Options rows moved into it (Widescreen is the Aspect Ratio row, Screen Position a row of
-//     Other, Sound Mode an Audio row, the Controller Settings are rows of Controls); the Start menu itself also gets QUIT GAME;
+//     Other, Sound Mode an Audio row, the Controller Settings are rows of Controls); the Start menu itself also gets QUIT GAME,
+//     and once in a run a page of its own when a newer version of the program is out (updates.h);
 //   - the HQ's Options screen lists Audio Settings, Display, Graphics, Controls, Gameplay and More settings, with the same pages;
 //   - the pause menu's Options row opens an OPTIONS list with them.
 //
@@ -32,7 +33,9 @@
 //     (installLate()). So they are with the pages off (TF_PC_SETTINGS_ROW=0), where the game's own Options screens change
 //     them: a stored option (not "keep") then follows what is chosen there.
 //
-// On by default; TF_PC_SETTINGS_ROW=0 leaves the game's own menus alone. TF_PC_SETTINGS_TRACE=1 logs what it does.
+// On by default; TF_PC_SETTINGS_ROW=0 (the PS2 play mode) leaves the game's own options alone. The Start menu keeps its extra rows
+// there (the making of, the manual, QUIT GAME) unless F1 > Display > Main menu extras is off: TF_MENU_EXTRAS=0, the console's four.
+// TF_PC_SETTINGS_TRACE=1 logs what it does.
 
 #include <cstdint>
 

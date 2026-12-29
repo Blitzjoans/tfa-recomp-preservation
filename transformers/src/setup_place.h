@@ -23,12 +23,22 @@ namespace setup_place
     std::filesystem::path inside(const std::filesystem::path &chosen);
     // The program copied there, over an older one: the player's settings, saves and game stay. "" or the problem (menu_words.inc).
     std::string put(const std::filesystem::path &to, setup_disc::Progress &progress, std::vector<std::string> &parts);
-    // An icon on the desktop that opens the program in `folder`. False: it could not be made, or this is not a Windows PC.
+    // An icon on the desktop that opens the program in `folder` ("... (2)" when the icon there opens a game in another folder). False: it could not be made, or this is not a Windows PC.
     bool icon(const std::filesystem::path &folder, const std::filesystem::path &picture);
     // That icon taken away, if it is this folder's.
     void removeIcon(const std::filesystem::path &folder);
     // The program in `folder` started, as if from its icon.
     bool start(const std::filesystem::path &folder);
+
+    // An update of a program that was downloaded (updates.h starts the game again as the setup screen, with TF_SETUP_GET=<tag>).
+    // That release's file for this device, downloaded to runs\update and checked against the release's own list of sums; one that is
+    // there and right is not downloaded again. "" or the problem.
+    std::string getUpdate(const std::string &tag, setup_disc::Progress &progress, std::vector<std::string> &parts);
+    // It is opened: on Windows it is the installer, told to put itself over this program (which has to end) and to start the game; on
+    // Android the system's installer asks the player about it. False: it could not be.
+    bool openUpdate();
+    // This is that installer: nothing is asked.
+    bool updating();
 
     // The versions for other devices, made on this PC once the game is installed here: a folder with everything that device needs and
     // a text that says what to do with it. A Steam Deck gets the program, the game and its code as they are here (Proton runs them)

@@ -114,7 +114,7 @@ texto que dice qué hacer con ella. Sirve si no quieres descargar nada allí.
 | | |
 |---|---|
 | **Volver a la pantalla de instalación** | F1 > *Acerca de*. Ahí añades el vídeo o el manual, o desinstalas |
-| **Actualizar** | F1 > *Acerca de* dice si hay una versión nueva y abre su página. Se instala encima; las partidas y los ajustes se quedan |
+| **Actualizar** | Cuando hay una versión nueva, el menú principal lo dice al empezar. *Actualizar ahora* la descarga y la pone encima de la que tienes; en el móvil, Android pregunta antes de instalarla. El juego, las partidas y los ajustes se quedan. También está en F1 > *Acerca de*, donde se puede apagar el aviso. En una Steam Deck, vuelve a abrir en el modo escritorio el archivo con el que lo instalaste |
 | **Desinstalar** | Desde la pantalla de instalación, conservando las partidas si quieres |
 | **Texturas HD** | No están en esta versión descargada: hace falta compilar el juego a mano, como se explica abajo |
 

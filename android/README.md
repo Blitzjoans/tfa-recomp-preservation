@@ -49,7 +49,10 @@ Two other ways in:
   By USB without adb: `Internal storage/Android/data/org.tfarmada.recomp/files/game`. 
 
 Uninstalling the app deletes the folder, the saved games in it too, unless Android's question about keeping its data is ticked
-(`hasFragileUserData`). A new APK over the old one keeps it. The setup screen (the port's menu > About) can delete only the game's
+(`hasFragileUserData`). A new APK over the old one keeps it. The app of the releases gets it by itself (`transformers/src/updates.h`):
+the main menu asks, it is downloaded to `runs/update/`, and Android's installer asks again; the first time Android also wants to be
+told that this app may install others. That is what its internet and "install unknown apps" permissions are for, and nothing else.
+The one made on your PC never looks for a new version. The setup screen (the port's menu > About) can delete only the game's
 files, with the saves or without.
 
 After a crash the app offers its log to share; a long press on its icon ("Log") does too, at any time.

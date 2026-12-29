@@ -276,6 +276,27 @@ public class GameActivity extends SDLActivity {
         return SetupFiles.film(getContext(), address, file);
     }
 
+    // ---- for the new versions (transformers/src/updates.h), the same way ----
+    public static String webGet(String address, String accept) {
+        return SetupFiles.get(address, accept);
+    }
+
+    public static String setupDownload(String address, String file) {
+        return SetupFiles.download(address, file);
+    }
+
+    /** Android's installer opened on the version downloaded: it asks the player. */
+    public static boolean setupInstall() {
+        try {
+            getContext().startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFile.address(getContext()), UpdateFile.TYPE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (ActivityNotFoundException | SecurityException x) {
+            Log.e("TransformersArmada", "the installer", x);
+            return false;
+        }
+    }
+
     /** The game has ended (called from its thread): the app closed, or started again. */
     public static void leave(final boolean again) {
         final Activity a = (Activity) getContext();
