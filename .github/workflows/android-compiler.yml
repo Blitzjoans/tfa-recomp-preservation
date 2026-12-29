@@ -1,0 +1,112 @@
+# The compiler the Android app carries (clang and lld in one program, for ARM64 only), so that a phone makes the game's code from the
+# player's own disc without a PC (game_module/README.md). Built from LLVM's own sources with the Android NDK, as one file that needs
+# nothing of the system, and tried on an ARM64 machine. It changes only with LLVM's version: android-app.yml takes the last one made here.
+name: Android compiler
+
+on:
+  push:
+    branches: [modos-ps2-pc]
+    paths: [".github/workflows/android-compiler.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-compiler
+  cancel-in-progress: true
+
+env:
+  LLVM_VERSION: 19.1.7
+
+jobs:
+  build:
+    if: github.repository == 'Blitzjoans/tfa-recomp-preservation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build ccache
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=3G" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: android-compiler-${{ env.LLVM_VERSION }}-${{ github.run_id }}
+          restore-keys: android-compiler-${{ env.LLVM_VERSION }}-
+      - name: LLVM's sources
+        run: git clone --quiet --depth 1 --branch "llvmorg-$LLVM_VERSION" https://github.com/llvm/llvm-project.git llvm-project
+      - name: The build's own tools
+        run: |
+          cmake -G Ninja -S llvm-project/llvm -B native -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD=AArch64 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF > native.log
+          ninja -C native llvm-tblgen clang-tblgen
+      - name: The compiler, for Android
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"; cat "$NDK/source.properties"
+          cmake -G Ninja -S llvm-project/llvm -B android \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static -Wl,-z,max-page-size=16384 -Wl,--gc-sections" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD=AArch64 \
+            -DLLVM_HOST_TRIPLE=aarch64-linux-android33 -DLLVM_DEFAULT_TARGET_TRIPLE=aarch64-linux-android33 \
+            -DLLVM_TABLEGEN="$PWD/native/bin/llvm-tblgen" -DCLANG_TABLEGEN="$PWD/native/bin/clang-tblgen" -DLLVM_NATIVE_TOOL_DIR="$PWD/native/bin" \
+            -DLLVM_TOOL_LLVM_DRIVER_BUILD=ON -DLLVM_DISTRIBUTION_COMPONENTS="clang;lld" \
+            -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_PLUGINS=OFF -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_DOCS=OFF \
+            -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_PLUGIN_SUPPORT=OFF -DCLANG_INCLUDE_TESTS=OFF
+          ninja -C android llvm-driver clang-resource-headers
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: android-compiler-${{ env.LLVM_VERSION }}-${{ github.run_id }}
+      - name: Gather it
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"; mkdir -p out/clang
+          ls -la android/bin | head -40
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o out/libtfcompile.so android/bin/llvm
+          chmod 755 out/libtfcompile.so
+          cp -r android/lib/clang/*/include out/clang/include
+          cp llvm-project/llvm/LICENSE.TXT out/LLVM-LICENSE.txt
+          echo "$LLVM_VERSION" > out/version.txt
+          ls -la out; file out/libtfcompile.so; ls out/clang/include | wc -l
+          tar -C out -cJf android-compiler.tar.xz .
+          ls -la android-compiler.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-compiler
+          path: android-compiler.tar.xz
+          compression-level: 0
+          retention-days: 90
+
+  try:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-compiler
+      - name: Compile and link something with it
+        run: |
+          mkdir c && tar -C c -xJf android-compiler.tar.xz
+          mv c/libtfcompile.so . # (as on the phone: away from its headers)
+          cat > a.h <<'E'
+          #include <arm_neon.h>
+          #include <stdint.h>
+          template <class T> static inline T twice(T v) { return v + v; }
+          E
+          cat > a.cpp <<'E'
+          extern "C" __attribute__((visibility("default"))) uint32_t answer(const uint32_t *v) { return twice(vaddvq_u32(vld1q_u32(v))); }
+          E
+          F="--target=aarch64-linux-android33 -fPIC -march=armv8.2-a+crypto -O2 -std=c++20 -fno-exceptions -fno-rtti -nostdinc++ -nostdlibinc -resource-dir c/clang -fvisibility=hidden"
+          ./libtfcompile.so clang --version
+          ./libtfcompile.so clang $F -Xclang -emit-pch -x c++-header -o a.pch -c a.h
+          ./libtfcompile.so clang $F -Xclang -include-pch -Xclang a.pch -o a.o -c a.cpp
+          ./libtfcompile.so ld.lld -shared -soname=libtry.so -z max-page-size=16384 --gc-sections --no-undefined --build-id=none -o libtry.so a.o
+          python3 -c "
+          import ctypes
+          f = ctypes.CDLL('./libtry.so').answer; f.restype = ctypes.c_uint32
+          assert f((ctypes.c_uint32 * 4)(1, 2, 3, 4)) == 20; print('it works')"
