@@ -1,9 +1,10 @@
 #pragma once
 // The first start (setup_screen.cpp, setup_work.cpp): without the disc's files the program opens this screen in place of the
-// game, and the player gives it the disc's image there. It looks like the game's own main menu - its letters, Optimus Prime,
-// the levels' films blurred behind him - and has rows for the two things that can be added to that menu: the making of
+// game, and the player gives it the disc's image there. It looks like the game's own main menu - its letters and its
+// background, in the same places and colours - and has rows for the two things that can be added to that menu: the making of
 // (making_of.h; an MP4, a film of the game's or a disc that has one) and the printed manual (game_manual.h; a PDF or its pages).
-// The same screen on Windows, a Steam Deck and a phone: a gamepad, the keyboard, the mouse or a finger.
+// The same screen on Windows, a Steam Deck and a phone: a gamepad, the keyboard, the mouse or a finger. The installed game's
+// row takes it away again (removeGame).
 //
 // It opens a window of its own before the game's, and the game then starts as a new process, so a first start is afterwards
 // any other start. Its pictures are in setup_screen\ beside settings.example.ini: made from the disc of who built the program
@@ -74,6 +75,12 @@ namespace setup_work
     std::string installGame(const setup_screen::Game &game, const Chosen &from, setup_disc::Progress &progress, Parts &parts, Pack *more = nullptr);
     std::string addFilm(const setup_screen::Game &game, const Chosen &from, setup_disc::Progress &progress, Parts &parts);
     std::string addManual(const setup_screen::Game &game, const Chosen &from, const std::string &language, setup_disc::Progress &progress, Parts &parts);
+
+    // The game taken away again: the disc's files, the film and the manual, by their names - a file of the player's own in that
+    // folder stays, and nothing is looked for through a link. `all`: the memory cards, the saved moments and the settings too.
+    // The program itself is a folder to delete (an app to uninstall): it writes nowhere else.
+    std::string removeGame(const setup_screen::Game &game, bool all, setup_disc::Progress &progress, Parts &parts);
+    uint64_t gameSize(const setup_screen::Game &game);
 
     bool gameThere(const setup_screen::Game &game);
     bool filmThere(const setup_screen::Game &game);

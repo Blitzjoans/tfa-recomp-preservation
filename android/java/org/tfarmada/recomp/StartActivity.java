@@ -82,7 +82,7 @@ public class StartActivity extends Activity {
                 : Words.in("The game is installed. From here you can share the log of the last game."));
             button(mFirst, Words.in("Play"), v -> play());
             button(mSecond, Words.in("Share the log"), v -> share());
-            button(mThird, Words.in("Add the making of or the manual"), v -> setup());
+            button(mThird, Words.in("Making of, manual or uninstall"), v -> setup());
         }
         readGpu();
     }

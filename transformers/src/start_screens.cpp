@@ -1,8 +1,10 @@
 // The start-up screens setting (start_screens.h has the long form; TODO 110).
 
 #include "start_screens.h"
+#include "hd_movies.h"
 #include "making_of.h"
 #include "play_mode.h"
+#include "port.h"
 #include "port_ext.h" // (ext::skipMovie)
 
 #include "ps2_runtime.h"
@@ -161,8 +163,9 @@ namespace start_screens
             return key;
         }
 
-        bool skipsKey(const std::string &key)
+        bool skipsKey(const std::string &film)
         {
+            const std::string key = hd_movies::filmKey(film); // (the 50 Hz mode's copies are PATARI, PMH_LOGO...)
             const int mode = g_mode.load(std::memory_order_relaxed);
             if (mode == kAll || mode == kNoHz)
                 return false;
@@ -211,7 +214,8 @@ namespace start_screens
 #if defined(TF_GAME_PAL)
         // The PAL release asks, after the card check, for the TV's frequency (taScreenFrequencySelect: 50 Hz, 60 Hz,
         // Test 60 Hz): the card check goes on to "%PAL_FrequencySelect" when 0x32E5C0 says the console is in its 50 Hz
-        // mode, else to "%Legal" (0x552350). The port times the game as in its 60 Hz mode in both (rates.cpp): the
+        // mode, else to "%Legal" (0x552350). In the PS2 mode the answer is what it was on the console: 25 frames a second
+        // or 30 (setPal60 below); in the others the port times the game as in its 60 Hz mode in both (rates.cpp), and the
         // choice only picks the picture's mode. "Straight to the main menu" leaves the question out - the card check
         // asked it is answered "not 50 Hz" and goes on to the copyright screen (itself left out), the game in its 50 Hz
         // mode as it starts. So does "PS2, no Hz menu", with all the rest shown; "As on the PS2" keeps it.
@@ -223,12 +227,26 @@ namespace start_screens
         {
             if (getRegU32(ctx, 31) == kCardCheckAsks && (skipNotices() || g_mode.load(std::memory_order_relaxed) == kNoHz))
             {
-                std::fprintf(stderr, "[tf] start screens: the PAL 50/60 Hz menu left out (the game's speed is the same in both)\n");
+                std::fprintf(stderr, "[tf] start screens: the PAL 50/60 Hz menu left out\n");
                 setReturnU32(ctx, 0u);
                 ctx->pc = getRegU32(ctx, 31);
                 return;
             }
             g_isPal50Hz(rdram, ctx, runtime);
+        }
+
+        // 0x32E890(on): the console's 60 Hz mode, set by that screen alone (and its test). The PS2 mode keeps the answer: the
+        // rate goes with it, and the next start and a saved moment have it.
+        constexpr uint32_t kSetPal60 = 0x0032E890u;
+        PS2Runtime::RecompiledFunction g_setPal60 = nullptr;
+        void setPal60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const bool sixty = (getRegU32(ctx, 4) & 0xFFu) != 0u;
+            g_setPal60(rdram, ctx, runtime);
+            if (!play_mode::ps2())
+                return;
+            tf::port::setPalRate(!sixty);
+            ps2_settings::noteChanged("TF_PAL_RATE", sixty ? "60" : "50");
         }
 #endif
 
@@ -522,6 +540,24 @@ namespace start_screens
             return true;
         };
         ps2_settings::add(s);
+#if defined(TF_GAME_PAL)
+        ps2_settings::Setting hz;
+        hz.key = "TF_PAL_RATE";
+        hz.section = "Gameplay";
+        hz.label = "European TV";
+        hz.order = 6;
+        hz.help = "PS2 mode only. 60 Hz: 30 frames a second, as in America. 50 Hz: 25, as most of Europe played it, with the disc's "
+                  "own films for it. The game's speed is the same. The game's own 50 / 60 Hz screen changes this too.";
+        hz.choices = {{"60", "60 Hz (30 fps)"}, {"50", "50 Hz (25 fps)"}};
+        hz.defaultValue = "60";
+        hz.apply = [](const std::string &value)
+        {
+            tf::port::setPalRate(value == "50");
+            return true;
+        };
+        ps2_settings::add(hz);
+        tf::port::setPalRate(ps2_settings::value("TF_PAL_RATE") == "50");
+#endif
         if (const char *old = std::getenv("TF_START_SCREENS"); old && std::strcmp(old, "title") == 0) // (a choice until 0.14: the title without the movies)
             ps2_settings::noteChanged("TF_START_SCREENS", "menu");
         g_mode.store(modeOf(ps2_settings::value("TF_START_SCREENS")));
@@ -580,6 +616,8 @@ namespace start_screens
 #if defined(TF_GAME_PAL)
         if ((g_isPal50Hz = runtime.lookupFunction(kIsPal50Hz)) != nullptr)
             runtime.registerFunction(kIsPal50Hz, isPal50Hz);
+        if ((g_setPal60 = runtime.lookupFunction(kSetPal60)) != nullptr)
+            runtime.registerFunction(kSetPal60, setPal60);
 #endif
         if (!(g_introProcessInputThunk && g_titleUpdate && g_startMenuUpdate && g_cardCheckProcessInput && g_timeoutProcessInputThunk))
             std::fprintf(stderr, "[tf] start screens: a front-end function not found - those screens are shown as usual\n");

@@ -1,0 +1,104 @@
+The European console's 50 Hz: fields of 50 a second
+
+EeScheduler::setConsoleFields50 makes the console's fields 50 a second in place of 60000/1001: the VBlank period while
+none was set (setVBlankPeriod(0)), the pictures of the films and their presentation times (MPEG.cpp), and the disc
+stream's clock (CD.cpp), all of which count in fields. Off, nothing changes.
+
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -472,7 +472,16 @@
+         const uint32_t override = m_cycleScaleOverride.load(std::memory_order_relaxed);
+         return override ? override : m_defaultScale256;
+     }
+-    // The VBlank period (0: the console's, kConsoleVBlankPeriod). It takes effect from the
++    // The console's own fields: 59.94 a second, or 50 (a European console in its 50 Hz mode). What a VBlank period of 0
++    // means, and what the films' and the disc's clocks count in. (The next setVBlankPeriod takes it.)
++    static void setConsoleFields50(bool on) noexcept { s_fields50.store(on, std::memory_order_relaxed); }
++    [[nodiscard]] static bool consoleFields50() noexcept { return s_fields50.load(std::memory_order_relaxed); }
++    [[nodiscard]] static double consoleFieldsPerSecond() noexcept { return consoleFields50() ? 50.0 : 59.94; }
++    [[nodiscard]] static std::chrono::nanoseconds consoleVBlankPeriod() noexcept
++    {
++        return consoleFields50() ? std::chrono::nanoseconds{20000000} : kConsoleVBlankPeriod;
++    }
++    // The VBlank period (0: the console's, consoleVBlankPeriod()). It takes effect from the
+     // VBlank after the next one is scheduled; the game's frames follow the VBlanks, so a game
+     // that simulates a frame per VBlank runs at this rate (a PC port's frame rate).
+     static constexpr std::chrono::nanoseconds kConsoleVBlankPeriod{16667000};
+@@ -798,6 +807,7 @@
+     std::atomic<uint32_t> m_cycleScaleOverride{0u}; // setCycleScale, in 1/256 (0: none)
+     std::atomic<int> m_maxPacingLag{0}; // setMaxPacingLag (0: kMaxPacingLagVBlanks)
+     std::atomic<int64_t> m_vblankPeriodNs{kConsoleVBlankPeriod.count()}; // setVBlankPeriod
++    inline static std::atomic<bool> s_fields50{false};                       // setConsoleFields50
+     std::atomic<bool> m_vblankPeriodSet{false};                           // setVBlankPeriod (above 0)
+     std::thread::id m_executorThread{};
+     std::atomic<bool> m_running{false};
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -588,7 +588,7 @@
+     // (1 ms to 100 ms: 1000 to 10 VBlanks a second)
+     m_vblankPeriodSet.store(period.count() > 0, std::memory_order_relaxed);
+     if (period.count() <= 0)
+-        period = kConsoleVBlankPeriod;
++        period = consoleVBlankPeriod();
+     period = std::clamp(period, std::chrono::nanoseconds(1000000), std::chrono::nanoseconds(100000000));
+     m_vblankPeriodNs.store(period.count(), std::memory_order_relaxed);
+     ps2_host_display::setVBlankPeriod(period);
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+@@ -89,8 +89,9 @@
+             const uint64_t elapsedTicks = tick - g_cdStreamTiming.lastVSyncTick;
+             g_cdStreamTiming.lastVSyncTick = tick;
+ 
+-            // 59.94 Hz field clock: sectors = fields * sectors/s * 1001 / 60000.
+-            const uint64_t unitsPerTick = static_cast<uint64_t>(g_cdStreamTiming.sectorsPerSecond) * kNtScFieldsPerSecondDenominator;
++            // 59.94 Hz field clock: sectors = fields * sectors/s * 1001 / 60000. (50 Hz: 1200 / 60000)
++            const uint64_t fieldLength = EeScheduler::consoleFields50() ? 1200u : kNtScFieldsPerSecondDenominator;
++            const uint64_t unitsPerTick = static_cast<uint64_t>(g_cdStreamTiming.sectorsPerSecond) * fieldLength;
+             const uint64_t accumulated = g_cdStreamTiming.productionRemainder + elapsedTicks * unitsPerTick;
+             const uint64_t elapsedProduction = accumulated / kNtScFieldsPerSecondNumerator;
+             g_cdStreamTiming.productionRemainder = accumulated % kNtScFieldsPerSecondNumerator;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
+@@ -744,8 +744,10 @@
+ 
+             const uint64_t extensionNumerator = static_cast<uint64_t>(frameRateExtensionN) + 1u;
+             const uint64_t extensionDenominator = static_cast<uint64_t>(frameRateExtensionD) + 1u;
+-            const uint64_t denominator = 1001u * frameRateNumerator * extensionNumerator;
+-            const uint64_t numerator = (60000u * frameRateDenominator * extensionDenominator) << 32u;
++            // (in the console's fields: 60000/1001 a second, or 50)
++            const bool fifty = EeScheduler::consoleFields50();
++            const uint64_t denominator = (fifty ? 1u : 1001u) * frameRateNumerator * extensionNumerator;
++            const uint64_t numerator = ((fifty ? 50u : 60000u) * frameRateDenominator * extensionDenominator) << 32u;
+             return std::max(kPictureClockOne, (numerator + denominator / 2u) / denominator);
+         }
+ 
+@@ -890,11 +892,12 @@
+         {
+             // 90 kHz MPEG clock -> NTSC field clock (60000/1001 Hz):
+             // fields = pts * 60000 / (90000 * 1001) = pts * 2 / 3003.
+-            constexpr uint64_t kPtsDivisor = 3003u;
+-            const uint64_t whole = delta90k / kPtsDivisor;
+-            const uint64_t remainder = delta90k % kPtsDivisor;
++            // At 50 fields: pts / 1800 = pts * 2 / 3600.
++            const uint64_t divisor = EeScheduler::consoleFields50() ? 3600u : 3003u;
++            const uint64_t whole = delta90k / divisor;
++            const uint64_t remainder = delta90k % divisor;
+             const uint64_t wholeQ32 = whole * 2u * kPictureClockOne;
+-            const uint64_t remainderQ32 = ((remainder * 2u * kPictureClockOne) + kPtsDivisor / 2u) / kPtsDivisor;
++            const uint64_t remainderQ32 = ((remainder * 2u * kPictureClockOne) + divisor / 2u) / divisor;
+             return wholeQ32 + remainderQ32;
+         }
+ 
+@@ -3142,7 +3145,7 @@
+                 }();
+                 EeScheduler &ee = runtime->eeScheduler();
+                 uint32_t charge = kPictureDecodeCycles;
+-                if (scaleCharge && (ee.vblankPeriodSet() || ee.vblankPeriod() != EeScheduler::kConsoleVBlankPeriod))
++                if (scaleCharge && (ee.vblankPeriodSet() || ee.vblankPeriod() != EeScheduler::consoleVBlankPeriod()))
+                     charge = static_cast<uint32_t>((static_cast<uint64_t>(kPictureDecodeCycles) * ee.currentCycleScale256()) >> 8u);
+                 static uint32_t lastSaid = kPictureDecodeCycles;
+                 if (charge != lastSaid)

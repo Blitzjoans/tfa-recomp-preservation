@@ -11,16 +11,19 @@ namespace tf::timing
     {
         // The standard the rates are for: a PAL console in its 60 Hz mode counts as NTSC.
         // (Inline in each of the three functions below in the original.)
-        // PC: NTSC in every mode. The VBlanks are the PC's, 60 a second (the runtime's), and the
-        // PAL release in its 50 Hz mode timed for 50 ran 20% fast: its game clock 11.8 s in 10.1 s.
-        // So the game is timed as in its own 60 Hz mode, its frame rate unchanged; the 50 Hz
-        // mode keeps its picture (TvStandard below).
+        // PC: the PAL release asked for its 50 Hz mode in the PS2 mode is timed for it, the VBlanks 50 a
+        // second (port::palTiming, overrides.cpp). Else NTSC: the VBlanks are 60 a second, and timed for 50 the
+        // game ran 20% fast (its clock 11.8 s in 10.1 s); the 50 Hz mode then only keeps its picture
+        // (TvStandard below).
         int32_t RateStandard()
         {
             int32_t standard = tvStandard;
             if (pal60 != 0 && standard == 1)
                 standard = 0;
-            return standard == 1 ? 0 : standard;
+            // PC: (whatever the disc's own screen left in pal60: F1's row changes the rate later too)
+            if (tvStandard == 1)
+                standard = port::palTiming() ? 1 : 0;
+            return standard;
         }
 
         // PC: a rate of the console's (59.94) at the PC port's level rate R: 59.94 x R / 60, a
@@ -134,7 +137,8 @@ namespace tf::timing
         // console's speed-up of a frame's movement (0x3C9E80, x1.2 at 50 Hz), the in-level movies'
         // standard (0x3199E0, kept with the rate it reads next) and the films, "p" at 25
         // pictures a second or "n" at 29.97 with the field rate (0x4CDAE0) - the n films, timed
-        // in the runtime's NTSC fields (MPEG.cpp) as in the 60 Hz mode. Every other caller sets
+        // in the runtime's NTSC fields (MPEG.cpp) as in the 60 Hz mode - or the 50 Hz one, when the
+        // game is timed for it. Every other caller sets
         // the picture up (the display's offsets and height, the menus' text) and sees the mode.
         // (Return addresses: the USA release's TV standard is always 0.)
         const uint32_t caller = decomp::guest().gpr(31);

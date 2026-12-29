@@ -2083,6 +2083,8 @@ namespace mod_menu
                 "card error or question still shows). As on the PS2: everything, from the beginning. PS2, no Hz menu: the "
                 "same without the question about 50 or 60 Hz. The story's film after New Game always plays. Each game "
                 "mode keeps its own choice. From the next start."},
+            {"TF_PAL_RATE", "European TV", "PS2 mode only. 60 Hz: 30 frames a second, as in America. 50 Hz: 25, as most of Europe played it, with the disc's "
+                "own films for it. The game's speed is the same. The game's own 50 / 60 Hz screen changes this too."},
             {"TF_OBJECTIVE_GUIDE", "Objective guide", "An arrow at the bottom of the screen to the level's next story place, with its name and distance."},
             {"PS2X_THREAD_PLACEMENT", "CPU thread placement", "Auto: the busiest threads each get a core, the ones that share work on cores that share a cache. Can steady the frame rate on 6+ core CPUs, Ryzen especially. Off: Windows decides. Takes a restart."},
         };
@@ -2682,7 +2684,7 @@ namespace mod_menu
             "PS2X_STICK_LEFT_DEADZONE", "PS2X_STICK_RIGHT_DEADZONE",
             "PS2X_STICK_RESPONSE", "PS2X_STICK_VEHICLE_MODE", "PS2X_STICK_LEFT_LIFT", "PS2X_STICK_LEFT_SENSITIVITY",
             "PS2X_STICK_RIGHT_LIFT", "PS2X_STICK_VEHICLE_LIFT", "PS2X_STICK_VEHICLE_RESPONSE",
-            "TF_CAR_KEYS", "PS2X_AUDIO", "PS2X_AUDIO_VOLUME", "TF_CFG_showHUD", "TF_START_SCREENS", "TF_MENU_FADE_SPEED", "TF_SCOPE_SENSITIVITY", "TF_OBJECTIVE_GUIDE",
+            "TF_CAR_KEYS", "PS2X_AUDIO", "PS2X_AUDIO_VOLUME", "TF_CFG_showHUD", "TF_START_SCREENS", "TF_PAL_RATE", "TF_MENU_FADE_SPEED", "TF_SCOPE_SENSITIVITY", "TF_OBJECTIVE_GUIDE",
             "TF_ENEMY_WAVES", "TF_PLAY_RECORDING", "TF_UPDATE_CHECK",
             // (Kept in settings.ini only, never a row: the HD texture pack's folder and the HD set's - the Graphics
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
@@ -2754,6 +2756,8 @@ namespace mod_menu
         {
             pageHeading("Start-up");
             keyRow("TF_START_SCREENS"); // (on the first page, by the game's mode: each mode has its own)
+            if (play_mode::ps2())
+                keyRow("TF_PAL_RATE"); // (the European disc's: no such setting in the other's program)
             pageHeading("Screen");
             if (play_mode::ownScreen())
                 deckScreen();

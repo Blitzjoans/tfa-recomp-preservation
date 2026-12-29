@@ -157,7 +157,7 @@ namespace nr
                     e->value = target; // (first sight, or back after half a second away: no fade in from an old value)
                 else if (tick > e->tick)
                 {
-                    const float dt = static_cast<float>(tick - e->tick) / 59.94f;
+                    const float dt = static_cast<float>(tick - e->tick) / static_cast<float>(EeScheduler::consoleFieldsPerSecond());
                     e->value += (target - e->value) * (1.0f - std::exp(-dt / g_easeSeconds));
                 }
                 e->tick = tick;

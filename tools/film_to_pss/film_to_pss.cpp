@@ -3,12 +3,11 @@
 // own player, no FFmpeg and no other program. The game's setup screen (transformers/src/setup_screen.h) runs this program for
 // an MP4 the player gives it.
 //
-//   film_to_pss <in.mp4> <out.PSS> [--fps 30|25] [--mbps 6] [--seconds n] [--from s] [--check] [--progress]
+//   film_to_pss <in.mp4> <out.PSS> [--fps 30|25] [--mbps 6] [--seconds n] [--from s] [--check] [--progress] [--bars]
 //   film_to_pss --black <seconds> <out.PSS> [...]     a black, silent film
-//   film_to_pss --loop <out.m2v> <in.m2v>...          the setup screen's background: a few seconds of each of the disc's
-//                                                     level films, small and blurred, one fading into the next
 //
 // --check: the video read back with the port's own decoder and compared with the encoder's pictures, to the last bit.
+// --bars: the black bars the film has at its sides are kept (without it they are left out: Bars, film_encoder.h).
 // --progress: "@ <seconds made> <seconds in all>" lines on the standard output.
 // Built by build.ps1 beside it (the Visual Studio command line; nothing is downloaded).
 
@@ -23,8 +22,6 @@
 
 #include <chrono>
 #include <filesystem>
-#include <functional>
-#include <future>
 
 using namespace film;
 
@@ -106,7 +103,7 @@ namespace
 
     struct Watch
     {
-        bool check = false, progress = false;
+        bool check = false, progress = false, bars = false;
         double all = 0.0;
         int told = -1;
         Marks made;
@@ -155,6 +152,65 @@ namespace
         std::fclose(f);
         std::fprintf(stderr, "check: %d of %d pictures read back, %s\n", n, w.marked, read.h == w.made.h ? "the same to the last bit" : "DIFFERENT");
         return read.h == w.made.h && n == w.marked;
+    }
+
+    template <typename Use>
+    void withPicture(const Source &src, IMFSample *sample, const Use &use)
+    {
+        Com<IMFMediaBuffer> buffer;
+        sample->ConvertToContiguousBuffer(buffer.put());
+        BYTE *p = nullptr;
+        DWORD n = 0;
+        buffer->Lock(&p, nullptr, &n);
+        Shot shot;
+        shot.yStride = n == static_cast<DWORD>(src.width) * src.height * 3 / 2 ? src.width : src.stride; // (a contiguous copy has no margin)
+        const size_t luma = static_cast<size_t>(shot.yStride) * src.height;
+        if (n < luma * 3 / 2)
+            stop("a picture is shorter than its format says");
+        shot.y = p, shot.u = p + luma, shot.v = p + luma + 1, shot.uvStride = shot.yStride, shot.uvStep = 2;
+        shot.width = src.shownWidth, shot.height = src.shownHeight, shot.shape = src.shape, shot.matrix709 = src.matrix709;
+        use(shot);
+        buffer->Unlock();
+    }
+
+    void seek(Source &src, double at)
+    {
+        PROPVARIANT to;
+        PropVariantInit(&to);
+        to.vt = VT_I8;
+        to.hVal.QuadPart = static_cast<LONGLONG>(at * 1e7);
+        src.reader->SetCurrentPosition(GUID_NULL, to);
+    }
+
+    // Forty pictures from all over the film.
+    Bars barsOf(Source &src, DWORD video)
+    {
+        Bars bars;
+        int n = 0;
+        for (int i = 0; i < 40 && src.length > 0.0; ++i)
+        {
+            seek(src, src.length * (i + 0.5) / 40.0);
+            for (int tries = 0; tries < 60; ++tries)
+            {
+                DWORD flags = 0;
+                LONGLONG when = 0;
+                Com<IMFSample> sample;
+                if (FAILED(src.reader->ReadSample(video, 0, nullptr, &flags, &when, sample.put())) || (flags & MF_SOURCE_READERF_ENDOFSTREAM))
+                    break;
+                if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)
+                    src.format();
+                if (!sample.p)
+                    continue;
+                withPicture(src, sample.p, [&](const Shot &s) { bars.seen(s); });
+                ++n;
+                break;
+            }
+        }
+        seek(src, 0.0);
+        if (n < 20) // (too few to tell)
+            return {};
+        std::fprintf(stderr, "lit in %d pictures: %d to %d across, %d to %d down\n", n, bars.left, bars.right, bars.top, bars.bottom);
+        return bars;
     }
 
     void convert(const std::wstring &in, Maker &maker, Watch &watch, double from, double seconds)
@@ -243,17 +299,14 @@ namespace
             }
             maker.sound.end();
             src.reader->SetStreamSelection(video, TRUE), src.reader->SetStreamSelection(audio, FALSE);
-            PROPVARIANT zero;
-            PropVariantInit(&zero);
-            zero.vt = VT_I8;
-            zero.hVal.QuadPart = 0;
-            src.reader->SetCurrentPosition(GUID_NULL, zero);
+            seek(src, 0.0);
             std::fprintf(stderr, "sound %u Hz, %u channel(s), %.2f s\n", r, c, maker.sound.seconds());
         }
         else
             std::fprintf(stderr, "no sound in the film (or none Windows reads)\n");
 
         // The pictures.
+        const Bars bars = watch.bars ? Bars{} : barsOf(src, video);
         double at = 0.0;
         for (;;)
         {
@@ -273,148 +326,12 @@ namespace
                 continue;
             if (seconds > 0.0 && at > seconds)
                 break;
-            Com<IMFMediaBuffer> buffer;
-            sample->ConvertToContiguousBuffer(buffer.put());
-            BYTE *p = nullptr;
-            DWORD n = 0;
-            buffer->Lock(&p, nullptr, &n);
-            Shot shot;
-            shot.yStride = n == static_cast<DWORD>(src.width) * src.height * 3 / 2 ? src.width : src.stride; // (a contiguous copy has no margin)
-            const size_t luma = static_cast<size_t>(shot.yStride) * src.height;
-            if (n < luma * 3 / 2)
-                stop("a picture is shorter than its format says");
-            shot.y = p, shot.u = p + luma, shot.v = p + luma + 1, shot.uvStride = shot.yStride, shot.uvStep = 2;
-            shot.width = src.shownWidth, shot.height = src.shownHeight, shot.shape = src.shape, shot.matrix709 = src.matrix709;
-            maker.picture(shot, at);
-            buffer->Unlock();
+            withPicture(src, sample.p, [&](Shot shot) {
+                bars.cut(shot);
+                maker.picture(shot, at);
+            });
         }
         maker.finish(seconds > 0.0 ? std::max(0.0, seconds - maker.lastAt) : 1.0 / std::max(src.fps, 1.0));
-    }
-
-    // ---- the setup screen's background ----
-    constexpr int kLoopW = 480, kLoopH = 288, kLoopFps = 15, kEach = 5 * kLoopFps, kFade = 14; // (a film's pictures, those shared with the next)
-
-    void blur(std::vector<float> &p, int w, int h, float sigma)
-    {
-        const int r = static_cast<int>(std::ceil(sigma * 2.6f));
-        std::vector<float> k(r + 1), t(p.size());
-        float sum = 0.0f;
-        for (int i = 0; i <= r; ++i)
-            k[i] = std::exp(-0.5f * i * i / (sigma * sigma)), sum += i ? 2.0f * k[i] : k[i];
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-            {
-                float s = 0.0f;
-                for (int i = -r; i <= r; ++i)
-                    s += k[std::abs(i)] * p[y * w + std::clamp(x + i, 0, w - 1)];
-                t[y * w + x] = s / sum;
-            }
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-            {
-                float s = 0.0f;
-                for (int i = -r; i <= r; ++i)
-                    s += k[std::abs(i)] * t[std::clamp(y + i, 0, h - 1) * w + x];
-                p[y * w + x] = s / sum;
-            }
-    }
-
-    // kEach pictures of a film, the brightest stretch of it, each 4:2:0 planes of floats; a dark film is lit up to the others.
-    std::vector<std::vector<float>> pieceOf(const std::wstring &name)
-    {
-        std::FILE *f = _wfopen(name.c_str(), L"rb");
-        if (!f)
-            stop("a level film cannot be opened");
-        std::fseek(f, 0, SEEK_END);
-        std::vector<uint8_t> file(static_cast<size_t>(std::ftell(f)));
-        std::fseek(f, 0, SEEK_SET);
-        std::fread(file.data(), 1, file.size(), f);
-        std::fclose(f);
-        const auto each = [&file](const Sink &sink, const bool &enough) {
-            Decoder decoder;
-            for (size_t at = 0; at < file.size() && !enough; at += 65536)
-                decoder.feed(file.data() + at, std::min<size_t>(65536, file.size() - at), -1, sink);
-            decoder.flush(sink);
-        };
-        std::vector<double> sum{0.0}; // (the pictures' light added up, every other one: 30 a second there, 15 here)
-        int n = 0;
-        bool enough = false;
-        each([&](const Picture &p) {
-            if (n++ % 2)
-                return;
-            uint64_t light = 0;
-            for (int y = 0; y < p.height; y += 4)
-                for (int x = 0; x < p.width; x += 4)
-                    light += p.plane[0][y * p.stride[0] + x];
-            sum.push_back(sum.back() + static_cast<double>(light) / (((p.height + 3) / 4) * ((p.width + 3) / 4)) - 16.0);
-        }, enough);
-        const int all = static_cast<int>(sum.size()) - 1;
-        if (all < kEach)
-            stop("a level film is too short");
-        int first = 0;
-        for (int i = 0; i + kEach <= all; ++i)
-            if (sum[i + kEach] - sum[i] > sum[first + kEach] - sum[first])
-                first = i;
-        const double light = std::max(4.0, (sum[first + kEach] - sum[first]) / kEach);
-        const float gain = static_cast<float>(std::clamp(66.0 / light, 0.7, 2.2)), colour = std::min(gain, 1.7f);
-
-        std::vector<std::vector<float>> out;
-        n = 0;
-        each([&](const Picture &p) {
-            const int at = n++;
-            if (at % 2 || at / 2 < first || enough)
-                return;
-            std::vector<float> made;
-            for (int k = 0; k < 3; ++k)
-            {
-                const int w = k ? kLoopW / 2 : kLoopW, h = k ? kLoopH / 2 : kLoopH;
-                std::vector<float> plane(static_cast<size_t>(w) * h);
-                scalePlane(k ? 1 : 0, p.plane[k], p.stride[k], 1, k ? p.width / 2 : p.width, k ? p.height / 2 : p.height, plane.data(), w, h);
-                for (float &v : plane) // (lit; what would be over white bends towards it)
-                    if (k)
-                        v = 128.0f + (v - 128.0f) * colour;
-                    else if (v = (v - 16.0f) * gain; v > 150.0f)
-                        v = 16.0f + 150.0f + 69.0f * (1.0f - std::exp((150.0f - v) / 69.0f));
-                    else
-                        v += 16.0f;
-                blur(plane, w, h, k ? 1.6f : 2.6f);
-                made.insert(made.end(), plane.begin(), plane.end());
-            }
-            out.push_back(std::move(made));
-            enough = out.size() >= static_cast<size_t>(kEach);
-        }, enough);
-        std::fprintf(stderr, "%ls: from %.1f s of %.1f, light %.0f, x%.2f\n", std::filesystem::path(name).filename().c_str(), static_cast<double>(first) / kLoopFps,
-                     static_cast<double>(all) / kLoopFps, light, gain);
-        return out;
-    }
-
-    void loop(const std::vector<std::wstring> &names)
-    {
-        Encoder encoder(kLoopW, kLoopH, 30, 0.55); // (30: its pace is only for the bits; the screen shows 15 a second)
-        std::vector<std::future<std::vector<std::vector<float>>>> made;
-        for (size_t i = 1; i < names.size(); ++i)
-            made.push_back(std::async(std::launch::async, pieceOf, names[i]));
-        std::vector<std::vector<std::vector<float>>> piece;
-        for (auto &m : made)
-            piece.push_back(m.get());
-        const size_t size = static_cast<size_t>(kLoopW) * kLoopH * 3 / 2;
-        std::vector<uint8_t> frame(size);
-        for (size_t i = 0; i < piece.size(); ++i)
-            for (int k = kFade; k < kEach; ++k) // (its first ones are the end of the film before; the last fades into the first)
-            {
-                const int left = kEach - 1 - k;
-                const float mix = left < kFade ? 1.0f - (left + 0.5f) / kFade : 0.0f;
-                const std::vector<float> &a = piece[i][k], &b = piece[(i + 1) % piece.size()][std::max(0, kFade - 1 - left)];
-                for (size_t j = 0; j < size; ++j)
-                    frame[j] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(a[j] + (b[j] - a[j]) * mix)), 1, 254));
-                encoder.encode(frame);
-            }
-        encoder.out.start(0xB7u);
-        encoder.out.align();
-        std::FILE *f = _wfopen(names[0].c_str(), L"wb");
-        if (!f || std::fwrite(encoder.out.bytes.data(), 1, encoder.out.bytes.size(), f) != encoder.out.bytes.size() || std::fclose(f) != 0)
-            stop("the loop cannot be written");
-        std::fprintf(stderr, "%d pictures, %.1f s, %.0f KB\n", encoder.count, static_cast<double>(encoder.count) / kLoopFps, encoder.out.bytes.size() / 1024.0);
     }
 
     int run(int argc, wchar_t **argv)
@@ -422,7 +339,6 @@ namespace
         std::vector<std::wstring> names;
         int fps = 30;
         double mbps = 6.0, seconds = 0.0, from = 0.0, black = 0.0;
-        bool looped = false;
         Watch watch;
         for (int i = 1; i < argc; ++i)
         {
@@ -435,17 +351,12 @@ namespace
             else if (a == L"--black") black = number();
             else if (a == L"--check") watch.check = true;
             else if (a == L"--progress") watch.progress = true;
-            else if (a == L"--loop") looped = true;
+            else if (a == L"--bars") watch.bars = true;
             else names.push_back(a);
         }
-        if (looped && names.size() > 1)
-        {
-            loop(names);
-            return 0;
-        }
         if (names.size() != (black > 0.0 ? 1u : 2u) || (fps != 25 && fps != 30) || mbps <= 0.0)
-            stop("film_to_pss <in.mp4> <out.PSS> [--fps 30|25] [--mbps 6] [--seconds n] [--from s] [--check] [--progress] | --black <s> <out.PSS> | "
-                 "--loop <out.m2v> <in.m2v>...");
+            stop("film_to_pss <in.mp4> <out.PSS> [--fps 30|25] [--mbps 6] [--seconds n] [--from s] [--check] [--progress] [--bars] | "
+                 "--black <s> <out.PSS>");
         const auto began = std::chrono::steady_clock::now();
         // (written beside its place, and given its name when it is whole)
         const std::wstring part = names.back() + L".part";

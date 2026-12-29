@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Makes the pictures of the setup screen (transformers/src/setup_screen.h) from the player's own disc.
 
-Purpose: the screen a first start shows looks like the game's own main menu: Optimus Prime's picture, the disc's level films
-         blurred behind him, the menu's letters. The game is not there yet when it shows, so they travel with the program.
+Purpose: the screen a first start shows has the background of the game's own main menu, layer by layer, and its letters. The
+         game is not there yet when it shows, so they travel with the program.
          They come from YOUR disc at build time: no image of the game is ever in the repository, and the folder this writes
          is never published.
-Input:   --game <folder>   the disc's extracted files (TFA.ZIP, TFA2.ZIP, FMV/LEVELS)
-         --film-tool <exe> film_to_pss.exe (tools/film_to_pss/build.ps1), for the film
+Input:   --game <folder>   the disc's extracted files (TFA.ZIP, TFA2.ZIP)
          --prompts <folder> hd_textures/crisp_fonts (optional): the button symbols of each kind of pad
-Output:  --out <folder>: optimus.png, eyes.png, logo.png, font.png + font.txt, buttons.png + buttons.txt, text.otf,
-         levels.m2v
+Output:  --out <folder>: clouds_a.png, clouds_b.png, optimus.png, shadow.png, eyes.png (the background: setup_screen.cpp's
+         Backdrop puts them together), logo.png, font.png + font.txt, buttons.png + buttons.txt, text.otf
 Exit:    0 made; 2 no disc data; 1 any other failure.
 Deps:    Python 3.8+, Pillow, numpy; the tools of tools/hd_textures.
 Called:  by hand, and by the packaging of a release (tools/setup_screen/README.md).
@@ -19,7 +18,6 @@ from __future__ import annotations
 import argparse
 import pathlib
 import shutil
-import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -27,7 +25,7 @@ sys.path[:0] = [str(HERE.parent / "hd_textures"), str(HERE.parent)]
 sys.dont_write_bytecode = True
 
 import numpy as np  # noqa: E402
-from PIL import Image, ImageFilter  # noqa: E402
+from PIL import Image  # noqa: E402
 
 import extract_pk_archive as pk  # noqa: E402
 import itf_to_png  # noqa: E402
@@ -35,7 +33,7 @@ import make_crisp_fonts  # noqa: E402
 import make_menu_logo  # noqa: E402
 
 PICTURES = "USERINTERFACE/TEXTURES/BACKGROUND/"
-FACE, SIDES = 0.487, 0.16                   # (where his face is across the picture, what is left of him at its sides)
+WIDE, HIGH, OVER = 1024, 896, 128            # (the menu's 512 x 448 screen twice as fine; its pictures' top rows lie over the screen's)
 FONT, FONT_TIMES = "FONTS/6MILL", 4          # (the main menu's letters)
 SYMBOLS = {124: "back", 125: "confirm", 123: "other"}  # (the game's triangle, cross and square)
 SETS = {"ps": "text_ps5", "xbox": "text_xbox", "steam": "text_steam", "switch": "text_switch", "xbox360": "text_xbox360", "keys": "text_keys"}
@@ -59,33 +57,29 @@ def texture(itf: bytes) -> Image.Image:
     return itf_to_png.decode(fmt, w, h, pals, data, 0, swizzled).convert("RGBA")
 
 
-def cut_out(image: Image.Image, times: int) -> Image.Image:
-    """A grey picture with its own transparency, enlarged; the colour weighted by the alpha so that no rim shows."""
+def on_screen(image: Image.Image) -> np.ndarray:
+    """A 512 x 512 picture as the menu has it on the screen: twice as large, its top cut off, each colour by its own strength."""
     a = np.asarray(image, dtype=np.float32) / 255.0
-    alpha = a[..., 3]
-    size = (image.width * times, image.height * times)
-    big = lambda p: np.asarray(Image.fromarray(p.astype(np.float32), "F").resize(size, Image.LANCZOS))
-    w = np.clip(big(alpha), 0.0, 1.0)
-    grey = np.clip(big(a[..., :3].mean(axis=2) * alpha) / np.maximum(w, 1e-3), 0.0, 1.0)
-    out = np.stack([grey, w], axis=2)
-    return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "LA")
+    planes = [a[..., i] * a[..., 3] for i in range(3)]
+    big = [np.asarray(Image.fromarray(p, "F").resize((WIDE, WIDE), Image.LANCZOS)) for p in planes]
+    return (np.clip(np.stack(big, axis=2), 0.0, 1.0)[OVER:, :, :] * 255.0 + 0.5).astype(np.uint8)
 
 
-def face_only(image: Image.Image) -> Image.Image:
-    """Optimus Prime's face whole and his shoulders fading out to the sides, where the levels' films show."""
-    grey, alpha = image.split()
-    a = np.asarray(alpha, dtype=np.float32)
-    x = np.abs(np.arange(image.width, dtype=np.float32) / image.width - FACE)
-    t = np.clip((x - 0.13) / 0.23, 0.0, 1.0)
-    keep = 1.0 - (1.0 - SIDES) * t * t * (3.0 - 2.0 * t)
-    return Image.merge("LA", [grey, Image.fromarray((a * keep[None, :] + 0.5).astype(np.uint8), "L")])
+def shadow(image: Image.Image) -> np.ndarray:
+    """What the menu's two shadows leave of the light on each row (the first 390 high from the bottom, the second 282)."""
+    alpha = np.asarray(image, dtype=np.float32)[..., 3].mean(axis=1) / 255.0
+    up = (HIGH - np.arange(HIGH, dtype=np.float32) - 0.5) * 448.0 / HIGH
+    left = np.ones(HIGH, dtype=np.float32)
+    for high, foot, top in ((390.0, 0.9, 0.01), (282.0, 0.75, 0.01)):
+        at = (foot + (top - foot) * up / high) * len(alpha) - 0.5
+        left *= 1.0 - np.where(up < high, np.interp(at, np.arange(len(alpha)), alpha), 0.0)
+    return (np.clip(left, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)[:, None]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--game", required=True, type=pathlib.Path)
     ap.add_argument("--out", required=True, type=pathlib.Path)
-    ap.add_argument("--film-tool", type=pathlib.Path)
     ap.add_argument("--prompts", type=pathlib.Path)
     args = ap.parse_args()
     if not (args.game / "TFA.ZIP").is_file():
@@ -94,16 +88,14 @@ def main() -> int:
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
 
-    p = entries(args.game / "TFA.ZIP", [PICTURES + "TITLE_OPT2.ITF", PICTURES + "TITLE_EYES.ITF"])
-    face_only(cut_out(texture(p[PICTURES + "TITLE_OPT2.ITF"]), 2)).save(out / "optimus.png", optimize=True)
-    # (the eyes are added to the picture in the game: here their brightness is their transparency)
-    eyes = np.asarray(texture(p[PICTURES + "TITLE_EYES.ITF"]).convert("RGBA"), dtype=np.float32)
-    light = eyes[..., :3].max(axis=2) * (eyes[..., 3] / 255.0)
-    ys, xs = np.nonzero(light > 40)
-    keep = (ys > 100) & (ys < 300)
-    x0, x1, y0, y1 = xs[keep].min() - 14, xs[keep].max() + 15, ys[keep].min() - 14, ys[keep].max() + 15
-    part = Image.fromarray(light[y0:y1, x0:x1].astype(np.uint8), "L").resize(((x1 - x0) * 2, (y1 - y0) * 2), Image.LANCZOS)
-    Image.merge("LA", [Image.new("L", part.size, 255), part]).save(out / "eyes.png", optimize=True)
+    # The main menu's layers (PAL 0x406C30 makes them; bg9, on its list too, is not drawn there).
+    names = ("BG7", "BG5", "TITLE_OPT2", "VERTGRAD", "TITLE_EYES")
+    p = dict(zip(names, (texture(v) for v in map(entries(args.game / "TFA.ZIP", [f"{PICTURES}{n}.ITF" for n in names]).get, [f"{PICTURES}{n}.ITF" for n in names]))))
+    for name, sheet in (("clouds_a.png", "BG7"), ("clouds_b.png", "BG5")):
+        p[sheet].convert("L").save(out / name, optimize=True)
+    Image.fromarray(on_screen(p["TITLE_OPT2"])[..., 0], "L").save(out / "optimus.png", optimize=True)
+    Image.fromarray(shadow(p["VERTGRAD"]), "L").save(out / "shadow.png", optimize=True)
+    Image.fromarray(on_screen(p["TITLE_EYES"]), "RGB").save(out / "eyes.png", optimize=True)
 
     itf = make_menu_logo.read_texture(args.game)
     if itf:
@@ -165,9 +157,6 @@ def main() -> int:
 
     shutil.copyfile(make_crisp_fonts.FONT_BOLD, out / "text.otf")
 
-    films = sorted((args.game / "FMV" / "LEVELS").glob("*.M2V"))
-    if args.film_tool and args.film_tool.is_file() and films:
-        subprocess.run([str(args.film_tool), "--loop", str(out / "levels.m2v")] + [str(x) for x in films], check=True)
     print(f"make_setup_screen: {out}: " + ", ".join(f"{x.name} {x.stat().st_size // 1024} KB" for x in sorted(out.iterdir())))
     return 0
 

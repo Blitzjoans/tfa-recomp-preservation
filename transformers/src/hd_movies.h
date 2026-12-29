@@ -17,6 +17,9 @@ namespace hd_movies
     bool playing();
     // The movie's name under FMV without its extension ("CG/EP01/N1_1"), and its upscaled file.
     std::string movieKey(std::string name);
+    // The same by the 60 Hz copy's name, for what goes by which film it is: the European disc has each film twice, "NATARI" and,
+    // for its 50 Hz mode, "PATARI".
+    std::string filmKey(std::string key);
     std::string fileFor(const std::string &key);
     // (TODO 341 (4)) The shape a movie is shown at, width / height of its picture (the band of rows the game shows,
     // overrides.cpp createFmvStream): the movies are MPEG-2 at 640x384 with square-pixel pictures - the films, the

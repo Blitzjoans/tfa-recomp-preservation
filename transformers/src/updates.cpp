@@ -1468,7 +1468,7 @@ namespace updates
         say::plain(menu_text::t(making_of::available() ? "Making of: added" : "Making of: not added"));
         say::plain(menu_text::t(game_manual::available() ? "Manual: added" : "Manual: not added"));
         static std::string setupError;
-        if (menu_style::button("Add the making of or the manual"))
+        if (menu_style::button("Making of, manual or uninstall"))
         {
 #if defined(_WIN32)
             _putenv_s("TF_SETUP", "1");

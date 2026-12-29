@@ -825,6 +825,48 @@ namespace film
         bool matrix709 = false;
     };
 
+    // What of a film's pictures is never lit: the black bars a film was made with. seen() with pictures from all over it, then
+    // cut(): each picture without them, so that it fills the frame the game gives a film (a wide film, uploaded inside a 4:3 one
+    // inside a wide one, is small otherwise).
+    struct Bars
+    {
+        int left = 1 << 30, top = 1 << 30, right = 0, bottom = 0, width = 0, height = 0;
+
+        void seen(const Shot &s)
+        {
+            width = s.width, height = s.height;
+            const auto lit = [&s](int x, int y) { return s.y[y * s.yStride + x] > 34u; };
+            for (int y = 0; y < s.height; ++y)
+            {
+                int n = 0;
+                for (int x = 0; x < s.width; ++x)
+                    n += lit(x, y);
+                if (n * 50 > s.width) // (more than specks)
+                    top = std::min(top, y), bottom = std::max(bottom, y + 1);
+            }
+            for (int x = 0; x < s.width; ++x)
+            {
+                int n = 0;
+                for (int y = 0; y < s.height; ++y)
+                    n += lit(x, y);
+                if (n * 50 > s.height)
+                    left = std::min(left, x), right = std::max(right, x + 1);
+            }
+        }
+        // Worth it from a 25th of the size up; never more than a third at one side (a film that is mostly dark is left alone).
+        void cut(Shot &s) const
+        {
+            if (s.width != width || s.height != height || right <= left || bottom <= top)
+                return;
+            const auto side = [](int bar, int size) { return bar * 25 > size && bar * 3 < size ? (bar + 2 + 1) & ~1 : 0; }; // (2 more: the bar's soft edge)
+            const int l = side(left, width), r = side(width - right, width), a = side(top, height), b = side(height - bottom, height);
+            s.shape *= static_cast<double>(width - l - r) / width * height / (height - a - b);
+            s.y += a * s.yStride + l;
+            s.u += a / 2 * s.uvStride + l / 2 * s.uvStep, s.v += a / 2 * s.uvStride + l / 2 * s.uvStep;
+            s.width -= l + r, s.height -= a + b;
+        }
+    };
+
     // The picture into the film's: scaled into the frame at its own shape, black around it.
     void compose(const Shot &src, int W, int H, std::vector<uint8_t> &out)
     {

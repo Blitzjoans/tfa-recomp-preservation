@@ -15,6 +15,10 @@ namespace tf::port
     // from the level's begin to its end - or 0: the menus and the intro, a level at the
     // console's 30, and the checker's run of the console's logic (decomp::consoleRules).
     int levelRate();
+    // The game is timed as on a European console in its 50 Hz mode: 25 frames a second of two fields, its own films at 25.
+    // Only in the PS2 mode at the console's rate (TF_PAL_RATE, or the answer to the disc's own 50 / 60 Hz screen).
+    bool palTiming();
+    void setPalRate(bool fifty);
     // (TODO 290) The creature effects' update that runs now (0x533010) steps a frame of the console's 30 a second
     // (overrides.cpp effectsUpdate): its frame time is that 30th of a second (FramePeriod).
     bool effectsAtConsoleStep();

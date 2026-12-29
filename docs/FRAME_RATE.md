@@ -13,6 +13,14 @@ call graph and vtables). "Census" means the `TF_CALLERS=32e910` log in `runs/cen
 names come from the vtables that hold a function (or the nearest caller that is in one).
 
 
+**The European disc at 50 Hz** (2026-12-29). Its rate tables hold 59.94 and 50 (`0x63D4A8`, `0x63D4B0`), chosen by the TV standard
+(`0x6CDD38`) unless the console is in its 60 Hz mode (`0x6CF658`): halved, 25 frames a second of two fields. The port timed every
+mode as 60 Hz until now. In the PS2 mode `TF_PAL_RATE=50` - or the answer to the disc's own 50 / 60 Hz screen, which calls
+`0x32E890` - gives it back: `updatePalTiming` (`transformers/src/overrides.cpp`) makes the runtime's fields 50 a second
+(`EeScheduler::setConsoleFields50`: the VBlanks, the films' pictures and the disc's reads count in them), `RateStandard`
+(`rates.cpp`) answers PAL, and with it come the period of 0.04 s, the x1.2 of `0x3C9E80` and the films in `FMV\P*.PSS`. A level or an
+HQ that memory holds at another rate is converted (`setConsoleRate`), so the setting acts at once and a save state goes between modes.
+
 ## 0. How time reaches the simulation (the short version)
 
 - **The level is fixed-step.** `taGame`'s begin (`0x294950`) stores `FramePeriod()` at

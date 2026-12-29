@@ -150,6 +150,14 @@ namespace hd_movies
         return name;
     }
 
+    std::string filmKey(std::string key)
+    {
+        const size_t slash = key.find_last_of('/');
+        if (const size_t at = slash == std::string::npos ? 0u : slash + 1u; at < key.size() && (key[at] == 'P' || key[at] == 'p'))
+            key[at] = 'N';
+        return key;
+    }
+
     std::string fileFor(const std::string &key)
     {
         const std::string dir = folder();
@@ -251,7 +259,7 @@ namespace hd_movies
 
     float movieShape(const std::string &key)
     {
-        const bool bars = key != "NATARI"; // (the Atari logo has no black bars of its own: 384 rows of picture)
+        const bool bars = filmKey(key) != "NATARI"; // (the Atari logo has no black bars of its own: 384 rows of picture)
         const float rows = bars ? 360.0f : 384.0f;
         // (the PS2's: its 640 x 448 frame filled a 4:3 TV, so a pixel was 0.933 wide)
         return movieShapeAsPs2() ? (4.0f / 3.0f) * (448.0f / rows) : 640.0f / rows;
@@ -288,7 +296,7 @@ namespace hd_movies
             }
             width = g_direct.width;
             height = g_direct.height;
-            bars = g_direct.key != "NATARI"; // (12 black rows of its own above and below: every movie but the Atari logo)
+            bars = filmKey(g_direct.key) != "NATARI"; // (12 black rows of its own above and below: every movie but the Atari logo)
             if (have != g_direct.serial && !g_direct.pixels.empty())
             {
                 pixels.swap(g_direct.pixels);
@@ -420,7 +428,7 @@ namespace hd_movies
             SetTextureFilter(texture, TEXTURE_FILTER_BILINEAR);
         }
         // The frame for now: the console's VBlanks since the movie began.
-        const double moment = static_cast<double>(runtime.eeScheduler().currentVSyncTick() - g_startTick.load()) / 59.94;
+        const double moment = static_cast<double>(runtime.eeScheduler().currentVSyncTick() - g_startTick.load()) / EeScheduler::consoleFieldsPerSecond();
         static hd_movies_decoder::Frame frame;
         if (hd_movies_decoder::take(moment, frame) && frame.rgba.size() == static_cast<size_t>(g_width) * g_height)
         {

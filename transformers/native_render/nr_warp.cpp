@@ -33,6 +33,7 @@
 #include "nr_types.h"
 #include "nr_backend.h"
 
+#include "runtime/ee_scheduler.h"
 #include "runtime/ps2_host_display.h"
 #include "runtime/ps2_vu1.h"
 #include "runtime/ps2_vu1_native.h"
@@ -72,7 +73,7 @@ namespace nr::warp
         constexpr uint32_t kCodeBytes = 0x1420u;
         constexpr uint64_t kCodeHash = 0x031F0939D016FCE1ull; // (FNV-1a of the program's 0x1420 bytes)
         constexpr uint32_t kEmitters = 20u, kPoints = 32010u;
-        constexpr double kStepNs = 1.0e9 / 59.94; // (the console's field rate: the program ran once a field)
+        double stepNs() { return 1.0e9 / EeScheduler::consoleFieldsPerSecond(); } // (the program ran once a field)
 
         int64_t nowNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
 
@@ -647,7 +648,7 @@ namespace nr::warp
                     const int64_t due = t > next + period ? t : next;
                     // The steps due by the picture's moment (the program once a field), the EE's inputs taken in order.
                     // (step k - the program's k-th run - at (k - 1) steps' time from the tunnel's start)
-                    const double at = std::max(0.0, static_cast<double>(due - startNs) / kStepNs);
+                    const double at = std::max(0.0, static_cast<double>(due - startNs) / stepNs());
                     const uint64_t want = static_cast<uint64_t>(at) + 1u;
                     bool stop = false;
                     {

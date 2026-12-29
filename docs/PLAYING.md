@@ -73,6 +73,19 @@ folder named `Para instalar` or `To install` in either. Found, INSTALL EVERYTHIN
 chosen. An image inside a `.zip` is read where it is, without unpacking it first (stored or deflated). On Android, where an app
 cannot see what is beside its APK, the same looking is done in Downloads once you allow it; or choose the `.zip` itself.
 
+### Uninstalling
+
+The program writes nothing outside its own folder: no registry, nothing in AppData or Documents. Deleting the folder removes all of
+it (on a Steam Deck, also take the game out of the Steam library). An app on Android is uninstalled like any other, and its files -
+the game, the saves, the save states, the settings - go with it, unless you leave Android's "keep the app's data" ticked.
+
+To delete only the game's files (4.6 GB or more) and keep the program: F1 > About > *Making of, manual or uninstall* > GAME
+INSTALLED > *Uninstall the game*. It asks whether your saves stay. It deletes what the setup puts there, by its name (the folders
+`SOUND`, `IOP`, `FMV` and `MANUAL` whole), never through a link, and leaves any other file in `game\`.
+
+What is worth keeping: the memory card, `game\mc0`, and the save states, `quick.ps2state` and `states\`, all in
+`transformers-armada-recomp\`.
+
 ## Starting the game
 
 Start the game with the desktop shortcut, or with **`Transformers Armada.exe`** in the folder you installed into.
@@ -168,6 +181,7 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Setting | What it does |
 |---|---|
 | When the game starts | Main menu: straight to New Game / Continue in a second or two. As on the PS2: everything, from the beginning. PS2, no Hz menu (European disc): the same without the question about 50 or 60 Hz. Each game mode keeps its own choice. |
+| European TV | PS2 mode, European disc. 60 Hz: 30 frames a second. 50 Hz: 25, as on a European console in its 50 Hz mode, with the disc's own films for it. The game's speed is the same. |
 | Display mode | A window, or full screen. F11 switches too. |
 | Screen | Which monitor the game uses. |
 | Aspect ratio | 4:3, 16:9, 21:9, Match screen, or Ultrawide 2.4:1. Wider shows more at the sides. |
@@ -261,7 +275,7 @@ Your version, what is new, and updates.
 ## The main menu's extra rows
 
 Two things that are not on the disc have a row of their own in the main menu, in both play modes, once you bring them. The
-easy way is the setup screen: F1 > About > *Add the making of or the manual*, which takes an MP4 and a PDF. By hand:
+easy way is the setup screen: F1 > About > *Making of, manual or uninstall*, which takes an MP4 and a PDF. By hand:
 
 - **Making of:** the film of the Director's Cut's second disc, at `FMV/MAKINGOF.PSS` in the game folder. It has to be in
   the game's own film format; an MP4 becomes one with
@@ -368,7 +382,8 @@ Please report what does not work.
   > on **Extras > Movies**. The original game had no language menu: it chose its language once, at start-up.
   > **For everything in one language, set it before you start, or close the game and start it again after
   > changing it.**
-- **50 Hz or 60 Hz**: the game runs at the same speed in both, so by default it does not ask and starts in 50 Hz.
-  To get the choice back, set **F1 > Gameplay > When the game starts** to **Everything**.
+- **50 Hz or 60 Hz**: in the PS2 mode the choice is the console's own - 30 frames a second at 60 Hz, 25 at 50 Hz with the disc's
+  films made for it, the game's speed the same in both. The game's screen asks it (**When the game starts**: As on the PS2), and
+  **F1 > Display > European TV** changes it at any moment. The other modes run at their own frame rate and do not ask.
 - **Saves**: the European disc keeps its saves in its own folder on the memory card (`BESLES-52388 TRANSFM`).
   **F1 > Saves** imports a USA save into it, and exports either kind.

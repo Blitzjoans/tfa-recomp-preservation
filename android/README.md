@@ -43,7 +43,9 @@ Two other ways in:
 
   By USB without adb: `Internal storage/Android/data/org.tfarmada.recomp/files/game`. 
 
-Uninstalling the app deletes the folder, the saved games in it too. A new APK over the old one keeps it.
+Uninstalling the app deletes the folder, the saved games in it too, unless Android's question about keeping its data is ticked
+(`hasFragileUserData`). A new APK over the old one keeps it. The setup screen (the port's menu > About) can delete only the game's
+files, with the saves or without.
 
 After a crash the app offers its log to share; a long press on its icon ("Log") does too, at any time.
 

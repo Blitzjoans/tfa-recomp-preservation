@@ -2,6 +2,7 @@
 #if !defined(__vita__)
 
 #include "setup_screen.h"
+#include "install_layout.h"
 #include "setup_zip.h"
 
 #include <algorithm>
@@ -332,6 +333,78 @@ namespace setup_work
 #else
         return false;
 #endif
+    }
+
+    namespace
+    {
+        // Every file under `p`, each folder after what it has. Links are left where they are, and what is behind them.
+        void gather(const fs::path &p, std::vector<fs::path> &files)
+        {
+            std::error_code e;
+            const fs::file_type kind = fs::symlink_status(p, e).type();
+            if (e || (kind != fs::file_type::regular && kind != fs::file_type::directory))
+                return;
+            if (kind == fs::file_type::directory)
+                for (fs::directory_iterator i(p, e), last; !e && i != last; i.increment(e))
+                    gather(i->path(), files);
+            files.push_back(p);
+        }
+
+        // What the disc, the film and the manual left in the game's folder; the program first, so that a removal stopped
+        // halfway is a game not installed.
+        std::vector<fs::path> installedFiles(const setup_screen::Game &game)
+        {
+            std::vector<fs::path> files;
+            for (const std::string &name : {game.release.elf, std::string("SYSTEM.CNF"), std::string("TFA.ZIP"), std::string("TFA2.ZIP"), std::string("TA_XTRAS.ZIP"),
+                                            std::string("SOUNDE.ZIP"), std::string("SOUND"), std::string("IOP"), std::string("FMV"), std::string("MANUAL"), std::string("setup.part")})
+                gather(game.folder / name, files);
+            return files;
+        }
+        uint64_t sizeOfAll(const std::vector<fs::path> &files)
+        {
+            uint64_t all = 0;
+            std::error_code e;
+            for (const fs::path &p : files)
+                if (const uint64_t n = fs::is_regular_file(p, e) ? static_cast<uint64_t>(fs::file_size(p, e)) : 0u; !e)
+                    all += n;
+            return all;
+        }
+    }
+
+    uint64_t gameSize(const setup_screen::Game &game) { return sizeOfAll(installedFiles(game)); }
+
+    std::string removeGame(const setup_screen::Game &game, bool all, Progress &progress, Parts &parts)
+    {
+        std::vector<fs::path> files = installedFiles(game);
+        std::error_code e;
+        if (all)
+        {
+            for (const char *name : {"mc0", "mc1"})
+                gather(game.folder / name, files);
+            if (!install_layout::isNew()) // (that layout's saves are the player's folder of their own)
+                for (const char *name : {"quick.ps2state", "states", "settings.ini", "settings_ps2.ini", "settings_deck.ini", "settings_machine.ini", "play_mode.txt",
+                                         "imgui.ini", "shader cache", "Saves/Backups", "Saves/Exports"})
+                    gather(fs::current_path(e) / name, files);
+        }
+        progress.done = 0;
+        progress.total = std::max<uint64_t>(1u, sizeOfAll(files));
+        std::string left;
+        for (const fs::path &p : files)
+        {
+            if (progress.stop)
+                return kStopped;
+            const bool file = fs::is_regular_file(p, e);
+            const uint64_t size = file ? static_cast<uint64_t>(fs::file_size(p, e)) : 0u;
+            if (file)
+                progress.file(setup_disc::text(p.filename()));
+            fs::remove(p, e); // (a folder only when it is empty: one with a file of the player's stays)
+            if (e && file && left.empty())
+                left = setup_disc::text(p);
+            progress.done += size;
+        }
+        std::fprintf(stderr, "[setup] removed: %zu files and folders%s\n", files.size(), all ? ", the saves and the settings too" : "");
+        parts = {left};
+        return left.empty() ? "" : "A file could not be deleted: {0}";
     }
 
     bool gameThere(const setup_screen::Game &game)

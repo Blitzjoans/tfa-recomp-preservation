@@ -17,7 +17,6 @@ namespace setup_screen
 #include "pad_look.h"
 #include "updates.h"
 
-#include "../../PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/Mpeg2Decoder.h"
 #include "raylib.h"
 #include "runtime/ps2_platform.h"
 #include "runtime/ps2_sony_pad.h"
@@ -90,7 +89,7 @@ namespace setup_screen
             return c;
         }
 
-        constexpr Color kWhite{255, 255, 255, 255}, kRow{132, 152, 240, 255}, kSoft{176, 190, 226, 255}, kGood{120, 226, 160, 255},
+        constexpr Color kWhite{255, 255, 255, 255}, kRow{150, 175, 240, 255}, kSoft{176, 190, 226, 255}, kGood{120, 226, 160, 255},
             kBad{255, 150, 120, 255}, kBlack{0, 0, 0, 255}, kLine{120, 146, 255, 255};
 
         // ---- the pictures and the letters -----------------------------------------------------------------------------
@@ -123,75 +122,141 @@ namespace setup_screen
             }
         };
 
-        // The levels' films, blurred, one after the other and round again: a picture 15 times a second.
-        class Film
+        // The main menu's background, made as the game makes it (its set of layers: PAL 0x406C30, moved in 0x407250): two sheets of
+        // cloud that slide over each other, Optimus Prime over them, all three in the menu's blue and ADDED up, a shadow that rises
+        // from the bottom, his eyes added last. Added up here and not by the graphics card: SDL3's window has no such blending.
+        class Backdrop
         {
         public:
             void load()
             {
-                std::ifstream in(art("levels.m2v"), std::ios::binary);
-                m_data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-                m_decoder = std::make_unique<ps2_mpeg2::Decoder>();
-                next();
+                const std::vector<uint8_t> a = grey("clouds_a.png", kCloud, kCloud), b = grey("clouds_b.png", kCloud, kCloud);
+                m_shadow = grey("shadow.png", 1, kHigh);
+                m_face = grey("optimus.png", kWide, kHigh);
+                m_eyes = pixels("eyes.png", kWide, kHigh, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
+                if (a.empty() || b.empty() || m_shadow.empty() || m_face.empty() || m_eyes.empty())
+                    return;
+                m_a = twice(a);
+                m_b = twice(b);
+                for (int y = 0; y < kHigh; ++y) // (the rows his eyes are in)
+                    if (std::any_of(m_eyes.begin() + y * kWide * 3, m_eyes.begin() + (y + 1) * kWide * 3, [](uint8_t v) { return v > 2u; }))
+                        m_eyesTo = y + 1, m_eyesFrom = std::min(m_eyesFrom, y);
+                m_out.assign(static_cast<size_t>(kWide) * kHigh * 4u, 255u);
+                m_from = now();
+                make(0.0);
+                const Image image{m_out.data(), kWide, kHigh, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                m_picture.texture = LoadTextureFromImage(image);
+                if (m_picture.there())
+                    SetTextureFilter(m_picture.texture, TEXTURE_FILTER_BILINEAR);
             }
-            void advance()
+            void draw(Rectangle to)
             {
-                const double t = now();
-                if (m_shown == 0.0 || t - m_shown > 1.0)
-                    m_shown = t;
-                for (; t - m_shown >= 1.0 / 15.0; m_shown += 1.0 / 15.0)
-                    next();
+                if (!m_picture.there())
+                    return;
+                if (const double at = std::floor((now() - m_from) * kSteps); at != m_at) // (the menu's own pace)
+                {
+                    make(at);
+                    UpdateTexture(m_picture.texture, m_out.data());
+                }
+                m_picture.draw(to, kWhite);
             }
-            const Picture &picture() const { return m_picture; }
+            bool there() const { return m_picture.there(); }
 
         private:
-            void next()
+            // (the game's 512 x 448 screen, twice as fine; the pictures are 512 high: their top 64 rows lie over the screen's)
+            static constexpr int kCloud = 512, kWide = 1024, kHigh = 896, kOver = 128;
+            static constexpr double kSteps = 30.0;
+            static constexpr uint32_t kBlue[3] = {65u, 87u, 175u}; // (the layers' colour, 0x4157AF)
+
+            static std::vector<uint8_t> pixels(const char *name, int w, int h, int format)
             {
-                if (m_data.empty())
-                    return;
-                const auto take = [this](const ps2_mpeg2::Picture &p)
+                std::error_code e;
+                const std::string file = setup_disc::text(art(name));
+                if (!fs::exists(file, e))
+                    return {};
+                Image image = LoadImage(file.c_str());
+                std::vector<uint8_t> out;
+                if (image.data && image.width == w && image.height == h)
                 {
-                    m_width = p.width;
-                    m_height = p.height;
-                    std::vector<uint8_t> rgba(static_cast<size_t>(p.width) * p.height * 4u);
-                    ps2_mpeg2::toRgba(p, rgba.data(), true);
-                    m_ready.push_back(std::move(rgba));
-                };
-                for (int round = 0; m_ready.empty() && round < 2;)
-                {
-                    if (m_at >= m_data.size())
-                    {
-                        m_decoder->flush(take);
-                        m_decoder = std::make_unique<ps2_mpeg2::Decoder>();
-                        m_at = 0;
-                        ++round;
-                        continue;
-                    }
-                    const size_t n = std::min<size_t>(4096u, m_data.size() - m_at);
-                    m_decoder->feed(m_data.data() + m_at, n, -1, take);
-                    m_at += n;
+                    ImageFormat(&image, format);
+                    const auto *p = static_cast<const uint8_t *>(image.data);
+                    out.assign(p, p + static_cast<size_t>(w) * h * (format == PIXELFORMAT_UNCOMPRESSED_R8G8B8 ? 3u : 1u));
                 }
-                if (m_ready.empty())
-                {
-                    m_data.clear(); // (not a film)
-                    return;
-                }
-                if (!m_picture.there())
-                {
-                    Image image{m_ready.front().data(), m_width, m_height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-                    m_picture.texture = LoadTextureFromImage(image);
-                    SetTextureFilter(m_picture.texture, TEXTURE_FILTER_BILINEAR);
-                }
-                else
-                    UpdateTexture(m_picture.texture, m_ready.front().data());
-                m_ready.pop_front();
+                UnloadImage(image);
+                return out;
             }
-            std::vector<uint8_t> m_data;
-            size_t m_at = 0;
-            std::unique_ptr<ps2_mpeg2::Decoder> m_decoder;
-            std::deque<std::vector<uint8_t>> m_ready;
-            int m_width = 0, m_height = 0;
-            double m_shown = 0.0;
+            static std::vector<uint8_t> grey(const char *name, int w, int h) { return pixels(name, w, h, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE); }
+
+            // A sheet twice as large, smoothed, its first column and row once more past its end (it goes round), each row twice.
+            static std::vector<uint8_t> twice(const std::vector<uint8_t> &in)
+            {
+                std::vector<uint8_t> out(static_cast<size_t>(kRow) * (kWide + 1));
+                for (int y = 0; y <= kWide; ++y)
+                {
+                    const int v = (y * 2 - 1 + kWide * 2) % (kWide * 2), y0 = v / 4 % kCloud, y1 = (y0 + 1) % kCloud, fy = v % 4;
+                    uint8_t *row = out.data() + static_cast<size_t>(y) * kRow;
+                    for (int x = 0; x < kWide; ++x)
+                    {
+                        const int u = (x * 2 - 1 + kWide * 2) % (kWide * 2), x0 = u / 4 % kCloud, x1 = (x0 + 1) % kCloud, fx = u % 4;
+                        const auto at = [&in](int px, int py) { return static_cast<int>(in[static_cast<size_t>(py) * kCloud + px]); };
+                        row[x] = static_cast<uint8_t>(((at(x0, y0) * (4 - fx) + at(x1, y0) * fx) * (4 - fy) + (at(x0, y1) * (4 - fx) + at(x1, y1) * fx) * fy + 8) / 16);
+                    }
+                    std::memcpy(row + kWide, row, kWide);
+                    row[kWide * 2] = row[0];
+                }
+                return out;
+            }
+            struct Sheet
+            {
+                const uint8_t *from;
+                int x, y;
+                uint32_t w[4]; // (of the four around a point; 256 together)
+            };
+            // The sheet moved by u, v of its size a step.
+            static Sheet moved(const std::vector<uint8_t> &sheet, double u, double v)
+            {
+                const auto part = [](double p) { p = std::fmod(p, 1.0) * kWide; return p < 0.0 ? p + kWide : p; };
+                const double x = part(u), y = part(v);
+                Sheet s{sheet.data(), std::min(static_cast<int>(x), kWide - 1), std::min(static_cast<int>(y), kWide - 1), {}};
+                const auto fx = static_cast<uint32_t>((x - s.x) * 16.0), fy = static_cast<uint32_t>((y - s.y) * 16.0);
+                s.w[0] = (16u - fx) * (16u - fy), s.w[1] = fx * (16u - fy), s.w[2] = (16u - fx) * fy, s.w[3] = fx * fy;
+                return s;
+            }
+            void make(double steps)
+            {
+                m_at = steps;
+                const Sheet a = moved(m_a, -0.0006 * steps, 0.0006 * steps), b = moved(m_b, 0.00058 * steps, -0.00009 * steps);
+                std::array<uint32_t, kWide> sum;
+                const auto add = [&sum](const Sheet &s, int y) {
+                    const uint8_t *p = s.from + static_cast<size_t>((y + kOver + s.y) % kWide) * kRow + s.x, *q = p + kRow;
+                    for (int x = 0; x < kWide; ++x)
+                        sum[x] += (p[x] * s.w[0] + p[x + 1] * s.w[1] + q[x] * s.w[2] + q[x + 1] * s.w[3]) >> 8;
+                };
+                for (int y = 0; y < kHigh; ++y)
+                {
+                    const uint8_t *face = m_face.data() + static_cast<size_t>(y) * kWide;
+                    for (int x = 0; x < kWide; ++x)
+                        sum[x] = face[x];
+                    add(a, y);
+                    add(b, y);
+                    uint8_t *out = m_out.data() + static_cast<size_t>(y) * kWide * 4u;
+                    const uint32_t light = m_shadow[static_cast<size_t>(y)] * 257u;
+                    for (int c = 0; c < 3; ++c)
+                        for (int x = 0; x < kWide; ++x)
+                            out[x * 4 + c] = static_cast<uint8_t>((std::min((sum[x] * kBlue[c] * 257u) >> 16, 255u) * light + 32768u) >> 16);
+                    if (y < m_eyesFrom || y >= m_eyesTo)
+                        continue;
+                    const uint8_t *eyes = m_eyes.data() + static_cast<size_t>(y) * kWide * 3u;
+                    for (int x = 0; x < kWide; ++x)
+                        for (int c = 0; c < 3; ++c)
+                            out[x * 4 + c] = static_cast<uint8_t>(std::min(out[x * 4 + c] + ((eyes[x * 3 + c] * kBlue[c] * 257u) >> 16), 255u));
+                }
+            }
+
+            static constexpr int kRow = kWide * 2 + 1;
+            std::vector<uint8_t> m_a, m_b, m_face, m_eyes, m_shadow, m_out;
+            int m_eyesFrom = kHigh, m_eyesTo = 0;
+            double m_from = 0.0, m_at = 0.0;
             Picture m_picture;
         };
 
@@ -214,8 +279,8 @@ namespace setup_screen
 
         struct Art
         {
-            Picture optimus, eyes, logo, letters, buttons, dark;
-            Film film;
+            Picture logo, letters, buttons;
+            Backdrop back;
             std::map<int, Glyph> glyphs;
             float times = 1.0f; // (the sheet's size to the disc's)
             std::vector<std::string> sets;
@@ -225,12 +290,10 @@ namespace setup_screen
 
             void load()
             {
-                optimus.load("optimus.png");
-                eyes.load("eyes.png");
                 logo.load("logo.png");
                 letters.load("font.png");
                 buttons.load("buttons.png");
-                film.load();
+                back.load();
                 std::ifstream in(art("font.txt"));
                 in >> times;
                 for (int code = 0; in >> code;)
@@ -244,17 +307,6 @@ namespace setup_screen
                 names >> button;
                 for (std::string s; names >> s;)
                     sets.push_back(s);
-                // (black, from nothing at the top to whole at the bottom)
-                std::array<uint8_t, 64 * 4> ramp{};
-                for (size_t i = 0; i < 64; ++i)
-                {
-                    const float a = static_cast<float>(i) / 63.0f;
-                    ramp[i * 4 + 2] = 10;
-                    ramp[i * 4 + 3] = static_cast<uint8_t>(255.0f * a * a * (3.0f - 2.0f * a));
-                }
-                Image image{ramp.data(), 1, 64, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-                dark.texture = LoadTextureFromImage(image);
-                SetTextureFilter(dark.texture, TEXTURE_FILTER_BILINEAR);
             }
 
             // The text's letters, made for the window's size (SDL3's window makes them itself at any size).
@@ -364,7 +416,8 @@ namespace setup_screen
         {
             Game,
             Film,
-            Manual
+            Manual,
+            Remove // (the game taken away again)
         };
 
         struct Entry
@@ -821,7 +874,7 @@ namespace setup_screen
                         break;
                     pad_look::frame();
                     measure();
-                    Hands h = m_reader.read(m_rowHeight);
+                    Hands h = m_reader.read(m_lineHeight);
                     m_script.play(h, m_work.busy() || m_search.running() || m_beside.running());
                     if (m_script.quit)
                         break;
@@ -892,7 +945,8 @@ namespace setup_screen
                 const bool finger = menu_style::touch();
                 m_text = std::max(12.0f, std::round(m_u * (finger ? 0.038f : 0.033f)));
                 m_small = std::max(10.0f, std::round(m_u * (finger ? 0.032f : 0.027f)));
-                m_rowHeight = m_u * (finger ? 0.088f : 0.072f);
+                m_rowHeight = m_u * 0.056f;
+                m_lineHeight = m_u * (finger ? 0.088f : 0.072f);
                 m_art.sizes(static_cast<int>(m_text), static_cast<int>(m_small));
             }
 
@@ -919,6 +973,7 @@ namespace setup_screen
                 m_ways.clear();
                 m_shown.clear();
                 m_note.clear();
+                m_waysTitle.clear();
                 const auto show = [&](What w, const std::string &name, const std::string &note)
                 {
                     if (const auto &from = foundFor(w))
@@ -934,6 +989,11 @@ namespace setup_screen
                         show(What::Film, m_pack.filmName, t("MAKING OF"));
                     m_ways.push_back({Way::Take, m_shown.size() > 1u ? t("Install all of it") : t("Use this file")});
                     m_ways.push_back({Way::Browse, t("Choose another file")});
+                }
+                else if (what == What::Game && m_there[0])
+                {
+                    m_waysTitle = t("GAME INSTALLED");
+                    m_ways.push_back({Way::Browse, t("Copy it from the disc again")});
                 }
 #if defined(__ANDROID__)
                 else if (what == What::Game && !androidCanSearch())
@@ -953,8 +1013,20 @@ namespace setup_screen
                     browse();
                     return;
                 }
+                if (what == What::Game && m_there[0])
+                    m_ways.push_back({Way::Remove, t("Uninstall the game")});
                 m_way = 0;
                 m_page = Page::Ways;
+            }
+
+            void askRemove()
+            {
+                m_ways = {{Way::Keep, t("Leave it as it is")}, {Way::RemoveGame, t("Delete the game, keep my saves")}, {Way::RemoveAll, t("Delete everything, my saves and settings too")}};
+                m_way = 0;
+                m_shown.clear();
+                m_waysTitle = t("UNINSTALL THE GAME");
+                m_note = menu_text::fill("The game's files, the making of and the manual are deleted from here: {0} GB. Your disc's image is not touched.",
+                                         {decimal(static_cast<double>(setup_work::gameSize(m_game)) / 1e9, 1)});
             }
 
             void stepWays(Hands &h)
@@ -966,6 +1038,15 @@ namespace setup_screen
                     switch (m_ways[static_cast<size_t>(m_way)].does)
                     {
                     case Way::Take: takeFound(); break;
+                    case Way::Remove: askRemove(); break;
+                    case Way::Keep: m_page = Page::Main; break;
+                    case Way::RemoveGame:
+                    case Way::RemoveAll:
+                        m_removeAll = m_ways[static_cast<size_t>(m_way)].does == Way::RemoveAll;
+                        m_what = What::Remove;
+                        newWork();
+                        begin();
+                        break;
                     case Way::Browse:
 #if defined(__ANDROID__)
                         m_page = Page::Main;
@@ -1057,8 +1138,9 @@ namespace setup_screen
                 m_page = Page::Working;
                 m_status.clear();
                 m_more = std::make_shared<setup_work::Pack>();
-                m_work.start([game = m_game, from = m_from, what = m_what, more = m_more, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
-                             { return what == What::Game   ? setup_work::installGame(game, from, p, parts, more.get())
+                m_work.start([game = m_game, from = m_from, what = m_what, more = m_more, all = m_removeAll, code = std::string(codes[std::clamp(m_tongue, 0, 4)])](setup_disc::Progress &p, setup_work::Parts &parts)
+                             { return what == What::Remove ? setup_work::removeGame(game, all, p, parts)
+                                      : what == What::Game ? setup_work::installGame(game, from, p, parts, more.get())
                                       : what == What::Film ? setup_work::addFilm(game, from, p, parts)
                                                            : setup_work::addManual(game, from, code, p, parts); });
             }
@@ -1068,7 +1150,7 @@ namespace setup_screen
                 const bool stopped = m_work.stopped();
                 const std::string problem = m_work.finish();
                 noteFiles();
-                std::fprintf(stderr, "[setup] %s: %s\n", m_what == What::Game ? "the game" : m_what == What::Film ? "the film" : "the manual", problem.empty() ? "done" : problem.c_str());
+                std::fprintf(stderr, "[setup] %s: %s\n", m_what == What::Remove ? "uninstalled" : m_what == What::Game ? "the game" : m_what == What::Film ? "the film" : "the manual", problem.empty() ? "done" : problem.c_str());
                 if (problem.empty())
                     ++m_added;
                 else if (!stopped && m_failed.empty())
@@ -1084,7 +1166,16 @@ namespace setup_screen
                 }
                 m_page = Page::Main;
                 m_good = m_failed.empty() && !stopped;
-                if (m_good && m_added > 1)
+                if (m_what == What::Remove && problem.empty())
+                {
+#if defined(__ANDROID__)
+                    m_status = t("The game is uninstalled. To take the program away too, uninstall the app from Android.");
+#else
+                    m_status = t("The game is uninstalled. To take the program away too, delete its folder: there is nothing of it anywhere else.");
+#endif
+                    m_row = 0;
+                }
+                else if (m_good && m_added > 1)
                 {
                     m_status = t("Everything is installed: press PLAY.");
                     m_row = 3;
@@ -1323,8 +1414,10 @@ namespace setup_screen
             {
                 std::vector<std::string> out{""};
                 std::stringstream in(s);
-                for (std::string word; in >> word;)
+                for (std::string word, unit; in >> word;)
                 {
+                    if (word.find_first_not_of("0123456789") == std::string::npos && in >> unit) // (a number stays with what it counts)
+                        word += " " + unit;
                     const std::string longer = out.back().empty() ? word : out.back() + " " + word;
                     if (!out.back().empty() && width(fontFor(size), longer, size) > most)
                         out.push_back(word);
@@ -1397,31 +1490,13 @@ namespace setup_screen
                 DrawLineEx(Vector2{x + size * 0.32f, y + size * 0.86f}, Vector2{x + size * 0.95f, y + size * 0.14f}, thick, c);
             }
 
+            // The game's 4:3 picture in the window, as its own main menu lies in it.
+            Rectangle screen() const { return Rectangle{(m_w - m_u * 4.0f / 3.0f) / 2.0f, (m_h - m_u) / 2.0f, m_u * 4.0f / 3.0f, m_u}; }
+
             void drawBack(bool menu)
             {
-                m_art.film.advance();
-                const Picture &film = m_art.film.picture();
-                if (film.there())
-                {
-                    // (all of the window, what is over cut off)
-                    const float k = std::max(m_w / static_cast<float>(film.texture.width), m_h / static_cast<float>(film.texture.height));
-                    const float w = static_cast<float>(film.texture.width) * k, h = static_cast<float>(film.texture.height) * k;
-                    film.draw(Rectangle{(m_w - w) / 2.0f, (m_h - h) / 2.0f, w, h}, Color{222, 230, 255, 255});
-                }
-                else
-                    DrawRectangleRec(Rectangle{0.0f, 0.0f, m_w, m_h}, Color{14, 20, 52, 255});
-                // Optimus as the game's menu has him: over what moves, a little see-through, his eyes a third of the way down
-                // (his shoulders fade to the sides, for the films: tools/setup_screen).
-                const float side = std::max(m_w * 1.02f, m_h * 1.36f), x = m_w * 0.5f - side * 0.487f, y = m_h * 0.33f - side * 0.378f;
-                m_art.optimus.draw(Rectangle{x, y, side, side}, Color{146, 170, 255, static_cast<unsigned char>(menu ? 214 : 120)});
-                if (m_art.eyes.there())
-                {
-                    const float beat = 0.72f + 0.28f * std::sin(static_cast<float>(std::fmod(now(), 1000.0)) * 1.7f);
-                    const float w = side * static_cast<float>(m_art.eyes.texture.width) / 1024.0f, h = side * static_cast<float>(m_art.eyes.texture.height) / 1024.0f;
-                    m_art.eyes.draw(Rectangle{x + side * 0.487f - w / 2.0f, y + side * 0.378f - h / 2.0f, w, h}, shade(Color{186, 220, 255, 255}, beat * (menu ? 0.95f : 0.5f)));
-                }
-                // (from the middle of its first row: past it the other end's would come in, a line across the picture)
-                m_art.dark.draw(Rectangle{0.0f, 0.5f, 1.0f, 63.0f}, Rectangle{0.0f, m_h * 0.36f, m_w, m_h * 0.64f + 1.0f}, shade(kWhite, 0.94f));
+                DrawRectangleRec(Rectangle{0.0f, 0.0f, m_w, m_h}, m_art.back.there() ? kBlack : Color{14, 20, 52, 255});
+                m_art.back.draw(screen());
                 if (!menu)
                     DrawRectangleRec(Rectangle{0.0f, 0.0f, m_w, m_h}, Color{4, 7, 22, 150});
             }
@@ -1497,7 +1572,8 @@ namespace setup_screen
 
             void drawHead(const char *what)
             {
-                const float x = m_w * 0.035f, y = m_h * 0.04f, high = m_u * 0.085f;
+                const Rectangle s = screen(); // (inside the picture, whatever the window's shape)
+                const float x = s.x + s.width * 0.035f, right = s.x + s.width * 0.965f, y = s.y + m_u * 0.04f, high = m_u * 0.085f;
                 float below = y;
                 if (m_art.logo.there())
                 {
@@ -1508,13 +1584,13 @@ namespace setup_screen
                 title(t(what), x + m_u * 0.008f, below, m_u * 0.02f, kSoft);
                 const std::string edition = updates::edition();
                 std::string line = edition.empty() ? updates::versionText() : std::string(t("Version")) + " " + edition;
-                write(line, m_w - x, y, m_small, kSoft, 1.0f);
+                write(line, right, y, m_small, kSoft, 1.0f);
 #if defined(__ANDROID__)
                 static const std::string gpu = gpuReport();
                 float gy = y + m_small * 1.35f;
-                for (const std::string &l : lines(gpu, m_small, m_w * 0.4f))
+                for (const std::string &l : lines(gpu, m_small, s.width * 0.4f))
                 {
-                    write(l, m_w - x, gy, m_small, shade(kSoft, 0.8f), 1.0f);
+                    write(l, right, gy, m_small, shade(kSoft, 0.8f), 1.0f);
                     gy += m_small * 1.25f;
                 }
 #endif
@@ -1527,10 +1603,10 @@ namespace setup_screen
                 case 0:
                     name = m_there[0] ? t("GAME INSTALLED") : t("INSTALL THE GAME");
 #if defined(__ANDROID__)
-                    hint = m_there[0] ? t("Choosing the disc again copies whatever is missing.")
+                    hint = m_there[0] ? t("Press it to copy it from the disc again, or to uninstall it.")
                                       : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The complete .zip will do too, as it is.", {m_game.release.serial});
 #else
-                    hint = m_there[0] ? t("Choosing the disc again copies whatever is missing.")
+                    hint = m_there[0] ? t("Press it to copy it from the disc again, or to uninstall it.")
                                       : menu_text::fill("Choose the image of your European disc ({0}): a file of about 4 GB that ends in .iso. The disc itself in a drive will do too.", {m_game.release.serial});
 #endif
                     if (!m_there[0] && m_pack.disc)
@@ -1564,18 +1640,19 @@ namespace setup_screen
             Color rowColour(bool on, bool can) const
             {
                 if (!can)
-                    return shade(kRow, 0.42f);
+                    return shade(kRow, 0.3f);
                 if (!on)
-                    return kRow;
-                const float beat = 0.5f + 0.5f * std::cos(static_cast<float>(now() - m_since) * 4.4f);
-                return Color{static_cast<unsigned char>(196 + 59 * beat), static_cast<unsigned char>(208 + 47 * beat), 255, 255};
+                    return shade(kRow, 0.78f);
+                const float beat = 0.5f + 0.5f * std::cos(static_cast<float>(std::fmod(now() - m_since, 1.0)) * 6.2832f); // (once a second)
+                return Color{static_cast<unsigned char>(178 + 77 * beat), static_cast<unsigned char>(218 + 37 * beat), 255, 255};
             }
 
             void drawMain()
             {
                 drawHead("SETUP");
-                // (the rows as low as the longest of the texts under them leaves)
-                const float wide = std::min(m_w * 0.92f, m_u * 1.5f);
+                // The rows' place and size are the main menu's (NEW GAME at 0.518 of its height, one every 0.056); higher only when the
+                // longest of the texts under them does not fit.
+                const float wide = screen().width * 0.94f;
                 size_t most = lines(m_status, m_text, wide).size();
                 for (int i = 0; i < kRows; ++i)
                 {
@@ -1583,7 +1660,9 @@ namespace setup_screen
                     rowText(i, name, hint);
                     most = std::max(most, lines(hint, m_text, wide).size());
                 }
-                const float high = m_u * 0.034f, bottom = m_h - m_u * 0.1f - m_text * 1.28f * static_cast<float>(std::max<size_t>(most, 2u)) - m_u * 0.02f, top = bottom - m_rowHeight * kRows;
+                const float high = m_u * 0.0271f, foot = m_h - m_u * 0.08f - m_text * 1.28f * static_cast<float>(std::max<size_t>(most, 1u));
+                const float bottom = std::min(screen().y + m_u * 0.5177f - (m_rowHeight - high) / 2.0f + m_rowHeight * kRows, foot - m_u * 0.012f);
+                const float top = bottom - m_rowHeight * kRows;
                 m_rowAreas.clear();
                 for (int i = 0; i < kRows; ++i)
                 {
@@ -1592,7 +1671,6 @@ namespace setup_screen
                     const float y = top + m_rowHeight * static_cast<float>(i) + (m_rowHeight - high) / 2.0f;
                     const bool on = i == m_row, can = enabled(i);
                     const float w = title(name, 0.0f, 0.0f, high, Color{});
-                    title(name, m_w / 2.0f + high * 0.09f, y + high * 0.09f, high, shade(kBlack, 0.55f), 0.5f);
                     title(name, m_w / 2.0f, y, high, rowColour(on, can), 0.5f);
                     if (i < 3 && m_there[i])
                         check(m_w / 2.0f + w / 2.0f + high * 0.7f, y - high * 0.02f, high, kGood);
@@ -1602,7 +1680,7 @@ namespace setup_screen
                 }
                 std::string name, hint;
                 rowText(m_row, name, hint);
-                float y = bottom + m_u * 0.02f;
+                float y = bottom + m_u * 0.012f;
                 for (const std::string &l : lines(m_status.empty() ? hint : m_status, m_text, wide))
                 {
                     write(l, m_w / 2.0f, y, m_text, m_status.empty() ? kSoft : m_good ? kGood : kWhite, 0.5f);
@@ -1649,8 +1727,8 @@ namespace setup_screen
 
             void drawWays()
             {
-                const Rectangle r = drawPanel(!m_shown.empty() ? t("READY TO INSTALL") : t("CHOOSE THE DISC'S IMAGE"), 0.72f);
-                const float high = std::max(m_rowHeight * 0.82f, m_text * 1.7f), s = m_text * 1.15f;
+                const Rectangle r = drawPanel(!m_waysTitle.empty() ? m_waysTitle : !m_shown.empty() ? t("READY TO INSTALL") : t("CHOOSE THE DISC'S IMAGE"), 0.72f);
+                const float high = std::max(m_lineHeight * 0.82f, m_text * 1.7f), s = m_text * 1.15f;
                 float y = r.y;
                 for (const std::string &l : lines(m_note, m_small, r.width))
                 {
@@ -1689,7 +1767,7 @@ namespace setup_screen
                                     : found == 0         ? t("Nothing was found by itself: open the folder where you have it.")
                                                          : t("Choose one of these, or open the folder where you have it.");
                 write(fitting(where, m_small, r.width), r.x, r.y - m_u * 0.022f, m_small, kSoft);
-                const float top = r.y + m_u * 0.03f, high = std::max(m_rowHeight * 0.82f, m_text * 1.7f);
+                const float top = r.y + m_u * 0.03f, high = std::max(m_lineHeight * 0.82f, m_text * 1.7f);
                 m_visible = std::max(1, static_cast<int>((r.y + r.height - top) / high));
                 const int count = static_cast<int>(list.size());
                 m_rowFirst = static_cast<int>(std::lround(std::clamp(m_first, 0.0f, static_cast<float>(std::max(0, count - m_visible)))));
@@ -1723,7 +1801,7 @@ namespace setup_screen
             {
                 static const char *const names[] = {"English", "Français", "Español", "Deutsch", "Italiano"};
                 const Rectangle r = drawPanel(t("THE MANUAL'S LANGUAGE"), 0.62f);
-                const float high = std::min(m_rowHeight, (r.height - m_u * 0.02f) / 5.0f);
+                const float high = std::min(m_lineHeight, (r.height - m_u * 0.02f) / 5.0f);
                 m_rowAreas.clear();
                 for (int i = 0; i < 5; ++i)
                 {
@@ -1738,7 +1816,7 @@ namespace setup_screen
 
             void drawWorking()
             {
-                const Rectangle r = drawPanel(m_what == What::Game ? t("INSTALLING THE GAME") : m_what == What::Film ? t("ADDING THE MAKING OF") : t("ADDING THE MANUAL"), 0.46f);
+                const Rectangle r = drawPanel(m_what == What::Remove ? t("UNINSTALL THE GAME") : m_what == What::Game ? t("INSTALLING THE GAME") : m_what == What::Film ? t("ADDING THE MAKING OF") : t("ADDING THE MANUAL"), 0.46f);
                 const setup_disc::Progress &p = m_work.progress();
                 const double done = static_cast<double>(p.done.load()), total = static_cast<double>(p.total.load());
                 const float share = total > 0.0 ? static_cast<float>(std::clamp(done / total, 0.0, 1.0)) : 0.0f;
@@ -1778,7 +1856,7 @@ namespace setup_screen
                 if (const std::string file = p.file(); !file.empty() && !m_work.stopped())
                     write(fitting(file, m_small, r.width), r.x, y + high + m_small * 0.7f, m_small, shade(kSoft, 0.8f));
                 float ty = r.y + r.height - m_small * 2.7f;
-                for (const std::string &l : lines(m_what == What::Game ? t("The disc's files are only copied from it: nothing in it changes.") : m_what == What::Film ? t("The film is made into the game's own format: it takes some minutes.") : t("Each page is made into a picture."), m_small, r.width))
+                for (const std::string &l : lines(m_what == What::Remove ? "" : m_what == What::Game ? t("The disc's files are only copied from it: nothing in it changes.") : m_what == What::Film ? t("The film is made into the game's own format: it takes some minutes.") : t("Each page is made into a picture."), m_small, r.width))
                 {
                     write(l, r.x, ty, m_small, kSoft);
                     ty += m_small * 1.25f;
@@ -1835,19 +1913,23 @@ namespace setup_screen
                 {
                     Take,
                     Browse,
-                    Ask
+                    Ask,
+                    Remove, // (to the question, and its answers)
+                    Keep,
+                    RemoveGame,
+                    RemoveAll
                 } does;
                 std::string text;
             };
             std::vector<Way> m_ways;
             std::vector<Entry> m_shown;
-            std::string m_note;
+            std::string m_note, m_waysTitle;
             bool m_looking = false;
             std::optional<What> m_wait;
             Page m_page = Page::Main;
             What m_what = What::Game;
             setup_work::Chosen m_from;
-            bool m_there[3] = {}, m_play = false, m_good = false, m_touched = false;
+            bool m_there[3] = {}, m_play = false, m_good = false, m_touched = false, m_removeAll = false;
             int m_row = 0, m_file = 0, m_tongue = 0, m_visible = 1, m_rowFirst = 0;
             float m_first = 0.0f;
             double m_since = 0.0;
@@ -1857,7 +1939,7 @@ namespace setup_screen
             std::vector<Place> m_places;
             std::vector<Rectangle> m_rowAreas;
             Rectangle m_backArea{};
-            float m_w = 1.0f, m_h = 1.0f, m_u = 1.0f, m_text = 12.0f, m_small = 10.0f, m_rowHeight = 1.0f;
+            float m_w = 1.0f, m_h = 1.0f, m_u = 1.0f, m_text = 12.0f, m_small = 10.0f, m_rowHeight = 1.0f, m_lineHeight = 1.0f; // (the menu's rows; the lists' lines)
 #if defined(__ANDROID__)
             bool m_picking = false, m_asking = false, m_asked = false;
 #endif

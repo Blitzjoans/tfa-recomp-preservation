@@ -945,6 +945,7 @@ namespace
     }
 
     void applyVBlankPeriod(PS2Runtime *runtime); // (the frame rate, below: the console's while a movie plays)
+    void updatePalTiming(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime); // (the 50 Hz mode, below)
     void createFmvStream(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         // (a0: the movie's file name, for the HD movies: hd_movies.h)
@@ -993,6 +994,7 @@ namespace
                 std::memcpy(&chars, s + 8, sizeof(chars));
             making_of::opening(rdram, chars, movie); // (the main menu's extra film, on the demonstration film's screen)
         }
+        updatePalTiming(rdram, ctx, runtime); // (the making of has 30 pictures a second: at the 60 Hz mode's rate)
         g_createFmvStream(rdram, ctx, runtime);
         // The level previews (FMV/LEVELS/N01AMA and the others: the HQ's Drop Zones) play inside
         // the 3D scene, on a screen of the HQ, not as a movie of the window's own. They keep the
@@ -1015,7 +1017,7 @@ namespace
             g_skipIntroMovie = game_config::skipIntroMovie(hd_movies::movieKey(movie)); // (the "Intro screens" switch Off)
             g_skipExtensionMovie = g_fmvCaller == kCinemaMovieReturn && ext::skipMovie(hd_movies::movieKey(movie));
             {
-                const std::string key = hd_movies::movieKey(movie);
+                const std::string key = hd_movies::filmKey(hd_movies::movieKey(movie));
                 g_liveFmvIsFilm = key != "NATARI" && key != "NMH_LOGO" && key != "NATTRACT";
             }
             ++g_liveFmvStreams;
@@ -1036,7 +1038,7 @@ namespace
                 const std::string key = hd_movies::movieKey(movie);
                 // (TODO 341 (4)) the band and the shape it was made at (16:9; TF_MOVIE_SHAPE=ps2: the PS2's 1.66:1) - shown
                 // at the shape "Menus and movies" asks for, where the renderer in use draws it (movieFrameAspect, each frame)
-                g_movieBars = key != "NATARI";
+                g_movieBars = hd_movies::filmKey(key) != "NATARI";
                 g_movieBandRows = g_movieBars ? 360.0f : 384.0f;
                 g_movieOwnShape = hd_movies::movieShape(key);
             }
@@ -2754,11 +2756,14 @@ namespace
     constexpr uint32_t kConsoleFrameRate = 0x0063D4A8u; // the rate table's 59.94 (what boot puts there)
     constexpr uint32_t kCarPeriod = 0x34u, kCarRate = 0x38u; // a car's period for its wheels, 1 over it
     bool g_force60 = false;         // TF_60FPS=force
+    std::atomic<bool> g_palRate{false}; // TF_PAL_RATE=50, or the disc's own screen's answer
+    bool g_palTiming = false;       // the game is timed for 50 Hz now (updatePalTiming)
     uint8_t g_consoleHalfRate = 1u; // what the game set (0x32E8A0)
     uint8_t g_consoleBetwixt = 1u;  // what the game's settings had, while at the PC rate
     uint32_t g_consoleDropThreshold = 3u;
     float g_consoleSoundFrameRate = 59.94f;
     float g_unpinnedCarPeriod = 0.0f; // the cars' period in a state's level made without the pin (pinCarPeriods)
+    bool g_carsOfOtherTv = false;     // the level's cars may have been reset at the console's other rate, 30 or 25 (pinCarPeriods)
     uint64_t g_statesSeen = 0u;
     PS2Runtime::RecompiledFunction g_gameBegin = nullptr, g_gameEnd = nullptr;
 
@@ -4132,19 +4137,23 @@ namespace
 
     // A state's level made before the cars kept the period of 30: the cars reset at its rate
     // (their period that rate's) take the period of 30, as a reset now gives them. Once, at the
-    // first step after the state was loaded.
+    // first step after the state was loaded. The same for cars reset at the console's other rate: a state made at the 50 Hz
+    // mode's 25 frames a second played at any other, or one of 30 there, or F1's row changed in the middle of a level.
     void pinCarPeriods(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t manager)
     {
-        if (g_unpinnedCarPeriod == 0.0f)
+        if (g_unpinnedCarPeriod == 0.0f && !g_carsOfOtherTv)
             return;
         const float unpinned = g_unpinnedCarPeriod;
+        const bool otherTv = g_carsOfOtherTv;
         g_unpinnedCarPeriod = 0.0f;
+        g_carsOfOtherTv = false;
         const uint8_t *m = getConstMemPtr(rdram, manager);
         if (!m)
             return;
         decomp::GuestScope scope(rdram, ctx, runtime);
         const decomp::f32 period = tf::timing::ConsoleFramePeriod();
         const decomp::f32 rate = decomp::f32(1.0f) / period; // (as the reset works it out)
+        const float theOther = g_palTiming ? 1.0f / 29.97f : 1.0f / 25.0f;
         uint32_t count = 0u, vehicle = 0u, pinned = 0u;
         std::memcpy(&count, m + kCarsCount, sizeof(count));
         std::memcpy(&vehicle, m + kCarsArray, sizeof(vehicle));
@@ -4154,14 +4163,17 @@ namespace
             const uint8_t *v = getConstMemPtr(rdram, vehicle);
             uint8_t *c = v ? (std::memcpy(&car, v + kVehicleCar, sizeof(car)), getMemPtr(rdram, car)) : nullptr;
             float carPeriod = 0.0f;
-            if (!c || (std::memcpy(&carPeriod, c + kCarPeriod, sizeof(carPeriod)), carPeriod != unpinned))
+            if (!c)
+                continue;
+            std::memcpy(&carPeriod, c + kCarPeriod, sizeof(carPeriod));
+            if (!(carPeriod == unpinned && unpinned != 0.0f) && !(otherTv && std::fabs(carPeriod - theOther) < 0.0005f))
                 continue;
             std::memcpy(c + kCarPeriod, &period.v, sizeof(float));
             std::memcpy(c + kCarRate, &rate.v, sizeof(float));
             ++pinned;
         }
         if (pinned != 0u)
-            std::fprintf(stderr, "[tf] %u cars given the period of 30\n", pinned);
+            std::fprintf(stderr, "[tf] %u cars given the period of %d\n", pinned, g_palTiming ? 25 : 30);
     }
 
     // (TF_CAR_LOG=1, a test aid - TODO 154: each car's body at every call of the cars' step, stepped or not - its
@@ -4209,6 +4221,8 @@ namespace
             g_carsPhase = 0;
             g_carsHeldTime = 0.0f;
             putBodiesBack(rdram);
+            if (g_carsOfOtherTv)
+                pinCarPeriods(rdram, ctx, runtime, getRegU32(ctx, 4));
             g_carsStep(rdram, ctx, runtime);
             return;
         }
@@ -6237,6 +6251,59 @@ namespace
         return vtable == kPreGameVtable;
     }
 
+    // What memory holds - a level, the HQ or the menus - set up for the console's rate: the bytes the PC rate changes as this
+    // game sets them, a level's own copy of its period (convertLevel), two fields a frame. The rate is the TV's: 59.94 / 2, or
+    // 25 with the European console's 50 Hz timing.
+    void setConsoleRate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t dropThreshold = 3u;
+        rdram[kHalfRate] = 1u;
+        rdram[kBetwixtMode] = 1u;
+        std::memcpy(rdram + kDropThreshold, &dropThreshold, sizeof(dropThreshold));
+        float rate = 0.0f;
+        std::memcpy(&rate, rdram + kConsoleFrameRate + (g_palTiming ? 4u : 0u), sizeof(rate));
+        if (!(rate > 1.0f))
+            rate = g_palTiming ? 50.0f : 59.94f;
+        std::memcpy(rdram + kSoundFrameRate, &rate, sizeof(rate));
+        if (levelRateInMemory(rdram) != 0)
+            convertLevel(rdram, ctx, runtime, 0, 0);
+        setViewFields(rdram, 0);
+        // (TODO 221) The governor's target too, and its choice: the main loop sets targetRates[0] when it starts, so a state
+        // of the PC's kept its rate (124 a second: a frame's period 8 ms) - every frame of the 30's work (~9 ms) looked
+        // late, the governor stayed at one field a frame (wantTwoFields 0, countFromFlipA 1, as the PC rate leaves
+        // them) and the level ran 60 frames a second with the console's 1/30 s a frame: the whole game twice as fast
+        // (the jet bikes' invitation timer, measured 0.5 s apart for its 1 s).
+        const float target = rate * 0.5f;
+        std::memcpy(rdram + kGovernorTarget, &target, sizeof(target));
+        rdram[kWantTwoFields] = 1u;
+        rdram[kFramesOfTwoFields] = 1u;
+        rdram[kCountFromFlipA] = 0u;
+    }
+
+    // The European disc's 50 Hz mode as its console plays it (F1 "TV", or the answer to the disc's own 50 / 60 Hz screen):
+    // 50 fields a second, 25 frames, every rate of the game's its PAL one (rates.cpp: with it the x1.2 it moves things by a
+    // frame, and its own films, FMV\P*.PSS, at 25 pictures a second), the picture's 512 lines the mode always had. In the PS2
+    // mode at the console's rate only; the PC mode's rate is its own. Looked at every frame, so F1's row acts at once.
+    void updatePalTiming(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+#if defined(TF_GAME_PAL)
+        int32_t standard = 0;
+        std::memcpy(&standard, rdram + 0x006CDD38u, sizeof(standard));
+        const bool want = g_palRate.load(std::memory_order_relaxed) && play_mode::ps2() && g_frameRate <= 30 && g_levelRate == 0 &&
+                          standard == 1 && !making_of::playing();
+        if (want == g_palTiming || (g_liveFmvStreams != 0 && !making_of::playing())) // (a film goes on as it began)
+            return;
+        g_palTiming = want;
+        g_carsOfOtherTv = true;
+        EeScheduler::setConsoleFields50(want);
+        setConsoleRate(rdram, ctx, runtime);
+        applyVBlankPeriod(runtime);
+        std::fprintf(stderr, want ? "[tf] the European console's 50 Hz: 25 frames a second\n" : "[tf] the console's 60 Hz: 30 frames a second\n");
+#else
+        (void)rdram, (void)ctx, (void)runtime;
+#endif
+    }
+
     void adoptLoadedState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         nr::resetFrameTexturePolicy(); // also clears interframe microcode receipts/prefix and advances their epoch
@@ -6258,50 +6325,22 @@ namespace
         g_rateSettleUntil = std::chrono::steady_clock::now() + std::chrono::seconds(5); // (TODO 165)
         g_inHq = false; // (a state in the HQ goes on at the console's rate until the next HQ)
         g_hqMoments.store(false);
-        if (const int madeAt = g_frameRate <= 30 ? levelRateInMemory(rdram) : 0; madeAt > 30)
+        updatePalTiming(rdram, ctx, runtime);
+        g_carsOfOtherTv = true;
+        const int console = g_palTiming ? 25 : 30;
+        if (const int madeAt = levelRateInMemory(rdram); madeAt != 0 && (g_frameRate <= 30 ? madeAt != console : madeAt == 25))
         {
-            const uint32_t dropThreshold = 3u;
-            rdram[kHalfRate] = 1u;
-            rdram[kBetwixtMode] = 1u;
-            std::memcpy(rdram + kDropThreshold, &dropThreshold, sizeof(dropThreshold));
-            std::memcpy(rdram + kSoundFrameRate, rdram + kConsoleFrameRate, sizeof(float));
-            convertLevel(rdram, ctx, runtime, madeAt, 0);
-            setViewFields(rdram, 0);
-            // (TODO 221) The governor's target too, and its choice: the main loop sets targetRates[0] when it starts, so the
-            // state kept the PC rate's (124 a second: a frame's period 8 ms) - every frame of the 30's work (~9 ms) looked
-            // late, the governor stayed at one field a frame (wantTwoFields 0, countFromFlipA 1, as the PC rate leaves
-            // them) and the level ran 60 frames a second with the console's 1/30 s a frame: the whole game twice as fast
-            // (the jet bikes' invitation timer, measured 0.5 s apart for its 1 s). Now the console's target (59.94 / 2) and
-            // two fields a frame, as a level begun at 30 has them.
-            {
-                float console = 0.0f;
-                std::memcpy(&console, rdram + kConsoleFrameRate, sizeof(console));
-                const float target = console > 1.0f ? console * 0.5f : 29.97f;
-                std::memcpy(rdram + kGovernorTarget, &target, sizeof(target));
-                rdram[kWantTwoFields] = 1u;
-                rdram[kFramesOfTwoFields] = 1u;
-                rdram[kCountFromFlipA] = 0u;
-            }
-            std::fprintf(stderr, "[tf] the level, made at %d frames a second, set up for the console's 30\n", madeAt);
+            setConsoleRate(rdram, ctx, runtime);
+            std::fprintf(stderr, "[tf] the level, made at %d frames a second, set up for the console's %d\n", madeAt, console);
         }
-        else if (g_frameRate <= 30 && rdram[kHalfRate] == 0u && hqInMemory(rdram))
+        else if (float target = 0.0f; hqInMemory(rdram) && (std::memcpy(&target, rdram + kGovernorTarget, sizeof(target)), true) &&
+                                      (g_frameRate <= 30 ? rdram[kHalfRate] == 0u || std::fabs(target - static_cast<float>(console)) > 1.0f
+                                                         : rdram[kHalfRate] != 0u && std::fabs(target - 25.0f) < 1.0f))
         {
-            // (The PS2 mode reached from the PC's, play_mode.h) The same for a state made in the HQ at a PC rate: no level holds
-            // the rate, but the game's switches still say a field a frame, and at the console's rate the HQ ran twice as fast.
-            const uint32_t dropThreshold = 3u;
-            rdram[kHalfRate] = 1u;
-            rdram[kBetwixtMode] = 1u;
-            std::memcpy(rdram + kDropThreshold, &dropThreshold, sizeof(dropThreshold));
-            std::memcpy(rdram + kSoundFrameRate, rdram + kConsoleFrameRate, sizeof(float));
-            setViewFields(rdram, 0);
-            float console = 0.0f;
-            std::memcpy(&console, rdram + kConsoleFrameRate, sizeof(console));
-            const float target = console > 1.0f ? console * 0.5f : 29.97f;
-            std::memcpy(rdram + kGovernorTarget, &target, sizeof(target));
-            rdram[kWantTwoFields] = 1u;
-            rdram[kFramesOfTwoFields] = 1u;
-            rdram[kCountFromFlipA] = 0u;
-            std::fprintf(stderr, "[tf] the HQ, made at a PC rate, set up for the console's 30\n");
+            // (The PS2 mode reached from the PC's, play_mode.h) The same for a state made in the HQ at another rate: no level
+            // holds the rate, but the game's switches still say a field a frame, and at the console's rate the HQ ran twice as fast.
+            setConsoleRate(rdram, ctx, runtime);
+            std::fprintf(stderr, "[tf] the HQ, made at another rate, set up for the console's %d\n", console);
         }
         if (g_frameRate > 30)
         {
@@ -6521,6 +6560,7 @@ namespace
 
     void applyFrameRate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        updatePalTiming(rdram, ctx, runtime);
         if (runtime->eeScheduler().loadedStateCount() != g_statesSeen)
             adoptLoadedState(rdram, ctx, runtime); // (in case the hook was not there)
         levelAfterHq(rdram, ctx, runtime);
@@ -12671,6 +12711,9 @@ namespace tf::port
     {
         g_skippedSinceWait += cycles;
     }
+
+    bool palTiming() { return g_palTiming; }
+    void setPalRate(bool fifty) { g_palRate.store(fifty, std::memory_order_relaxed); }
 
     void frameBegins(uint8_t *rdram, PS2Runtime *runtime)
     {
