@@ -25,7 +25,8 @@ function Invoke-Native([scriptblock]$Block) {
 function Update-PathFromRegistry {
     $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
     $user = [Environment]::GetEnvironmentVariable("Path", "User")
-    $env:PATH = "$env:PATH;$machine;$user"
+    # (a quote left open in PATH, as Windows Performance Toolkit leaves one, hides every folder after it from cmd)
+    $env:PATH = "$env:PATH;$machine;$user".Replace('"', '')
 }
 
 # Git on PATH for this script and what it starts, also when the PATH it was given has no Git: a program started

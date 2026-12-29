@@ -797,8 +797,8 @@ impl Job {
             unsafe { GetLocalTime(&mut t) };
             if let Some(file) = log.lock().unwrap().as_mut() {
                 use std::io::Write;
-                let _ = writeln!(file, "{} started {:04}-{:02}-{:02} {:02}:{:02}:{:02} (setup program {})", if self.update { "update" } else { "setup" },
-                                 t.year, t.month, t.day, t.hour, t.minute, t.second, env!("CARGO_PKG_VERSION"));
+                let _ = writeln!(file, "{} started {:04}-{:02}-{:02} {:02}:{:02}:{:02} (setup program {}, {})", if self.update { "update" } else { "setup" },
+                                 t.year, t.month, t.day, t.hour, t.minute, t.second, EDITION.trim(), self.branch.as_deref().unwrap_or("first branch"));
             }
         }
         let mut path_env = std::env::var("PATH").unwrap_or_default();
@@ -908,7 +908,8 @@ impl Job {
         } else {
             let r = repo.to_string_lossy().to_string();
             self.exec("git", &clone_args(self.branch.as_deref(), &self.repo_url, &r), None, &path_env, tx, STEP_DOWNLOAD, &log)
-                .map_err(|e| format!("{e}\n\nThe repository could not be downloaded from {} (no network? the address right?).", self.repo_url))?;
+                .map_err(|e| format!("{e}\n\n{} {}", tr("The program's code could not be downloaded (is there a network connection?). From:",
+                                            "No se ha podido descargar el código del programa (¿hay conexión a internet?). Desde:"), self.repo_url))?;
         }
         let _ = tx.send(Msg::Progress(0.06));
 
@@ -948,7 +949,7 @@ impl Job {
                     path_env = fresh_path(&path_env);
                     let _ = tx.send(Msg::Detail(STEP_TOOLS, "tools installed: carrying on".into()));
                 }
-                Err(e) => return Err(format!("{e}\n\nThe full log: {}", log_path.display())),
+                Err(e) => return Err(format!("{e}\n\n{} {}", tr("The full log:", "El registro completo:"), log_path.display())),
             }
         }
         Err("the tools were installed but are still not found: restart the setup".into())
@@ -2302,6 +2303,7 @@ fn with_system_dirs(path: &str) -> String {
 #[cfg(windows)]
 fn with_system_dirs(path: &str) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let path = without_quotes(path);
     let mut out = path.trim_end_matches(';').to_string();
     for dir in [format!(r"{root}\System32"), root.clone(), format!(r"{root}\System32\Wbem"),
                 format!(r"{root}\System32\WindowsPowerShell\v1.0")] {
@@ -2325,11 +2327,19 @@ fn program(exe: &str) -> PathBuf {
     PathBuf::from(exe)
 }
 
-/// PATH as the registry has it now (programs installed meanwhile), plus what we had.
+/// A PATH without its quotes. One left open (Windows Performance Toolkit leaves `...\Windows Performance Toolkit"`) hides every
+/// folder after it from this program's own search and from cmd: "git could not be started: program not found" on a PC that
+/// has Git (2026-12-29). No folder's name can hold a quote.
+#[cfg(windows)]
+fn without_quotes(path: &str) -> String {
+    path.replace('"', "")
+}
+
 /// (Windows) PATH as the registry has it now (Machine + User) first, then this process's own entries it lacks (a
 /// folder the starting program added), each folder once; then an installed Git's folder when none of them has git.
 #[cfg(windows)]
 fn refreshed_path(registry: &str, old: &str) -> String {
+    let (registry, old) = (without_quotes(registry), without_quotes(old));
     let mut seen: Vec<String> = Vec::new();
     let mut out: Vec<&str> = Vec::new();
     for d in registry.split(';').chain(old.split(';')) {
@@ -2344,6 +2354,7 @@ fn refreshed_path(registry: &str, old: &str) -> String {
     if has(&path, "git") { path } else { with_git_dir(&path) }
 }
 
+/// PATH as the registry has it now (programs installed meanwhile), plus what we had.
 fn fresh_path(old: &str) -> String {
     let now = winapi::registry_path();
     if now.is_empty() { old.to_string() } else { format!("{now};{old}") }
@@ -3251,6 +3262,9 @@ fn main() -> eframe::Result {
             _ => {}
         }
     }
+    if start {
+        app.look_beside(); // (what is beside this program counts without the form too)
+    }
     // (TODO 451) --compact with --update (the game's own "Update now"): the update in the small window in the F1 menu's
     // look. On its own, or without an install, it changes nothing: the full window as before.
     let want_compact = all.iter().any(|a| a == "--compact");
@@ -3698,6 +3712,22 @@ mod hd_quality_tests {
         // (no git.exe in these made-up folders: an installed Git's folder may come first, so only the end is checked)
         let p = refreshed_path(r"C:\A;C:\B\", r"c:\b;C:\Old;;C:\A\");
         assert!(p == r"C:\A;C:\B\;C:\Old" || p.ends_with(r";C:\A;C:\B\;C:\Old"), "{p}");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_quote_left_open_in_path_hides_nothing() {
+        // (Command looks its program up in the child's PATH: a made-up program in a folder after the open quote is found)
+        let dir = std::env::temp_dir().join(format!("tfa_quote_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(format!(r"{root}\System32\whoami.exe"), dir.join("tfa_quote_probe.exe")).unwrap();
+        let broken = format!(r#"C:\Kits\Toolkit";{}"#, dir.display());
+        let start = |path: String| Command::new("tfa_quote_probe").env("PATH", path).output().is_ok();
+        let (registry, step) = (start(refreshed_path(&broken, "")), start(with_system_dirs(&broken)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(registry && step, "{registry} {step}");
+        assert!(!refreshed_path(&broken, r#"D:\x""#).contains('"'));
     }
 
     #[test]

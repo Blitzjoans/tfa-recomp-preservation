@@ -30,7 +30,7 @@ pub const TOOLS: [Tool; 3] = [
     Tool {
         key: "vs",
         name: "Visual Studio 2022 Build Tools (C++)",
-        why: "Microsoft's free compiler: the game is built on this PC from your disc, since no game code may be shared",
+        why: "is Microsoft's free compiler: the game is built on this PC from your disc, since no game code may be shared",
         why_es: "El compilador gratuito de Microsoft: el juego se crea en este PC con tu disco, porque su código no se puede compartir.",
         download_mb: 1900,
         disk_gb: 6.1,

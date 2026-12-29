@@ -462,7 +462,7 @@ function Invoke-HealingBuild([string[]]$Arguments, [string]$Root, [scriptblock]$
 # (git where this PC has it, also when the PATH this script was given predates Git's install: tools\setup_common.ps1's
 # Add-GitToPath, the same few lines)
 if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
-    $env:PATH = "$env:PATH;$([Environment]::GetEnvironmentVariable('Path', 'Machine'));$([Environment]::GetEnvironmentVariable('Path', 'User'))"
+    $env:PATH = "$env:PATH;$([Environment]::GetEnvironmentVariable('Path', 'Machine'));$([Environment]::GetEnvironmentVariable('Path', 'User'))".Replace('"', '')
     if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
         foreach ($base in @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Programs" }))) {
             if ($base -and (Test-Path -LiteralPath (Join-Path $base "Git\cmd\git.exe"))) { $env:PATH = "$(Join-Path $base 'Git\cmd');$env:PATH"; break }
