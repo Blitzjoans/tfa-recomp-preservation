@@ -141,6 +141,9 @@ namespace nr::vulkan
             VkImageAspectFlags aspect = 0;
             uint32_t w = 0, h = 0, levels = 1;
             VkDeviceSize bytes = 0;
+            // (a phone's GPU: asked to be cleared, and done by the next rendering into it - clearLater)
+            uint8_t toClear = 0;   // (1 its upper half, 2 its lower half)
+            float clearTo[4] = {}; // (the depth in the first)
         };
 
         struct Buffer
@@ -350,6 +353,7 @@ namespace nr::vulkan
             VkRect2D area{};                   // (the part of the target it is for: flush)
             bool tiled = false;                // (a phone's GPU: only the part drawn into loaded and stored)
             gfx::TargetId target = 0;          // setTarget's
+            gfx::TargetId drawnBefore = 0;     // (the last rendering's: flush)
             bool withDepth = false;
             gfx::PipelineDesc desc{};          // setPipeline's
             bool haveDesc = false;
@@ -392,6 +396,7 @@ namespace nr::vulkan
             VkQueryPool stamps = VK_NULL_HANDLE;
             uint32_t stampsUsed[kSlots] = {};
             VkQueryPool picStamps = VK_NULL_HANDLE; // (the picture's own: its start and end, two a slot - the profile's whole frame)
+            VkQueryPool passStamps = VK_NULL_HANDLE; // (a frame's passes, one frame at a time: PassTrace)
             VkQueryPool copyStamps = VK_NULL_HANDLE; // (RingPlace::Copy: the rings' copy, two a slot - added to the whole frame)
             bool copyTimed[kSlots] = {};
             bool picTimed[kSlots] = {};
@@ -625,16 +630,22 @@ namespace nr::vulkan
             ++frame::g_cntBarriers;
         }
 
-        // (TF_VK_PASS_TRACE=1, a measuring aid: the renderings of one frame every ten seconds - the target, its draws, and the line of
-        // this file that ended it. Each one loads and stores its whole target on a phone's tiled GPU.)
+        // The renderings of one frame, a measuring aid: the target, its draws, the rows its scissors reach, the line of this file that
+        // ended it, and its time on the GPU (with what came before it since the last one: barriers, copies). Each one loads and
+        // stores its whole target on a phone's tiled GPU. TF_VK_PASS_TRACE=1: a frame every ten seconds, a line each; on a phone one
+        // a minute, in one line of the log (=0: none).
         struct PassTrace
         {
             uint32_t target, w, h, draws;
             bool depth;
             int line;
+            int32_t top, bottom;
         };
+        enum class Trace { Off, Wanted, Recording, Waiting }; // (asked for, its frame recorded, its times waited for)
+        constexpr uint32_t kTracedPasses = 126u;
         std::vector<PassTrace> g_passTrace;
-        bool g_passTraceOn = false;
+        Trace g_trace = Trace::Off;
+        uint32_t g_traceSlot = 0;
 
         // Dynamic rendering ended: before anything that may not happen inside it (a barrier, a copy, a transfer clear).
         void endRendering(int line = __builtin_LINE())
@@ -643,18 +654,136 @@ namespace nr::vulkan
             {
                 vkCmdEndRendering(g.cmd[g.slot]);
                 g.rendering = false;
-                if (g_passTraceOn && !g_passTrace.empty())
+                if (g_trace == Trace::Recording && !g_passTrace.empty())
+                {
                     g_passTrace.back().line = line;
+                    if (g.passStamps && g_passTrace.size() <= kTracedPasses)
+                        vkCmdWriteTimestamp(g.cmd[g.slot], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g.passStamps, static_cast<uint32_t>(g_passTrace.size()));
+                }
             }
+        }
+
+        // The traced frame's slot is done: its passes written to the log.
+        void tracePasses()
+        {
+            g_trace = Trace::Off;
+            const uint32_t n = static_cast<uint32_t>(std::min<size_t>(g_passTrace.size(), kTracedPasses));
+            std::vector<uint64_t> t(n + 1u);
+            const bool timed = g.passStamps && n && vkGetQueryPoolResults(g.device, g.passStamps, 0, n + 1u, t.size() * sizeof(uint64_t), t.data(), sizeof(uint64_t),
+                                                                          VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+            const uint64_t mask = g.timestampBits >= 64u ? ~0ull : (1ull << g.timestampBits) - 1ull;
+            const auto msOf = [&](uint32_t i) {
+                return timed && i < n ? static_cast<double>(((t[i + 1u] & mask) - (t[i] & mask)) & mask) * static_cast<double>(g.props.limits.timestampPeriod) / 1.0e6 : 0.0;
+            };
+            if (static const bool each = envIs("TF_VK_PASS_TRACE", "1"); each)
+            {
+                for (uint32_t i = 0; i < g_passTrace.size(); ++i)
+                {
+                    const PassTrace &p = g_passTrace[i];
+                    std::fprintf(stderr, "[pass] target %u %ux%u%s: %u draws, ended at line %d, rows %d-%d, %.3f ms\n", p.target, p.w, p.h, p.depth ? " with depth" : "",
+                                 p.draws, p.line, p.top, p.bottom, msOf(i));
+                }
+                std::fprintf(stderr, "[pass] ---- %zu\n", g_passTrace.size());
+            }
+            else if (timed)
+            {
+                // (small ones after one another counted together: the glow's are a dozen and a half)
+                std::string text;
+                char one[96];
+                for (uint32_t i = 0; i < n;)
+                {
+                    const PassTrace &p = g_passTrace[i];
+                    double ms = msOf(i);
+                    uint32_t draws = p.draws, many = 1u;
+                    const auto small = [](const PassTrace &q) { return q.w <= 256u && q.h <= 256u; };
+                    for (++i; small(p) && i < n && small(g_passTrace[i]); ++i, ++many)
+                        ms += msOf(i), draws += g_passTrace[i].draws;
+                    if (many > 1u)
+                        std::snprintf(one, sizeof(one), "%s%u small (%u) %.2f", text.empty() ? "" : ", ", many, draws, ms);
+                    else
+                        std::snprintf(one, sizeof(one), "%s%ux%u (%u) %.2f", text.empty() ? "" : ", ", p.w, p.h, draws, ms);
+                    text += one;
+                }
+                std::fprintf(stderr, "[gpu] a frame's %u passes, their size (draws) and ms: %s\n", n, text.c_str());
+            }
+            g_passTrace.clear();
+        }
+
+        // Written again with its layout as it was left - by another pass of this frame, or by the frame before: no transition orders
+        // the two, and only the order inside one rendering is given. Without a dependency a tiled GPU (a phone's) may load what the
+        // pass before has not written yet: parts of the picture missing now and then.
+        void orderPasses()
+        {
+            constexpr VkPipelineStageFlags kDepth = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            VkMemoryBarrier again{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            again.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            again.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(g.cmd[g.slot], VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | kDepth, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | kDepth,
+                                 0, 1, &again, 0, nullptr, 0, nullptr);
+            ++frame::g_cntBarriers;
+        }
+
+        VkClearValue clearValueOf(const Image &im)
+        {
+            VkClearValue v{};
+            if (im.aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
+                v.depthStencil = {im.clearTo[0], 0u};
+            else
+                std::memcpy(v.color.float32, im.clearTo, sizeof(im.clearTo));
+            return v;
+        }
+
+        // An image's clear put off and now needed as pixels (it is read, copied, or drawn into over more than the part cleared): done
+        // by a rendering of its own.
+        void clearNow(Image &im, int line = __builtin_LINE())
+        {
+            if (!im.toClear || !im.image || !g.recording)
+                return;
+            endRendering(line);
+            const bool depth = (im.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
+            orderPasses();
+            VkRenderingAttachmentInfo at{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            at.imageView = im.view;
+            at.imageLayout = im.layout; // (its attachment one: clearLater)
+            at.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            at.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            at.clearValue = clearValueOf(im);
+            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ri.renderArea = {{0, im.toClear == 2u ? static_cast<int32_t>(im.h / 2u) : 0}, {im.w, im.toClear == 3u ? im.h : im.h / 2u}};
+            ri.layerCount = 1u;
+            ri.colorAttachmentCount = depth ? 0u : 1u;
+            ri.pColorAttachments = depth ? nullptr : &at;
+            ri.pDepthAttachment = depth ? &at : nullptr;
+            vkCmdBeginRendering(g.cmd[g.slot], &ri);
+            vkCmdEndRendering(g.cmd[g.slot]);
+            im.toClear = 0u;
+            ++frame::g_cntPasses;
         }
 
         void moveTo(Image &im, VkImageLayout to, int line = __builtin_LINE())
         {
             if (!im.image || im.layout == to || !g.recording)
                 return;
+            clearNow(im, line);
             endRendering(line);
             transition(g.cmd[g.slot], im.image, im.aspect, im.layout, to);
             im.layout = to;
+        }
+
+        // A clear on a tiled GPU. Done at once it writes the whole image, and the first rendering reads it all back into the chip's own
+        // memory: every target's depth, every frame. So it is left for that rendering to start with (its load operation), which costs
+        // nothing, and a target not drawn into this frame is not touched at all. False: not this kind of GPU, or the target is being
+        // drawn into (TF_VK_CLEARS=now: never).
+        bool clearLater(Image &im, const float to[4])
+        {
+            static const bool now = envIs("TF_VK_CLEARS", "now");
+            if (!g.tiled || now)
+                return false;
+            moveTo(im, (im.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            im.toClear = 3u;
+            std::memcpy(im.clearTo, to, sizeof(im.clearTo));
+            return true;
         }
 
         bool makeImage(Image &im, uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, uint32_t levels = 1u)
@@ -799,6 +928,7 @@ namespace nr::vulkan
             if (!im.image || !g.recording)
                 return;
             endRendering();
+            im.toClear = 0u;
             moveTo(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             const VkImageSubresourceRange range{im.aspect, 0u, 1u, 0u, 1u};
             if (im.aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
@@ -2133,6 +2263,9 @@ namespace nr::vulkan
                     g.picStamps = VK_NULL_HANDLE;
                 if (!ok(vkCreateQueryPool(g.device, &qp, nullptr, &g.copyStamps), "vkCreateQueryPool"))
                     g.copyStamps = VK_NULL_HANDLE;
+                qp.queryCount = kTracedPasses + 1u;
+                if (!ok(vkCreateQueryPool(g.device, &qp, nullptr, &g.passStamps), "vkCreateQueryPool"))
+                    g.passStamps = VK_NULL_HANDLE;
             }
             // ---- the rings (one buffer: constants, instances, vertices - two slots each - and the pictures' b1, then room
             // for b0's whole range at the end), the slots' upload buffers, the white texture ----
@@ -2371,6 +2504,8 @@ namespace nr::vulkan
                         }
                     }
                 }
+                if (g_trace == Trace::Waiting && g_traceSlot == s)
+                    tracePasses();
                 if (g.frameDone)
                     g.frameDone(s);
                 publish(s);
@@ -2991,6 +3126,17 @@ namespace nr::vulkan
                     vkCmdResetQueryPool(g.cmd[s], g.picStamps, s * 2u, 2u);
                     vkCmdWriteTimestamp(g.cmd[s], VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g.picStamps, s * 2u);
                 }
+                if (g_trace == Trace::Wanted)
+                {
+                    g_trace = Trace::Recording;
+                    g_traceSlot = s;
+                    g_passTrace.clear();
+                    if (g.passStamps)
+                    {
+                        vkCmdResetQueryPool(g.cmd[s], g.passStamps, 0, kTracedPasses + 1u);
+                        vkCmdWriteTimestamp(g.cmd[s], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g.passStamps, 0);
+                    }
+                }
                 for (uint64_t &at : g.ringAt)
                     at = 0;
                 // (the recording's state forgotten: nothing bound in a new list)
@@ -3088,6 +3234,8 @@ namespace nr::vulkan
                 if (!g.recording)
                     return false;
                 endRendering();
+                if (g_trace == Trace::Recording)
+                    g_trace = Trace::Waiting;
                 const uint32_t s = g.slot;
                 VkCommandBuffer c = g.cmd[s];
                 // (The picture's end time stamp here, its drawing done - before its hand-over: the shot's and TF_VK_ALONE's
@@ -3328,19 +3476,6 @@ namespace nr::vulkan
                     releaseReadback(shotRead);
                 }
                 savePipelineCache(); // (when new pipelines have settled)
-                if (g_passTraceOn)
-                {
-                    static bool begun = false; // (from the next frame's start to its end)
-                    if (begun)
-                    {
-                        for (const PassTrace &p : g_passTrace)
-                            std::fprintf(stderr, "[pass] target %u %ux%u%s: %u draws, ended at line %d\n", p.target, p.w, p.h, p.depth ? " with depth" : "", p.draws, p.line);
-                        std::fprintf(stderr, "[pass] ---- %zu\n", g_passTrace.size());
-                        g_passTraceOn = false;
-                    }
-                    begun = !begun;
-                    g_passTrace.clear();
-                }
                 const double seconds = std::chrono::duration<double>(Clock::now() - g.since).count();
                 if (seconds >= 10.0)
                 {
@@ -3363,8 +3498,10 @@ namespace nr::vulkan
                                  static_cast<double>(frame::g_cntPasses - passes) / n,
                                  static_cast<double>(frame::g_cntPassPixels - pixels) / n / 1.0e6, static_cast<double>(frame::g_cntCopies - copies) / n,
                                  g.texturesLive, static_cast<unsigned long long>(videoMemory(false) >> 20), static_cast<unsigned long long>(videoMemory(true) >> 20));
-                    if (static const bool trace = envIs("TF_VK_PASS_TRACE", "1"); trace)
-                        g_passTraceOn = true;
+                    static const bool each = envIs("TF_VK_PASS_TRACE", "1"), never = envIs("TF_VK_PASS_TRACE", "0");
+                    static uint32_t lines = 0;
+                    if (g_trace == Trace::Off && (each || (g.tiled && !never && ++lines % 6u == 3u)))
+                        g_trace = Trace::Wanted;
                     frames = g.frameIndex, passes = frame::g_cntPasses, pixels = frame::g_cntPassPixels, copies = frame::g_cntCopies;
                     g.presented = g.notPresented = g.noWindowPicture = 0;
                     g.since = Clock::now();
@@ -3520,6 +3657,8 @@ namespace nr::vulkan
                     return;
                 }
                 endRendering();
+                if (clearLater(im, rgba))
+                    return;
                 moveTo(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
                 const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
                 vkCmdClearColorImage(g.cmd[g.slot], im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &range);
@@ -3543,6 +3682,8 @@ namespace nr::vulkan
                     return;
                 }
                 endRendering();
+                if (const float to[4] = {value, 0.0f, 0.0f, 0.0f}; clearLater(im, to))
+                    return;
                 moveTo(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
                 const VkClearDepthStencilValue v{value, 0u};
                 const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 1u};
@@ -3581,7 +3722,7 @@ namespace nr::vulkan
 
             // TEST's DATE: the target's colour as it is now, copied for the draw to read (a target cannot be read while drawn
             // into) - one copy a target, as D3D12's destCopyOf; the target left in the layout it was in.
-            gfx::TextureId snapshot(gfx::TargetId id) override
+            gfx::TextureId snapshot(gfx::TargetId id, uint32_t rows) override
             {
                 Target *t = targetOf(id);
                 if (!t || !g.recording)
@@ -3602,7 +3743,7 @@ namespace nr::vulkan
                 VkImageCopy region{};
                 region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
                 region.dstSubresource = region.srcSubresource;
-                region.extent = {c.w, c.h, 1u};
+                region.extent = {c.w, rows ? std::min(rows, c.h) : c.h, 1u};
                 vkCmdCopyImage(g.cmd[g.slot], c.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t->snap.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
                 ++frame::g_cntCopies;
                 moveTo(t->snap, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -4171,6 +4312,13 @@ namespace nr::vulkan
                 }
                 if (!g.rendering)
                 {
+                    // (The target drawn into before this one is there to be read: made readable now, between two passes. Done where the
+                    // first draw reads it, that change ended the pass the draw was in, and a phone's GPU stored and loaded the whole
+                    // scene again for each of the shadow's and the reflection's textures.)
+                    if (g.tiled && g.drawnBefore && g.drawnBefore != g.target)
+                        if (Target *p = targetOf(g.drawnBefore); p && !p->picture && p->colour.layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && !p->colour.toClear)
+                            moveTo(p->colour, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    g.drawnBefore = g.target;
                     g.area = {{0, 0}, {col.w, col.h}};
                     if (!wide)
                     {
@@ -4180,28 +4328,32 @@ namespace nr::vulkan
                         else if (scissorIn(lower))
                             g.area = lower;
                     }
-                    // Drawn into again with its layout as it was left - by another pass of this frame, or by the frame before: no
-                    // transition orders the two, and only the order inside one rendering is given. Without a dependency a tiled
-                    // GPU (a phone's) may load what the pass before has not written yet: parts of the picture missing now and then.
-                    if (col.layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || (dep && dep->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL))
+                    // (A clear put off, clearLater: this rendering starts with it where it is for all of the part drawn into.)
+                    const uint8_t halves = g.area.extent.height == col.h ? 3u : g.area.offset.y == 0 ? 1u : 2u;
+                    const auto startsClear = [&](Image &im)
                     {
-                        constexpr VkPipelineStageFlags kDepth = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-                        VkMemoryBarrier again{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-                        again.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-                        again.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-                                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-                        vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | kDepth, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | kDepth,
-                                             0, 1, &again, 0, nullptr, 0, nullptr);
-                        ++frame::g_cntBarriers;
-                    }
+                        if ((im.toClear & halves) != halves)
+                        {
+                            if ((im.toClear & halves) != 0u)
+                                clearNow(im);
+                            return false;
+                        }
+                        im.toClear &= static_cast<uint8_t>(~halves);
+                        return true;
+                    };
+                    const VkClearValue colTo = clearValueOf(col), depTo = dep ? clearValueOf(*dep) : VkClearValue{};
+                    const bool colClear = startsClear(col), depClear = dep && startsClear(*dep);
+                    if (col.layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || (dep && dep->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL))
+                        orderPasses();
                     moveTo(col, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                     if (dep && dep->layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
                         moveTo(*dep, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
                     VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
                     ca.imageView = col.view;
                     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                    ca.loadOp = colClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
                     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                    ca.clearValue = colTo;
                     VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
                     if (dep)
                     {
@@ -4209,7 +4361,8 @@ namespace nr::vulkan
                         const bool readOnly = dep->layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
                         da.imageView = dep->view;
                         da.imageLayout = dep->layout;
-                        da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                        da.loadOp = depClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                        da.clearValue = depTo;
                         da.storeOp = readOnly ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE;
                     }
                     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -4221,12 +4374,17 @@ namespace nr::vulkan
                     vkCmdBeginRendering(c, &ri);
                     g.rendering = true;
                     ++frame::g_cntPasses;
-                    if (g_passTraceOn)
-                        g_passTrace.push_back({g.target, col.w, g.area.extent.height, 0u, dep != nullptr, 0});
+                    if (g_trace == Trace::Recording)
+                        g_passTrace.push_back({g.target, col.w, g.area.extent.height, 0u, dep != nullptr, 0, 0x7FFFFFFF, 0});
                     frame::g_cntPassPixels += static_cast<uint64_t>(col.w) * g.area.extent.height * (dep ? 2u : 1u);
                 }
-                if (g_passTraceOn && !g_passTrace.empty())
-                    ++g_passTrace.back().draws;
+                if (g_trace == Trace::Recording && !g_passTrace.empty())
+                {
+                    PassTrace &p = g_passTrace.back();
+                    ++p.draws;
+                    p.top = std::min(p.top, g.boundScissor.offset.y);
+                    p.bottom = std::max(p.bottom, g.boundScissor.offset.y + static_cast<int32_t>(g.boundScissor.extent.height));
+                }
                 if (pipeline != g.boundPipeline)
                 {
                     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);

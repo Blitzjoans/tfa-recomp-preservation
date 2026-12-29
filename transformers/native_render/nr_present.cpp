@@ -910,12 +910,14 @@ void main()
                 if (drawn)
                     return true;
             }
-            if (!frame::fsrOn() || !frame::enlarges(srcW, srcH, dstW, dstH) || (!byBackend && !ready()))
+            // (the pixels there are to draw: a phone's window has fewer than its size says, nr_frame.h's windowShare)
+            const float share = frame::windowShare(), toW = dstW * share, toH = dstH * share;
+            if (!frame::fsrOn() || !frame::enlarges(srcW, srcH, toW, toH) || (!byBackend && !ready()))
                 return false;
             int ow = 0, oh = 0;
-            if (!frame::upscaleOutput(srcW, srcH, dstW, dstH, ow, oh))
+            if (!frame::upscaleOutput(srcW, srcH, toW, toH, ow, oh))
                 return false;
-            const bool held = ow != static_cast<int>(std::lround(dstW)) || oh != static_cast<int>(std::lround(dstH));
+            const bool held = ow != static_cast<int>(std::lround(toW)) || oh != static_cast<int>(std::lround(toH));
             // (RCAS's sharpness in stops, 0 = the most: AMD's default 0.2; TF_NATIVE_FSR_SHARPNESS=<stops>)
             static const float sharp = std::exp2(-(std::getenv("TF_NATIVE_FSR_SHARPNESS") ? static_cast<float>(std::atof(std::getenv("TF_NATIVE_FSR_SHARPNESS"))) : 0.2f));
             if (byBackend)

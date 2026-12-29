@@ -22,14 +22,15 @@ namespace screen_rate
     {
         std::atomic<int> g_now{0};
 
-        // (Tests) TF_PHONE_HEAT_TEST=<status>,<seconds>: that heat from that second on.
+        // (Tests) TF_PHONE_HEAT_TEST=<status>,<seconds>[,<headroom>]: that heat from that second on.
         void heatTest()
         {
             static const char *test = std::getenv("TF_PHONE_HEAT_TEST");
             static const auto start = std::chrono::steady_clock::now();
             int status = 0, after = 0;
-            if (test && std::sscanf(test, "%d,%d", &status, &after) == 2 && std::chrono::steady_clock::now() - start > std::chrono::seconds(after))
-                phone::setHeat(status);
+            float room = 0.0f;
+            if (test && std::sscanf(test, "%d,%d,%f", &status, &after, &room) >= 2 && std::chrono::steady_clock::now() - start > std::chrono::seconds(after))
+                phone::setHeat(status), phone::setHeadroom(room);
         }
 
         int look()
@@ -44,9 +45,11 @@ namespace screen_rate
                 return given == 2 && std::chrono::steady_clock::now() - start > std::chrono::seconds(10) ? b : a;
             }
 #if defined(__ANDROID__)
-            // (the refresh, and above it Android's word for how hot the phone is)
+            // (the refresh, and above it Android's word for how hot the phone is, how near it is to slowing down and whether it saves battery)
             const int both = androidScreenRate(tfFrameCapWanted());
-            phone::setHeat(both >> 16);
+            phone::setHeat((both >> 16) & 0xF);
+            phone::setHeadroom(static_cast<float>((both >> 20) & 0xFF) / 100.0f);
+            phone::setSaving(((both >> 28) & 1) != 0);
             return both & 0xFFFF;
 #else
             const int hz = GetMonitorRefreshRate(GetCurrentMonitor());

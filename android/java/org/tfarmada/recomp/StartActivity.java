@@ -362,7 +362,7 @@ public class StartActivity extends Activity {
             // (the last two: a game started again by a setting has a short one of its own; the newest first, by their names' dates)
             Arrays.sort(logs, (a, b) -> b.getName().compareTo(a.getName()));
             for (int i = 0; i < Math.min(2, logs.length); ++i) {
-                append(s, logs[i], 14_000, 30_000);
+                append(s, logs[i], i == 0 ? 14_000 : 8_000, i == 0 ? 24_000 : 12_000);
             }
         }
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Transformers Armada (log)")
@@ -383,7 +383,20 @@ public class StartActivity extends Activity {
             s.append(new String(b, StandardCharsets.UTF_8));
             long from = Math.max(b.length, length - last);
             if (last > 0 && from < length) {
-                s.append(from > b.length ? "\n[...]\n" : "");
+                if (from > b.length) {
+                    // (of what is left out, the lines that tell how the game went as it was played, no more than the newest of them)
+                    byte[] middle = new byte[(int) Math.min(from - b.length, 4_000_000)];
+                    in.seek(from - middle.length);
+                    in.readFully(middle);
+                    StringBuilder kept = new StringBuilder();
+                    for (String line : new String(middle, StandardCharsets.UTF_8).split("\n")) {
+                        if (line.startsWith("[phone]") || line.startsWith("[dynscale]") || line.startsWith("[screen]") || line.startsWith("[gpu]")
+                            || line.startsWith("[vulkan window] swapchain")) {
+                            kept.append(line).append('\n');
+                        }
+                    }
+                    s.append("\n[...]\n").append(kept.substring(Math.max(0, kept.length() - 30_000))).append("[...]\n");
+                }
                 in.seek(from);
                 b = new byte[(int) (length - from)];
                 in.readFully(b);

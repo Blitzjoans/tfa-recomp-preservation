@@ -25,6 +25,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iterator>
+#include <map>
+#include <string>
 #include <vector>
 
 #if defined(__linux__)
@@ -39,6 +44,8 @@ namespace dynamic_scale
     {
         using Clock = std::chrono::steady_clock;
         constexpr int kLowEndLevels[] = {67, 63, 58, 54, 50}, kDeckLevels[] = {100, 90, 80, 72, 67, 60, 54, 50};
+        // The PS2 mode's: percents of the console's own size (frame::ps2Size: 512 x 448), not of the window's - from that size down.
+        constexpr int kPs2Levels[] = {100, 88, 75, 63, 50};
         constexpr int kMostLevels = static_cast<int>(sizeof(kDeckLevels) / sizeof(kDeckLevels[0]));
         const int *kLevels = kLowEndLevels;
         int kLevelCount = static_cast<int>(sizeof(kLowEndLevels) / sizeof(kLowEndLevels[0]));
@@ -55,6 +62,16 @@ namespace dynamic_scale
         constexpr double kCrtShare = 0.92;
         double budgetOf(double milliseconds) { return milliseconds * (nr::crt::on() ? kCrtShare : 1.0); }
 
+        int drawnAt() { return play_mode::ps2() ? nr::frame::ps2Size() : nr::frame::renderScale(); }
+        void drawAt(int level, bool belowStart)
+        {
+            if (play_mode::ps2())
+                nr::frame::setPs2SizeAuto(level);
+            else
+                nr::frame::setRenderScaleAuto(level, belowStart);
+        }
+        const char *ofWhat() { return play_mode::ps2() ? " of the PS2's own size" : ""; }
+
         int g_level = -1; // (kLevels' index; -1 before the first tick)
         int g_overSeconds = 0, g_upSeconds = 0;
         unsigned g_frames = 0;
@@ -65,28 +82,32 @@ namespace dynamic_scale
         // A level's pixels, as a share of the window's: its lines, and its width no more than the Horizontal resolution's.
         double pixels(int level)
         {
-            const double down = kLevels[level] / 100.0, across = std::min(kLevels[level], nr::frame::horizontalScale()) / 100.0;
+            const double down = kLevels[level] / 100.0, across = play_mode::ps2() ? down : std::min(kLevels[level], nr::frame::horizontalScale()) / 100.0;
             return down * across;
         }
 
         void change(int next, double gpu, double budget, const char *why)
         {
-            std::fprintf(stderr, "[dynscale] render scale %d%% -> %d%% (%s: the GPU %.2f ms a frame at the 90th percentile, budget %.2f ms)\n",
-                         kLevels[g_level], kLevels[next], why, gpu, budget);
+            std::fprintf(stderr, "[dynscale] render scale %d%% -> %d%%%s (%s: the GPU %.2f ms a frame at the 90th percentile, budget %.2f ms)\n",
+                         kLevels[g_level], kLevels[next], ofWhat(), why, gpu, budget);
             g_level = next;
             g_overSeconds = g_upSeconds = 0;
-            nr::frame::setRenderScaleAuto(kLevels[g_level], g_level > 0); // (below the start: the 480-line floor waived)
+            drawAt(kLevels[g_level], g_level > 0); // (below the start: the 480-line floor waived)
         }
 
         // ---- a phone (phone.h) ----
         // Its screens have 2.7 to 5.5 million pixels, and what a frame costs goes with those drawn (measured on a chip like
-        // the Deck's at the Razr Fold's inner screen: 29 ms at 67% of it, 22 at 50%, 11 at 33%): the levels are chosen by
+        // the Deck's at a foldable's inner screen of 2484x2232: 29 ms at 67% of it, 22 at 50%, 11 at 33%): the levels are chosen by
         // the picture's pixels, not by the screen's - about a million at the start (the Deck's screen has as many; the PS2
         // drew 0.23), and at the least the PS2's own 448 lines, for a phone slowed down by its heat. Judged against the limit in effect: over it, the size goes down at a limit
         // of 60, and a limit that follows a faster screen goes back to 60 first (phone::hold) - the same picture at half the
         // work, and not a softer one at all of it.
         constexpr int kPhoneLevels[] = {100, 90, 80, 72, 67, 60, 54, 48, 43, 38, 34, 30, 27, 25};
         constexpr double kPhoneMost = 1.05e6, kPhoneLeast = 0.36e6, kPhoneLeastLines = 448.0;
+        // (a phone getting warm, phone::warm: down to this one, while the graphics chip works for over half of the time. The sizes
+        // under it are for one that is hot or cannot keep up: they show)
+        constexpr double kPhoneWarm = 0.60e6;
+        constexpr int kPs2Warm = 75;
         std::vector<int> g_phoneLevels;
         int g_phoneAt = -1, g_phoneWidth = 0, g_phoneHeight = 0, g_phoneAcross = 0;
         float g_phoneShape = 0.0f;
@@ -98,6 +119,11 @@ namespace dynamic_scale
 
         double phonePixels(int percent)
         {
+            if (play_mode::ps2())
+            {
+                const nr::frame::Size s = nr::frame::ps2SizeOf(g_phoneShape, nr::crt::consoleLines(), percent);
+                return static_cast<double>(s.width) * s.height;
+            }
             const double down = percent / 100.0, across = std::min(percent, nr::frame::horizontalScale()) / 100.0;
             // (the picture's part of the screen: a 16:9 one leaves bars above and below on a foldable's square inner screen)
             const double lines = std::min(static_cast<double>(g_phoneHeight), g_phoneWidth / std::max(0.5, static_cast<double>(g_phoneShape)));
@@ -108,6 +134,11 @@ namespace dynamic_scale
         void makeLevels()
         {
             g_phoneLevels.clear();
+            if (play_mode::ps2())
+            {
+                g_phoneLevels.assign(std::begin(kPs2Levels), std::end(kPs2Levels));
+                return;
+            }
             for (const int level : kPhoneLevels)
                 if (phonePixels(level) <= kPhoneMost && (g_phoneLevels.empty() || (phonePixels(level) >= kPhoneLeast && phoneLines(level) >= kPhoneLeastLines)))
                     g_phoneLevels.push_back(level);
@@ -117,11 +148,11 @@ namespace dynamic_scale
 
         void phoneStep(int to, double gpu, double budget, const char *why)
         {
-            std::fprintf(stderr, "[dynscale] phone: render scale %d%% -> %d%%, %.2f million pixels (%s: the GPU %.2f ms a frame at the 90th percentile, budget %.2f ms)\n",
-                         g_phoneLevels[g_phoneAt], g_phoneLevels[to], phonePixels(g_phoneLevels[to]) / 1.0e6, why, gpu, budget);
+            std::fprintf(stderr, "[dynscale] phone: render scale %d%% -> %d%%%s, %.2f million pixels (%s: the GPU %.2f ms a frame at the 90th percentile, budget %.2f ms)\n",
+                         g_phoneLevels[g_phoneAt], g_phoneLevels[to], ofWhat(), phonePixels(g_phoneLevels[to]) / 1.0e6, why, gpu, budget);
             g_phoneAt = to;
             g_overSeconds = g_upSeconds = 0;
-            nr::frame::setRenderScaleAuto(g_phoneLevels[g_phoneAt], true);
+            drawAt(g_phoneLevels[g_phoneAt], true);
         }
 
         // The memory the game holds, in MB (0: not known here): in the log, so a game that grows as it is played shows it there.
@@ -141,6 +172,61 @@ namespace dynamic_scale
 #endif
         }
 
+        // What the processor does for the game since the last time asked: how many of its cores' worth, and the busiest threads. A
+        // phone's heat is the processor's as much as the graphics chip's, and its log is all there is to tell them apart by.
+        std::string processorUse()
+        {
+#if defined(__linux__)
+            struct Thread
+            {
+                unsigned long long ticks = 0;
+                std::string name;
+            };
+            static std::map<int, unsigned long long> before;
+            static Clock::time_point last{};
+            const auto now = Clock::now();
+            std::map<int, unsigned long long> at;
+            std::vector<Thread> busy;
+            unsigned long long all = 0;
+            std::error_code none;
+            for (const auto &e : std::filesystem::directory_iterator("/proc/self/task", none))
+            {
+                const int id = std::atoi(e.path().filename().c_str());
+                std::FILE *f = std::fopen((e.path() / "stat").c_str(), "r");
+                if (!f)
+                    continue;
+                char line[512] = {};
+                const size_t got = std::fread(line, 1, sizeof(line) - 1, f);
+                std::fclose(f);
+                line[got] = 0;
+                // (its name in brackets - it can have spaces of its own -, then eleven fields before its two times)
+                const char *open = std::strchr(line, '('), *close = std::strrchr(line, ')');
+                unsigned long long user = 0, system = 0;
+                if (!open || !close || std::sscanf(close + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &user, &system) != 2)
+                    continue;
+                const unsigned long long ticks = user + system, was = before.count(id) ? before[id] : ticks;
+                at[id] = ticks;
+                all += ticks - std::min(was, ticks);
+                busy.push_back({ticks - std::min(was, ticks), std::string(open + 1, close)});
+            }
+            before.swap(at);
+            const double seconds = std::chrono::duration<double>(now - last).count();
+            const bool first = last == Clock::time_point{};
+            last = now;
+            if (first || busy.empty() || seconds < 1.0)
+                return "";
+            const double each = 1.0 / (seconds * static_cast<double>(sysconf(_SC_CLK_TCK)));
+            std::sort(busy.begin(), busy.end(), [](const Thread &a, const Thread &b) { return a.ticks > b.ticks; });
+            char text[256];
+            int n = std::snprintf(text, sizeof(text), "; the processor %.2f cores' worth (", all * each);
+            for (size_t i = 0; i < std::min<size_t>(4, busy.size()) && n > 0 && n < static_cast<int>(sizeof(text)) - 40; ++i)
+                n += std::snprintf(text + n, sizeof(text) - n, "%s%.15s %.2f", i ? ", " : "", busy[i].name.c_str(), busy[i].ticks * each);
+            return std::string(text) + ")";
+#else
+            return "";
+#endif
+        }
+
         // Every ten seconds, how it goes: what a log needs to tell a slow game from a slow graphics chip, a hot one or a full memory.
         void phoneLog(double rate, double game, double gpu, int cap)
         {
@@ -150,9 +236,9 @@ namespace dynamic_scale
             if (++seconds < 10)
                 return;
             std::fprintf(stderr, "[phone] now: the game %.0f frames a second, %.0f pictures shown (the least in 10 s: %.0f), limit %d, screen %d Hz; the GPU %.1f ms a frame and %.1f in the window, "
-                                 "the drawing's thread %.1f; scale %d%%, across %d%%; heat %d%s; memory %llu MB\n",
-                         game, rate, worst, cap, screen_rate::now(), gpu, static_cast<double>(nr::frame::g_windowGpuMs.load(std::memory_order_relaxed)), nr::drawnFrameMs(0.90, 60u), nr::frame::renderScale(), nr::frame::horizontalScale(),
-                         phone::heat(), phone::held() == phone::Held::Heat ? " (held to 60: hot)" : phone::held() == phone::Held::Work ? " (held to 60)" : "", memoryHeld());
+                                 "the drawing's thread %.1f; scale %d%%%s, across %d%%; heat %d%s; memory %llu MB%s%s%s\n",
+                         game, rate, worst, cap, screen_rate::now(), gpu, static_cast<double>(nr::frame::g_windowGpuMs.load(std::memory_order_relaxed)), nr::drawnFrameMs(0.90, 60u), drawnAt(), ofWhat(), nr::frame::horizontalScale(),
+                         phone::heat(), phone::held() == phone::Held::Heat ? " (held to 60: hot)" : phone::held() == phone::Held::Work ? " (held to 60)" : "", memoryHeld(), phone::note().empty() ? "" : "; ", phone::note().c_str(), processorUse().c_str());
             seconds = 0;
             worst = 1.0e9;
         }
@@ -215,7 +301,7 @@ namespace dynamic_scale
                 return;
             // (the start, the phone folded or opened, or Auto chosen again: the sizes for this screen)
             if (width != g_phoneWidth || height != g_phoneHeight || std::fabs(shape - g_phoneShape) > 0.02f ||
-                (automatic && (g_phoneAt < 0 || g_phoneLevels[g_phoneAt] != nr::frame::renderScale())))
+                (automatic && (g_phoneAt < 0 || g_phoneLevels[g_phoneAt] != drawnAt())))
             {
                 g_phoneWidth = width, g_phoneHeight = height, g_phoneShape = shape;
                 g_phoneLevels.clear();
@@ -227,15 +313,15 @@ namespace dynamic_scale
                 g_frames = 0;
                 if (automatic)
                 {
-                    nr::frame::setRenderScaleAuto(g_phoneLevels[0], true);
-                    std::fprintf(stderr, "[dynscale] phone: the window %dx%d drawn at %d%% (%.2f million pixels), down to %d%% when needed\n", width,
-                                 height, g_phoneLevels[0], phonePixels(g_phoneLevels[0]) / 1.0e6, g_phoneLevels.back());
+                    drawAt(g_phoneLevels[0], true);
+                    std::fprintf(stderr, "[dynscale] phone: the window %dx%d drawn at %d%%%s (%.2f million pixels), down to %d%% when needed\n", width,
+                                 height, g_phoneLevels[0], ofWhat(), phonePixels(g_phoneLevels[0]) / 1.0e6, g_phoneLevels.back());
                 }
                 return;
             }
             // (the Horizontal resolution changed: the sizes with it, from the lines drawn now - fewer pixels across are asked for to
             // draw less, not to have more lines)
-            if (const int across = nr::frame::horizontalScale(); across != g_phoneAcross)
+            if (const int across = nr::frame::horizontalScale(); across != g_phoneAcross && !play_mode::ps2())
             {
                 const int lines = g_phoneAt >= 0 ? g_phoneLevels[g_phoneAt] : 0;
                 g_phoneAcross = across;
@@ -289,7 +375,7 @@ namespace dynamic_scale
             if (gpu <= 0.0)
                 return;
             const double budget = 1000.0 / (cap <= 0 ? 60 : cap);
-            if (fast && phone::heat() == 1 && gpu > 0.6 * budget) // (getting warm at a fast screen's rate: before Android slows it)
+            if (fast && phone::warm() && gpu > 0.6 * budget) // (getting warm at a fast screen's rate: before Android slows it)
             {
                 phone::hold(phone::Held::Heat, gpu);
                 return;
@@ -330,14 +416,18 @@ namespace dynamic_scale
                 changed = now;
                 return;
             }
-            // (hot although it fits: a size less every half minute, until the phone cools down)
-            if (hot && g_phoneAt < last && now - changed > std::chrono::seconds(30))
+            // (hot although it fits: a size less every half minute, until the phone cools down. And getting warm: the same while there
+            // is that to gain, but not down to the sizes that show. Waited for until it was hot, the phone had slowed its graphics chip
+            // down by then, for good: what came after was always too late.)
+            const bool warm = phone::warm() && gpu > 0.5 * budget && g_phoneAt < last &&
+                              (play_mode::ps2() ? g_phoneLevels[g_phoneAt + 1] >= kPs2Warm : phonePixels(g_phoneLevels[g_phoneAt + 1]) >= kPhoneWarm);
+            if ((hot || warm) && g_phoneAt < last && now - changed > std::chrono::seconds(30))
             {
                 changed = now;
-                phoneStep(g_phoneAt + 1, gpu, budget, "the phone is hot");
+                phoneStep(g_phoneAt + 1, gpu, budget, hot ? "the phone is hot" : "the phone is getting warm");
                 return;
             }
-            const bool room = phone::heat() == 0 && g_phoneAt > 0 && wouldTake(g_phoneAt - 1) < 0.65 * budget && now - changed > std::chrono::seconds(60);
+            const bool room = phone::cool() && g_phoneAt > 0 && wouldTake(g_phoneAt - 1) < 0.65 * budget && now - changed > std::chrono::seconds(60);
             g_upSeconds = room ? g_upSeconds + 1 : 0;
             if (g_upSeconds >= kUpSeconds)
             {
@@ -365,20 +455,26 @@ namespace dynamic_scale
         }
         if (!nr::frame::scaleAuto())
             return;
-        if (play_mode::deck() && !g_byPixels)
+        if ((play_mode::deck() || play_mode::ps2()) && !g_byPixels)
         {
             g_byPixels = true;
-            kLevels = kDeckLevels;
-            kLevelCount = kMostLevels;
+            kLevels = play_mode::ps2() ? kPs2Levels : kDeckLevels;
+            kLevelCount = play_mode::ps2() ? static_cast<int>(sizeof(kPs2Levels) / sizeof(kPs2Levels[0])) : kMostLevels;
         }
         ++g_frames;
         const auto now = Clock::now();
-        if (g_level >= 0 && kLevels[g_level] != nr::frame::renderScale()) // (it was off, and is on again: from its start)
+        if (g_level >= 0 && kLevels[g_level] != drawnAt()) // (it was off, and is on again: from its start)
             g_level = -1, g_overSeconds = g_upSeconds = 0;
         if (g_level < 0)
         {
             // (The level nearest the scale it starts at: 67 from the low-end default)
-            const int start = nr::frame::renderScale();
+            if (play_mode::ps2() && drawnAt() == 0)
+            {
+                drawAt(kLevels[0], false);
+                const nr::frame::Size s = nr::frame::ps2SizeOf(4.0f / 3.0f, nr::crt::consoleLines(), 100);
+                std::fprintf(stderr, "[dynscale] the PS2 mode: drawn at the console's own size, %d x %d, and fewer pixels when needed\n", s.width, s.height);
+            }
+            const int start = drawnAt();
             g_level = 0;
             for (int i = 0; i < kLevelCount; ++i)
                 if (std::abs(kLevels[i] - start) < std::abs(kLevels[g_level] - start))

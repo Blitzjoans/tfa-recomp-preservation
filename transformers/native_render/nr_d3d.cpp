@@ -6512,7 +6512,7 @@ void CsWrite(uint3 id : SV_DispatchThreadID)
                     srvFor(t);
                 return asView(t.srv);
             }
-            gfx::TextureId snapshot(gfx::TargetId id) override { return asView(destCopyOf(dt(id))); }
+            gfx::TextureId snapshot(gfx::TargetId id, uint32_t) override { return asView(destCopyOf(dt(id))); }
 
             // --- textures (0: the white one, slot 0) ---
             gfx::TextureId createTexture(uint32_t width, uint32_t height, gfx::Format format, uint32_t levels) override

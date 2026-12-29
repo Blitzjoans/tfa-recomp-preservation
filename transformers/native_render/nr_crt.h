@@ -106,6 +106,7 @@ namespace nr::crt
     inline void setCurved(bool on) { g_curved.store(on ? 1 : 0, std::memory_order_relaxed); }
     // The lines the console's picture has (overrides.cpp: 512 in the European disc's 50 Hz mode).
     inline void setLines(int lines) { g_lines.store(std::clamp(lines, 224, 576), std::memory_order_relaxed); }
+    inline int consoleLines() { return g_lines.load(std::memory_order_relaxed); }
 
     // ---- the passes' constants ----
     enum Pass

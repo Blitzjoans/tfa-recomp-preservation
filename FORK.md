@@ -34,6 +34,8 @@ its own settings, and all of them share the saved games.
 - **PC** (called *Mobile* on Android): the original port's look, with the additions below.
 - **PS2:** as on the console. 30 frames a second, 4:3, the disc's own textures, letters, trees, distances, crosshair, controls and
   sound, with the port's extras off.
+- **PS2 original**, in F1 > Graphics > Render scale, draws with the console's own pixels (512x448) in any mode. In the PS2 mode the
+  automatic scale starts there and only goes down.
 - **PS2 at 50 Hz:** the disc's own 50 / 60 Hz question counts again. At 50 Hz the European game runs at 25 frames a second with its
   own films, and the game's speed stays the same.
 - **Steam Deck:** chosen by itself on a Deck. 1280x800 (16:10) on its own screen, any monitor or TV as on a PC, changed while you
@@ -46,6 +48,7 @@ its own settings, and all of them share the saved games.
 - The frame rate follows the phone's screen, with fixed limits and no limit as other choices. It goes back to 60 when the phone
   gets warm or cannot keep up.
 - The picture's size follows what the graphics chip manages, and each pass loads only the part of the picture it touches.
+- It asks less of the phone when it gets warm, before the phone slows itself down.
 - The touch controls show the PS2 pad's buttons. A connected gamepad shows its own.
 - The game is installed inside the app from your disc's image, or from a `.zip` that holds it.
 - Sound up to 200 % with a limiter, and a log you can share after a crash.

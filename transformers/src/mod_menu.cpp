@@ -2992,6 +2992,8 @@ namespace mod_menu
                 say::disabled("Render scale, Horizontal resolution and Upscaler wait meanwhile: the picture would be enlarged twice.");
             else if (temporal)
                 say::disabled("Horizontal resolution cannot be changed with FSR 3 / 4: set Upscaler to FSR 1.");
+            else if (across < 100 && nr::frame::ps2Size() > 0)
+                say::disabled("Horizontal resolution waits meanwhile: the PS2's own size has its width too.");
             else if (across < 100 && across >= scale)
                 ImGui::TextDisabled("%s", fill("Horizontal resolution ({0}%) adds nothing while Render scale is at {1}%.",
                                                {std::to_string(across), std::to_string(scale)}).c_str());

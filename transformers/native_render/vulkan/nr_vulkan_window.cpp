@@ -220,6 +220,10 @@ namespace nr::vk::window
             VkSwapchainKHR swapchain = VK_NULL_HANDLE;
             VkFormat format = VK_FORMAT_UNDEFINED;
             VkExtent2D extent{};
+            // (a phone's: the window the images are for, how much of its size they have, and how far they are turned - bufferFor)
+            VkExtent2D madeFor{};
+            int turn = 0;
+            int64_t turnLookNs = 0;
             VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
             int syncAsked = -99;
             bool stale = false, transferSrc = false;
@@ -408,8 +412,103 @@ namespace nr::vk::window
             }
         }
 
-        // The swapchain no longer the window's best: made again. Not on Android, where it only says that the compositor turns
-        // the picture (a new size is seen by the window's own, present()).
+        // ---- a phone's window ----
+        // Its inner screen has five and a half million pixels, four times what the game is drawn and enlarged with, and every one of
+        // them cost the GPU a write and Android a read, sixty times a second: work the phone pays for in heat, and after some
+        // minutes in speed. So the window's images have two thirds of a screen with that many lines, and the screen's own hardware
+        // enlarges them, for nothing. TF_WINDOW_LINES=<n>: at the most so many lines (1500; 0: the window's own size).
+        float shareOf(uint32_t width, uint32_t height)
+        {
+            if (!onPhone())
+                return 1.0f;
+            static const int most = [] {
+                const char *e = std::getenv("TF_WINDOW_LINES");
+                return e && *e ? std::atoi(e) : 1500;
+            }();
+            const float lines = static_cast<float>(std::min(width, height));
+            if (most <= 0 || lines <= static_cast<float>(most))
+                return 1.0f;
+            // (simple shares: each of its pixels falls on the screen's as its neighbours do, every second or third one)
+            constexpr float kShares[] = {4.0f / 5.0f, 3.0f / 4.0f, 2.0f / 3.0f, 3.0f / 5.0f, 1.0f / 2.0f, 2.0f / 5.0f};
+            for (const float share : kShares)
+                if (lines * share <= static_cast<float>(most))
+                    return share;
+            return 1.0f / 3.0f;
+        }
+
+        // The screen refused images of another size than the window, or turned: they are the window's own from there on, as they
+        // always were (makeSwapchain).
+        bool g_plainImages = false;
+
+        // How far the images are turned, clockwise. A phone's screen is made upright: with the phone on its side somebody has to turn
+        // every picture, and where the game does not, Android does it on the GPU, a copy of the whole screen a picture - the game's
+        // own time on the GPU, and more heat. The window is drawn from corners, so turning them costs nothing. TF_VK_TURN=0: left to
+        // Android, as before; on a PC =90, 180 or 270, a test (the window's picture comes out turned).
+        int turnFor(const VkSurfaceCapabilitiesKHR *caps)
+        {
+            static const char *asked = std::getenv("TF_VK_TURN");
+#if defined(__ANDROID__)
+            if (!caps || g_plainImages || (asked && *asked == '0') || !(caps->supportedTransforms & caps->currentTransform))
+                return 0;
+            switch (caps->currentTransform)
+            {
+            case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR: return 90;
+            case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR: return 180;
+            case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR: return 270;
+            default: return 0;
+            }
+#else
+            (void)caps;
+            const int turn = asked && !g_plainImages ? std::atoi(asked) : 0;
+            return turn == 90 || turn == 180 || turn == 270 ? turn : 0;
+#endif
+        }
+
+        VkExtent2D bufferFor(const VkExtent2D &window, int turn)
+        {
+            const float share = g_plainImages ? 1.0f : shareOf(window.width, window.height);
+            const auto part = [share](uint32_t n) { return std::max(1u, static_cast<uint32_t>(static_cast<float>(n) * share + 0.5f)); };
+            VkExtent2D b{part(window.width), part(window.height)};
+            if (turn == 90 || turn == 270)
+                std::swap(b.width, b.height);
+            nr::frame::g_windowShare.store(share, std::memory_order_relaxed);
+            return b;
+        }
+
+        // The window's drawing made to fit images that are smaller than it, or turned: a corner at x, y of the window goes to its
+        // height - y, x a quarter turn clockwise, and so on.
+        void fitDrawing(ImDrawData *d, const VkExtent2D &images, int turn)
+        {
+            if (!d || d->DisplaySize.x <= 0.0f || d->DisplaySize.y <= 0.0f)
+                return;
+            if (turn != 0)
+            {
+                const ImVec2 at = d->DisplayPos, size = d->DisplaySize;
+                const auto to = [&](float x, float y)
+                {
+                    x -= at.x, y -= at.y;
+                    return turn == 90 ? ImVec2(size.y - y, x) : turn == 180 ? ImVec2(size.x - x, size.y - y) : ImVec2(y, size.x - x);
+                };
+                for (ImDrawList *list : d->CmdLists)
+                {
+                    for (ImDrawVert &v : list->VtxBuffer)
+                        v.pos = to(v.pos.x, v.pos.y);
+                    for (ImDrawCmd &cmd : list->CmdBuffer)
+                    {
+                        const ImVec2 a = to(cmd.ClipRect.x, cmd.ClipRect.y), b = to(cmd.ClipRect.z, cmd.ClipRect.w);
+                        cmd.ClipRect = ImVec4(std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y));
+                    }
+                }
+                d->DisplayPos = ImVec2(0.0f, 0.0f);
+                if (turn != 180)
+                    d->DisplaySize = ImVec2(size.y, size.x);
+            }
+            // (a hundredth of a pixel over: ImGui cuts the product to whole pixels)
+            d->FramebufferScale = ImVec2((static_cast<float>(images.width) + 0.01f) / d->DisplaySize.x, (static_cast<float>(images.height) + 0.01f) / d->DisplaySize.y);
+        }
+
+        // The swapchain no longer the window's best: made again. Not on Android, where it says so at every present of images that
+        // are not turned as the screen is (a new size is seen by the window's own, present(); the screen turned, by lookForTurn).
         bool suboptimal(VkResult r)
         {
 #if defined(__ANDROID__)
@@ -474,9 +573,14 @@ namespace nr::vk::window
                 s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
                 return false;
             }
-            VkExtent2D extent = caps.currentExtent.width != 0xFFFFFFFFu ? caps.currentExtent : VkExtent2D{width, height};
-            if (extent.width == 0u || extent.height == 0u)
+            VkExtent2D window = caps.currentExtent.width != 0xFFFFFFFFu ? caps.currentExtent : VkExtent2D{width, height};
+#if defined(__ANDROID__)
+            window = {width, height}; // (what present() compares it with)
+#endif
+            if (window.width == 0u || window.height == 0u)
                 return false; // (minimised)
+            const int turn = turnFor(&caps);
+            const VkExtent2D extent = bufferFor(window, turn);
             if (s.format == VK_FORMAT_UNDEFINED)
             {
                 uint32_t n = 0;
@@ -509,9 +613,9 @@ namespace nr::vk::window
             ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (s.transferSrc ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
             ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 #if defined(__ANDROID__)
-            // (a phone held on its side: Android turns the picture itself - drawn turned, it would have to be the game's
-            // work - and tells so at every present, VK_SUBOPTIMAL_KHR: see suboptimal())
-            ci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
+            // (turned as the screen is: turnFor)
+            ci.preTransform = turn != 0 ? caps.currentTransform
+                              : (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
 #else
             ci.preTransform = caps.currentTransform;
 #endif
@@ -521,7 +625,9 @@ namespace nr::vk::window
             ci.clipped = VK_TRUE;
             ci.oldSwapchain = s.swapchain;
             VkSwapchainKHR made = VK_NULL_HANDLE;
-            const VkResult r = vkCreateSwapchainKHR(s.dev.device, &ci, nullptr, &made);
+            const bool fitted = turn != 0 || extent.width != window.width || extent.height != window.height;
+            static const bool refuse = std::getenv("TF_VK_REFUSE") && *std::getenv("TF_VK_REFUSE") == '1'; // (a test of what follows)
+            const VkResult r = refuse && fitted ? VK_ERROR_INITIALIZATION_FAILED : vkCreateSwapchainKHR(s.dev.device, &ci, nullptr, &made);
             if (s.swapchain)
             {
                 {
@@ -535,6 +641,12 @@ namespace nr::vk::window
             if (!ok(r, "vkCreateSwapchainKHR"))
             {
                 s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
+                if (fitted && (r == VK_ERROR_INITIALIZATION_FAILED || r == VK_ERROR_FEATURE_NOT_PRESENT || r == VK_ERROR_UNKNOWN))
+                {
+                    std::fprintf(stderr, "[vulkan window] images of %ux%u, turned %d degrees, refused: the window's own size\n", extent.width, extent.height, turn);
+                    g_plainImages = true;
+                    return makeSwapchain(width, height);
+                }
                 return false;
             }
             s.swapchain = made;
@@ -551,12 +663,36 @@ namespace nr::vk::window
                 s.renderDone.push_back(x);
             }
             s.extent = extent;
+            s.madeFor = window;
+            s.turn = turn;
             s.stale = false;
-            std::fprintf(stderr, "[vulkan window] swapchain %ux%u, %u images, %s%s\n", extent.width, extent.height, n, modeName(s.mode),
+            char what[80] = "";
+            if (fitted)
+                std::snprintf(what, sizeof(what), " for a window of %ux%u, turned %d degrees", window.width, window.height, turn);
+            std::fprintf(stderr, "[vulkan window] swapchain %ux%u%s, %u images, %s%s\n", extent.width, extent.height, what, n, modeName(s.mode),
                          s.dev.presentWait ? ", present_wait" : "");
             if (s.imguiReady)
                 ImGui_ImplVulkan_SetMinImageCount(std::max(2u, caps.minImageCount));
             return true;
+        }
+
+        // The phone turned over, from one side to the other: the window keeps its size and only the screen's turn changes. The images
+        // are still shown the right way up, but Android turns them again: made anew. Asked for now and then, and sooner when a
+        // present said that they do not suit the screen.
+        void lookForTurn(bool said)
+        {
+#if defined(__ANDROID__)
+            State &s = S();
+            const int64_t t = nowNs();
+            if (t - s.turnLookNs < (said ? 1000000000ll : 5000000000ll))
+                return;
+            s.turnLookNs = t;
+            VkSurfaceCapabilitiesKHR caps{};
+            if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.dev.phys, s.dev.surface, &caps) == VK_SUCCESS && turnFor(&caps) != s.turn)
+                s.stale = true;
+#else
+            (void)said;
+#endif
         }
 
         // ---- the window's own objects, once the device is there ---------------------------------------------------
@@ -1318,6 +1454,7 @@ namespace nr::vk::window
             VkImage target = VK_NULL_HANDLE;
             VkImageView targetView = VK_NULL_HANDLE;
             VkExtent2D extent{};
+            int turn = 0;
             bool acquired = false, waited = false;
 #if defined(__ANDROID__)
             if (!unseen && !surfaceReady())
@@ -1328,7 +1465,7 @@ namespace nr::vk::window
 #endif
             if (!unseen)
             {
-                if (s.swapchain && (s.stale || s.extent.width != static_cast<uint32_t>(pw) || s.extent.height != static_cast<uint32_t>(ph) ||
+                if (s.swapchain && (s.stale || s.madeFor.width != static_cast<uint32_t>(pw) || s.madeFor.height != static_cast<uint32_t>(ph) ||
                                     s.syncAsked != ps2_host_present::sync()))
                     makeSwapchain(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph));
                 else if (!s.swapchain)
@@ -1390,6 +1527,7 @@ namespace nr::vk::window
                         target = s.images[imageIndex];
                         targetView = s.views[imageIndex];
                         extent = s.extent;
+                        turn = s.turn;
                     }
                     else if (r == VK_ERROR_OUT_OF_DATE_KHR)
                         s.stale = true;
@@ -1407,7 +1545,9 @@ namespace nr::vk::window
             }
             else
             {
-                if (!s.keep || !ensureOffscreen(static_cast<uint32_t>(std::max(pw, 1)), static_cast<uint32_t>(std::max(ph, 1))))
+                turn = turnFor(nullptr);
+                const VkExtent2D images = bufferFor({static_cast<uint32_t>(std::max(pw, 1)), static_cast<uint32_t>(std::max(ph, 1))}, turn);
+                if (!s.keep || !ensureOffscreen(images.width, images.height))
                 {
                     ++s.notPresented;
                     return;
@@ -1444,6 +1584,8 @@ namespace nr::vk::window
             ri.layerCount = 1u;
             ri.colorAttachmentCount = 1u;
             ri.pColorAttachments = &att;
+            if (turn != 0 || nr::frame::windowShare() != 1.0f)
+                fitDrawing(static_cast<ImDrawData *>(drawData), extent, turn);
             std::unique_lock<std::mutex> q(s.queueMutex); // (ImGui's Vulkan may submit its texture changes while drawing)
             vkCmdBeginRendering(c, &ri);
             ImGui_ImplVulkan_RenderDrawData(static_cast<ImDrawData *>(drawData), c);
@@ -1564,6 +1706,8 @@ namespace nr::vk::window
                     ok(r, "vkQueuePresentKHR (window)");
                     s.surfaceLost = s.surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
                 }
+                else
+                    lookForTurn(r == VK_SUBOPTIMAL_KHR);
                 ++s.presented;
             }
         }
@@ -1657,9 +1801,37 @@ namespace nr::vk::window
                 s.keep = true;
                 std::fprintf(stderr, "[vulkan window] a shot of the window: each picture kept from now on (PS2X_SHOT_KEEP=1 from the start)\n");
             }
-            if (s.last.empty() || s.lastW != width || s.lastH != height)
+            if (s.last.empty() || width <= 0 || height <= 0)
                 return false;
-            std::memcpy(rgba, s.last.data(), s.last.size());
+            const bool sideways = s.turn == 90 || s.turn == 270;
+            if (s.lastW == width && s.lastH == height && s.turn == 0)
+            {
+                std::memcpy(rgba, s.last.data(), s.last.size());
+                return true;
+            }
+            if (!onPhone() && s.turn == 0) // (a window whose size changed meanwhile: the next picture's)
+                return false;
+            // (a phone's: its images are smaller than the window and turned as the screen is, shareOf and turnFor - told as the window)
+            if (std::abs(static_cast<int64_t>(sideways ? s.lastH : s.lastW) * height - static_cast<int64_t>(sideways ? s.lastW : s.lastH) * width) >
+                static_cast<int64_t>(2 * (width + height)) * 2)
+                return false;
+            const auto *from = reinterpret_cast<const uint8_t *>(s.last.data());
+            auto *to = static_cast<uint8_t *>(rgba);
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x, to += 4)
+                {
+                    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width), v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+                    const float px = s.turn == 90 ? 1.0f - v : s.turn == 180 ? 1.0f - u : s.turn == 270 ? v : u;
+                    const float py = s.turn == 90 ? u : s.turn == 180 ? 1.0f - v : s.turn == 270 ? 1.0f - u : v;
+                    const float fx = std::max(0.0f, px * static_cast<float>(s.lastW) - 0.5f), fy = std::max(0.0f, py * static_cast<float>(s.lastH) - 0.5f);
+                    const int x0 = std::min(static_cast<int>(fx), static_cast<int>(s.lastW) - 1), y0 = std::min(static_cast<int>(fy), static_cast<int>(s.lastH) - 1);
+                    const int x1 = std::min(x0 + 1, static_cast<int>(s.lastW) - 1), y1 = std::min(y0 + 1, static_cast<int>(s.lastH) - 1);
+                    const float ax = fx - static_cast<float>(x0), ay = fy - static_cast<float>(y0);
+                    const auto at = [&](int cx, int cy, int k) { return static_cast<float>(from[(static_cast<size_t>(cy) * s.lastW + cx) * 4u + k]); };
+                    for (int k = 0; k < 4; ++k)
+                        to[k] = static_cast<uint8_t>((at(x0, y0, k) * (1.0f - ax) + at(x1, y0, k) * ax) * (1.0f - ay) +
+                                                     (at(x0, y1, k) * (1.0f - ax) + at(x1, y1, k) * ax) * ay + 0.5f);
+                }
             return true;
         }
     }

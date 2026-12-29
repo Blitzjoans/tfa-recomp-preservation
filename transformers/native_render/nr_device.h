@@ -245,7 +245,8 @@ namespace nr::gfx
         virtual void use(TargetId t, UseFor how) = 0;           // barrier to that state (no-op if already there)
         virtual void useDepth(TargetId t, DepthUse how) = 0;
         virtual TextureId view(TargetId t, bool depth = false) = 0; // the target as a sampled texture
-        virtual TextureId snapshot(TargetId t) = 0;             // a copy of it as it is now (a target read while drawn into)
+        // A copy of it as it is now (a target read while drawn into); `rows`: only its first ones are read (0: all of them).
+        virtual TextureId snapshot(TargetId t, uint32_t rows = 0u) = 0;
 
         // --- textures ---
         virtual TextureId createTexture(uint32_t width, uint32_t height, Format f, uint32_t levels) = 0;

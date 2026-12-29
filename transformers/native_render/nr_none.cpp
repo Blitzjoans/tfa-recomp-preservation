@@ -113,7 +113,7 @@ namespace nr::gfx
             void use(TargetId, UseFor) override {}
             void useDepth(TargetId, DepthUse) override {}
             TextureId view(TargetId, bool) override { return 0; }
-            TextureId snapshot(TargetId) override { return 0; }
+            TextureId snapshot(TargetId, uint32_t) override { return 0; }
             TextureId createTexture(uint32_t, uint32_t, Format, uint32_t) override { return 0; }
             bool uploadTexture(TextureId, uint32_t, const void *, uint32_t) override { return false; }
             bool uploadTextureLater(TextureId, std::weak_ptr<const Texture>, bool) override { return false; }

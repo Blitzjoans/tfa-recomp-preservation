@@ -25,6 +25,12 @@
         android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true">
 
+        <!-- The phone's game modes: the game does its own part of them (the render scale's Auto), so Android is not to shrink
+             its window nor to hold its pictures back on its own. -->
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
+
         <!-- What the icon opens: the game at once, or the screen that takes its files out of a .zip -->
         <activity
             android:name="org.tfarmada.recomp.StartActivity"

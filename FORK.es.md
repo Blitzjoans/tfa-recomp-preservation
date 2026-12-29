@@ -34,6 +34,8 @@ guarda sus propios ajustes y todos comparten las partidas.
 - **PC** (en Android se llama *Móvil*): el aspecto del port original, con lo que se cuenta abajo.
 - **PS2:** como en la consola. 30 imágenes por segundo, 4:3, y las texturas, letras, árboles, distancias, mira, controles y sonido
   del disco, con los extras del port apagados.
+- **Original de PS2**, en F1 > Gráficos > Escala de dibujo, dibuja con los píxeles de la consola (512x448) en cualquier modo. En el
+  modo PS2 la escala automática parte de ahí y solo baja.
 - **PS2 a 50 Hz:** la pregunta de 50 / 60 Hz del disco vuelve a servir. A 50 Hz el juego europeo va a 25 imágenes por segundo con sus
   propios vídeos, y la velocidad del juego es la misma.
 - **Steam Deck:** se elige solo en una Deck. 1280x800 (16:10) en su pantalla, y cualquier monitor o tele como en un PC, aunque lo
@@ -46,6 +48,7 @@ guarda sus propios ajustes y todos comparten las partidas.
 - Las imágenes por segundo siguen a la pantalla del móvil; también hay límites fijos y sin límite. Baja a 60 si el móvil se calienta
   o no llega.
 - El tamaño del dibujo se ajusta solo a lo que da la gráfica, y cada pasada carga únicamente la parte de la imagen que toca.
+- Le pide menos al móvil cuando se templa, antes de que el móvil se frene solo.
 - Los controles táctiles enseñan los botones del mando de la PS2. Al conectar un mando, salen los suyos.
 - El juego se instala dentro de la app con la imagen de tu disco o con un `.zip` que la lleve.
 - Sonido hasta el 200 % con limitador, y un registro que se puede compartir si algo falla.

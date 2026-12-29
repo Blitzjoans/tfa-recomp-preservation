@@ -32,6 +32,7 @@
 
 #include "film_player.h"
 #include "mod_menu.h"
+#include "phone.h"
 #include "setup_screen.h"
 #include "runtime/ps2_android.h"
 #include "runtime/ps2_platform.h"
@@ -273,6 +274,21 @@ int androidScreenRate(int limit)
                     told = now;
                     std::fprintf(stderr, "[screen] %s\n", now);
                 }
+                env->ReleaseStringUTFChars(text, now);
+            }
+            env->DeleteLocalRef(text);
+        }
+    }
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+    // (and what the phone says of itself, every ten seconds: phone::note, in the log's line of how it goes)
+    if (jmethodID m = env->GetStaticMethodID(c, "phoneText", "()Ljava/lang/String;"))
+    {
+        if (auto text = static_cast<jstring>(env->CallStaticObjectMethod(c, m)); text && !env->ExceptionCheck())
+        {
+            if (const char *now = env->GetStringUTFChars(text, nullptr))
+            {
+                phone::setNote(now);
                 env->ReleaseStringUTFChars(text, now);
             }
             env->DeleteLocalRef(text);

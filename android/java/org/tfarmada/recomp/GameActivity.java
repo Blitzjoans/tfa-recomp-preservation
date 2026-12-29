@@ -1,10 +1,13 @@
 package org.tfarmada.recomp;
 
 import android.app.Activity;
+import android.app.GameManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
@@ -22,6 +25,8 @@ import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.TouchJoystick;
+
+import java.util.Locale;
 
 /** The game's activity: SDL's, with the touch controls over the picture. */
 public class GameActivity extends SDLActivity {
@@ -71,7 +76,8 @@ public class GameActivity extends SDLActivity {
     /**
      * The screen's refresh now, in Hz, after asking for what the game's frame rate limit needs (0: the most the screen can do).
      * Android holds a game at 60 unless it asks. Called from the game's thread about once a second. Above the 16th bit: how
-     * hot the phone is (PowerManager's thermal status; 2 and up: the phone slows itself down).
+     * hot the phone is (PowerManager's thermal status; 2 and up: the phone slows itself down), above the 20th how near it will be
+     * to that in ten seconds (its thermal headroom, in hundredths; 0 not known) and in the 28th whether it saves its battery.
      * The refresh is the screen's own mode's: Display.getRefreshRate() says the rate this app was given, 60, with the screen at 90.
      * And a surface's rate is a wish that Android weighs with others: the window asks for the screen's mode too.
      */
@@ -130,9 +136,42 @@ public class GameActivity extends SDLActivity {
         }
         final PowerManager power = (PowerManager) a.getSystemService(Context.POWER_SERVICE);
         final int heat = power == null ? 0 : power.getCurrentThermalStatus();
+        askPhone(a, power, time);
         sScreen = "asked for " + Math.round(ask) + " Hz; the screen's mode " + Math.round(now.getRefreshRate()) + " Hz, the app given "
             + Math.round(d.getRefreshRate()) + "; it can do" + rates;
-        return Math.round(now.getRefreshRate()) | heat << 16;
+        return Math.round(now.getRefreshRate()) | (heat & 0xF) << 16 | sHeadroom << 20 | (sSaving ? 1 << 28 : 0);
+    }
+
+    private static long sPhoneAt;
+    private static int sHeadroom;
+    private static boolean sSaving;
+    private static volatile String sPhone = "";
+
+    /** The phone's own word on its heat and its battery, every ten seconds (Android answers the headroom no more often than that). */
+    private static void askPhone(GameActivity a, PowerManager power, long time) {
+        if (power == null || sPhoneAt != 0 && time - sPhoneAt < 10_500) {
+            return;
+        }
+        sPhoneAt = time;
+        final float room = power.getThermalHeadroom(10);
+        sHeadroom = Float.isNaN(room) || room <= 0.0f ? 0 : Math.min(255, Math.round(room * 100.0f));
+        final GameManager games = a.getSystemService(GameManager.class);
+        final int mode = games == null ? GameManager.GAME_MODE_UNSUPPORTED : games.getGameMode();
+        sSaving = power.isPowerSaveMode() || mode == GameManager.GAME_MODE_BATTERY;
+        final StringBuilder s = new StringBuilder("headroom ");
+        s.append(sHeadroom == 0 ? "not told" : String.format(Locale.ROOT, "%.2f", sHeadroom / 100.0f));
+        final Intent battery = a.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery != null) {
+            s.append(String.format(Locale.ROOT, ", battery %.1f C %d%%%s", battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0f,
+                battery.getIntExtra(BatteryManager.EXTRA_LEVEL, 0), battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ? " charging" : ""));
+        }
+        s.append(power.isPowerSaveMode() ? ", battery saver" : "").append(", game mode ").append(mode);
+        sPhone = s.toString();
+    }
+
+    /** What the phone said of itself the last time it was asked, for the game's log. */
+    public static String phoneText() {
+        return sPhone;
     }
 
     /** What the screen said at the last screenRate, for the game's log. */

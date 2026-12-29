@@ -12,6 +12,7 @@
 #include "nr_lodmorph.h"
 #include "nr_lodshare.h"
 #include "nr_backend.h"
+#include "nr_crt.h"
 #include "nr_policy.h"
 #include "nr_taa.h"
 
@@ -2540,7 +2541,11 @@ namespace nr::frame
         // (TF_NATIVE_SCALE_X: at most that share of the window's width - never on top of the render scale's own, already under it)
         const float shareNow = fullLines > 0 && window > 0 ? static_cast<float>(window) / static_cast<float>(fullLines) : static_cast<float>(scale) / 100.0f;
         const float acrossOf = taa::upscalerOn() ? 1.0f : std::min(1.0f, static_cast<float>(horizontalScale()) / 100.0f / std::max(0.01f, shareNow));
-        const uint32_t height = linesWanted, width = (static_cast<uint32_t>(std::lround(linesWanted * shape * acrossOf)) + 7u) & ~7u;
+        // (or the console's own size: ps2Size)
+        const int ps2 = linesFixed > 0 ? 0 : ps2Size();
+        const Size consoles = ps2SizeOf(shape, nr::crt::consoleLines(), std::max(ps2, 1));
+        const uint32_t height = ps2 > 0 ? static_cast<uint32_t>(consoles.height) : linesWanted,
+                       width = ps2 > 0 ? static_cast<uint32_t>(consoles.width) : (static_cast<uint32_t>(std::lround(linesWanted * shape * acrossOf)) + 7u) & ~7u;
         // The GS buffers' targets at a scale to match (the 3D field is copied into the picture:
         // drawn at the picture's own resolution, not enlarged).
         // Supersampling (the setting, TF_NATIVE_SSAA; off by default): the GS buffers' targets at 1.5 times the
@@ -2583,8 +2588,9 @@ namespace nr::frame
             if (fracOn && (pictureReduced() || exactScale()) && !ssaa && !taa::upscalerOn())
             {
                 g.scaleX = std::max(0.5f, static_cast<float>(width) / 512.0f);
-                g.scaleY = std::max(0.5f, static_cast<float>(height) / 448.0f);
-                g.scaleYField = fieldResOff ? g.scaleY : std::max(g.scaleY, static_cast<float>(height) / 224.0f);
+                const float rows = ps2 > 0 ? static_cast<float>(nr::crt::consoleLines()) : 448.0f; // (the console's size: a pixel for each of its own)
+                g.scaleY = std::max(0.5f, static_cast<float>(height) / rows);
+                g.scaleYField = fieldResOff ? g.scaleY : std::max(g.scaleY, static_cast<float>(height) / (rows * 0.5f));
             }
             // (TODO 299) With FSR 3 / 4 the GS buffers at the render size's own scale, at every preset (Native AA too): the scene's
             // field exactly the preset's size - FSR's input - where the whole-number scale gave the next step up (3440 x 1440 at
@@ -3229,6 +3235,73 @@ namespace nr::frame
                     top = std::max(top, d.scissor[1]);
                 }
             }
+        // Such a buffer's rows below the field drawn are then nobody's: the copy that would show them is left out. Three of the
+        // game's fills cover both fields all the same (the picture's first one and the alpha's two), and one of them reads the
+        // target back: on a phone's tiled GPU that is the whole tall buffer loaded and stored three times and copied once more, for
+        // half of it to be thrown away. So the frame's draws into it end where the drawn field does, unless something reads
+        // those rows (TF_NATIVE_BOTHFIELDS=1: drawn, as before). Its key, and the first row of the field not drawn.
+        std::unordered_map<uint32_t, float> oneField;
+        static const bool bothFields = std::getenv("TF_NATIVE_BOTHFIELDS") && *std::getenv("TF_NATIVE_BOTHFIELDS") == '1';
+        if (!bothFields && !taa::upscalerOn())
+        {
+            const auto readKey = [](const Draw &d)
+            {
+                const uint32_t tbp = static_cast<uint32_t>(d.tex0) & 0x3FFFu;
+                return (tbp % 32u) == 0u ? (tbp / 32u) | (static_cast<uint32_t>(d.tex0 >> 14) & 0x3Fu) << 9 : ~0u;
+            };
+            // (the texture's rows an immediate draw reads, the first and the last)
+            const auto rowsRead = [](const Draw &d)
+            {
+                std::pair<float, float> r{1e9f, -1e9f};
+                for (const Vertex &v : d.mesh->vertices)
+                {
+                    const float at = (d.mesh->projective && v.size != 0.0f ? v.v / v.size : v.v) * static_cast<float>(1u << ((d.tex0 >> 30) & 0xFu));
+                    r.first = std::min(r.first, at), r.second = std::max(r.second, at);
+                }
+                return r;
+            };
+            const auto fieldLeftOut = [&](const Draw &d, uint32_t key, float firstRow) // (the same test as the copies' below)
+            {
+                const auto rows = drawnRows.find(key);
+                const auto top = fieldTop.find(key);
+                return d.scanmsk && rows != drawnRows.end() && firstRow >= 0.5f && (top == fieldTop.end() || top->second < firstRow - 0.5f);
+            };
+            const auto reads = [](const Draw &d) { return d.mesh && (d.mesh->prim & 0x10u) != 0u; };
+            for (const Draw &d : input.draws)
+                if (reads(d) && d.scanmsk && d.mesh->immediate)
+                    if (const uint32_t key = readKey(d); key != ~0u && key != targetKey(d.target))
+                        if (const float firstRow = rowsRead(d).first; fieldLeftOut(d, key, firstRow))
+                        {
+                            // (the copy reads from a little inside its field, which starts at the buffer's middle: there exactly, so
+                            // that a phone's pass over the upper half is that half and no more)
+                            const auto t = g.targets.find(key);
+                            const float middle = t != g.targets.end() ? t->second.gsH * 0.5f : 0.0f;
+                            oneField.emplace(key, firstRow > middle && firstRow < middle + 2.0f ? middle : firstRow);
+                        }
+            if (!oneField.empty())
+                for (const Draw &d : input.draws)
+                {
+                    if (!reads(d) || d.fogPalette)
+                        continue;
+                    const auto it = oneField.find(readKey(d));
+                    if (it == oneField.end())
+                        continue;
+                    const auto rows = d.mesh->immediate ? rowsRead(d) : std::pair<float, float>{0.0f, 1e9f}; // (3D: any of them)
+                    if (rows.second > it->second + 0.5f && !(d.mesh->immediate && fieldLeftOut(d, it->first, rows.first)))
+                    {
+                        static int told = 4;
+                        if (told > 0)
+                            --told, std::fprintf(stderr, "[native render] the scene's second field is read (%s, rows %g to %g): drawn as well\n",
+                                                 d.mesh->immediate ? "a 2D draw" : "a 3D draw", rows.first, rows.second);
+                        oneField.erase(it);
+                    }
+                }
+        }
+        const auto fieldEnd = [&oneField](const State::Target &t, const Draw &d) // (the target's row where the draw ends: 0, no such end)
+        {
+            const auto it = oneField.empty() ? oneField.end() : oneField.find(targetKey(d.target));
+            return it == oneField.end() ? 0 : static_cast<int32_t>(std::ceil(it->second * static_cast<float>(t.h) / t.gsH - 0.01f));
+        };
         // The 2D narrowed for a widescreen picture, as the PS2 path's front end does it (the HUD,
         // menus and text are drawn for 4:3; on the wider picture each group of them keeps its shape,
         // narrowed about the middle or - in the outer quarter, not touching the edge - about that
@@ -4629,6 +4702,8 @@ namespace nr::frame
                         r.x1 = std::min<int32_t>(r.x1, static_cast<int32_t>(std::ceil(sq->second.clipRight * sx)));
                         r.x1 = std::max(r.x1, r.x0);
                     }
+                    if (const int32_t end = fieldEnd(tg, draw); end > 0)
+                        r.y1 = std::max(std::min(r.y1, end), r.y0);
                     dev.setScissor(r);
                 }
                 static const bool copyLog = std::getenv("TF_NATIVE_COPYLOG") != nullptr;
@@ -4955,7 +5030,7 @@ namespace nr::frame
                 // side of 0x80 passes).
                 c.dest[0] = c.dest[1] = c.dest[2] = c.dest[3] = 0.0f;
                 gfx::TextureId destSlot = 0u;
-                if (((pass.test >> 14) & 1u) != 0u && !tg.main && !fog && !topSource && (destSlot = dev.snapshot(tg.id)) != 0u)
+                if (((pass.test >> 14) & 1u) != 0u && !tg.main && !fog && !topSource && (destSlot = dev.snapshot(tg.id, static_cast<uint32_t>(fieldEnd(tg, draw)))) != 0u)
                     c.dest[0] = ((pass.test >> 15) & 1u) != 0u ? 2.0f : 1.0f;
                 // Depth: TEST's ZTE / ZTST (0 never, 1 always, 2 GEQUAL, 3 GREATER), ZBUF's ZMSK.
                 const bool zte = ((pass.test >> 16) & 1u) != 0u && !(fogDebug && fog);

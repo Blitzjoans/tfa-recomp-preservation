@@ -211,10 +211,38 @@ namespace nr::frame
     // the window's lines and shown enlarged to it - for graphics cards that cannot fill the screen's pixels at the game's
     // rate. TF_NATIVE_HEIGHT, when set, still fixes the lines. Read from the environment at first use, then set live.
     inline std::atomic<int> g_renderScale{-1};
+    // (TF_NATIVE_RENDER_SCALE=ps2) The picture drawn with the pixels the console drew: 512 across by the 448 lines of the 60 Hz mode
+    // (512 lines in the 50 Hz one), whatever the window has, and enlarged to it. A picture wider than a 4:3 TV's gets more pixels
+    // across, of the same shape: it shows more of the scene, not a coarser one. Here the percent of that size, 0: not this.
+    // Under 100 only for the dynamic scale, which in the PS2 mode starts from the console's size and never goes over it.
+    inline std::atomic<int> g_ps2Size{-1};
     // (the Steam Deck mode's SteamOS upscaling: the window itself is the smaller picture, drawn whole - reduced a second time it
     // would be enlarged twice; the two settings below are kept and count again when it is off)
     inline std::atomic<bool> g_wholeWindow{false};
     inline void setWholeWindow(bool on) { g_wholeWindow.store(on, std::memory_order_relaxed); }
+    inline int ps2Size()
+    {
+        if (g_wholeWindow.load(std::memory_order_relaxed) || taa::upscalerOn()) // (FSR 3 / 4 has sizes of its own)
+            return 0;
+        int v = g_ps2Size.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            const char *e = std::getenv("TF_NATIVE_RENDER_SCALE");
+            int expected = -1;
+            g_ps2Size.compare_exchange_strong(expected, e && std::strcmp(e, "ps2") == 0 ? 100 : 0);
+            v = g_ps2Size.load(std::memory_order_relaxed);
+        }
+        return v;
+    }
+    struct Size
+    {
+        int width, height;
+    };
+    inline Size ps2SizeOf(float shape, int consoleLines, int percent) // (the width in whole eights, as every picture's)
+    {
+        const float across = shape < 1.45f ? 512.0f : 512.0f * shape / (4.0f / 3.0f);
+        return {(static_cast<int>(across * static_cast<float>(percent) / 100.0f + 0.5f) + 7) & ~7, (consoleLines * percent + 50) / 100};
+    }
     inline int renderScale()
     {
         if (g_wholeWindow.load(std::memory_order_relaxed))
@@ -226,7 +254,7 @@ namespace nr::frame
             int expected = -1;
             // ("auto", the dynamic scale's - TODO 295: read as unset, the card's own default; graphics_driver::applyLowEndDefaults
             // has already put the low-end default (67%) in its place there, and unset it on other cards)
-            g_renderScale.compare_exchange_strong(expected, e && *e && *e != 'a' ? std::clamp(std::atoi(e), 25, 100) : 100);
+            g_renderScale.compare_exchange_strong(expected, e && *e >= '0' && *e <= '9' ? std::clamp(std::atoi(e), 25, 100) : 100);
             v = g_renderScale.load(std::memory_order_relaxed);
         }
         return v;
@@ -276,14 +304,28 @@ namespace nr::frame
         if (!scaleAuto())
             return;
         g_floorWaived.store(belowFloor, std::memory_order_relaxed);
+        g_ps2Size.store(0, std::memory_order_relaxed);
         g_renderScale.store(std::clamp(percent, 25, 100), std::memory_order_relaxed);
+    }
+    inline void setPs2SizeAuto(int percent) // (the same in the PS2 mode: that percent of the console's size)
+    {
+        if (!scaleAuto())
+            return;
+        g_renderScale.store(100, std::memory_order_relaxed);
+        g_ps2Size.store(std::clamp(percent, 25, 100), std::memory_order_relaxed);
     }
     inline void setRenderScale(int percent)
     {
+        g_ps2Size.store(0, std::memory_order_relaxed);
         g_renderScale.store(std::clamp(percent, 25, 100), std::memory_order_relaxed);
         g_minLines.store(0, std::memory_order_relaxed);
         g_scaleAuto.store(0, std::memory_order_relaxed); // (the player's choice: no dynamic scale from now on)
         g_floorWaived.store(false, std::memory_order_relaxed);
+    }
+    inline void setPs2Size() // (the player's choice of it)
+    {
+        setRenderScale(100);
+        g_ps2Size.store(100, std::memory_order_relaxed);
     }
     // The dynamic scale again after a scale of the player's (F1: Render scale's Auto, the preset's reset): as it starts - 67%,
     // or what TF_DYNAMIC_SCALE_START says (the Steam Deck's 100%: graphics_driver.cpp).
@@ -299,6 +341,7 @@ namespace nr::frame
     {
         g_minLines.store(480, std::memory_order_relaxed);
         g_floorWaived.store(false, std::memory_order_relaxed);
+        g_ps2Size.store(0, std::memory_order_relaxed); // (the PS2 mode's: dynamic_scale.cpp puts its own at its next look)
         g_renderScale.store(autoScaleStart(), std::memory_order_relaxed);
         g_scaleAuto.store(1, std::memory_order_relaxed);
     }
@@ -323,7 +366,7 @@ namespace nr::frame
     }
     inline void setHorizontalScale(int percent) { g_scaleX.store(std::clamp(percent, 25, 100), std::memory_order_relaxed); }
     // The picture drawn with fewer pixels than the window's, in either direction: it is enlarged (FSR 1, the sharpening).
-    inline bool pictureReduced() { return renderScale() < 100 || (horizontalScale() < 100 && !taa::upscalerOn()); }
+    inline bool pictureReduced() { return ps2Size() > 0 || renderScale() < 100 || (horizontalScale() < 100 && !taa::upscalerOn()); }
     // (TF_EXACT_SCALE, the F1 setting "Internal buffers", live; off unless set) The GS buffers at the picture's own scale at a
     // render scale of 100% too - as they always are below it (TODO 295) - instead of the next whole number up: 1280 x 800 is
     // drawn into 1280 x 800 a field, not 1536 x 896.
@@ -485,6 +528,10 @@ namespace nr::frame
     inline uint64_t g_cntCopies = 0, g_cntScissors = 0, g_cntFactors = 0;
     // (Vulkan's window) Its own work on the GPU a picture, in ms (the enlarging, the CRT filter, the menus): measured on a phone, 0 elsewhere.
     inline std::atomic<float> g_windowGpuMs{0.0f};
+    // (Vulkan's window) How much of the window's size its images have: 1, less on a phone's large screen (nr_vulkan_window.cpp). What is
+    // drawn for the window pixel by pixel - the CRT filter, FSR 1 - is made at that size; places and sizes in the window stay its own.
+    inline std::atomic<float> g_windowShare{1.0f};
+    inline float windowShare() { return g_windowShare.load(std::memory_order_relaxed); }
     inline uint64_t g_cntPasses = 0, g_cntPassPixels = 0; // (Vulkan: the renderings begun, and the pixels each loads and stores)
     inline uint64_t g_picturesMade = 0;                 // the picture's surfaces made (again)
     inline double g_frameGpu = 0.0, g_slotWaitMs = 0.0; // the whole frame on the GPU; the render thread waiting for a frame slot

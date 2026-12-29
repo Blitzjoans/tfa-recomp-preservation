@@ -7365,14 +7365,22 @@ namespace nr
             s.order = 56;
             s.help = "Native renderer: the picture drawn with fewer pixels than the window has and enlarged to fill it - "
                      "softer, but much lighter for the graphics card. For integrated graphics that cannot keep up at the "
-                     "screen's resolution. 100%: the window's own resolution.";
-            s.choices = {{"100", "100%"}, {"85", "85%"}, {"75", "75%"}, {"67", "67%"}, {"50", "50%"}};
+                     "screen's resolution. 100%: the window's own resolution. PS2 original: as many pixels as the console drew, "
+                     "whatever the screen.";
+            s.choices = {{"100", "100%"}, {"85", "85%"}, {"75", "75%"}, {"67", "67%"}, {"50", "50%"}, {"ps2", "PS2 original (512 x 448)"}};
             // (TODO 299) With the Upscaler on FSR 3 / 4: FSR's presets, the render size the window's divided by AMD's ratios
             // (frame::renderRatio) - Native AA 1, Quality 1.5, Balanced 1.7, Performance 2, Ultra Performance 3.
             s.makeChoices = []() -> std::vector<ps2_settings::Choice> {
                 std::vector<ps2_settings::Choice> c;
+                const auto ps2Size = [](int percent)
+                {
+                    const frame::Size s = frame::ps2SizeOf(frame::g_pictureShape.load(std::memory_order_relaxed), nr::crt::consoleLines(), percent);
+                    return std::to_string(s.width) + " x " + std::to_string(s.height);
+                };
                 // (TODO 295) While the low-end default's dynamic scale runs: "Auto (now N%)" first - picking a number ends it.
-                if (frame::scaleAuto())
+                if (frame::scaleAuto() && frame::ps2Size() > 0) // (the PS2 mode's)
+                    c.push_back({"auto", "Auto (now " + ps2Size(frame::ps2Size()) + ")"});
+                else if (frame::scaleAuto())
                     c.push_back({"auto", "Auto (now " + std::to_string(frame::renderScale()) + "%)"});
                 else if (graphics_driver::lowEnd()) // (it can be chosen again)
                     c.push_back({"auto", "Auto"});
@@ -7383,7 +7391,10 @@ namespace nr
                                        {"50", "Performance (50%)"},
                                        {"33", "Ultra Performance (33%)"}});
                 else
+                {
                     c.insert(c.end(), {{"100", "100%"}, {"85", "85%"}, {"75", "75%"}, {"67", "67%"}, {"50", "50%"}});
+                    c.push_back({"ps2", "PS2 original (" + ps2Size(100) + ")"});
+                }
                 return c;
             };
             // (TODO 295) The dynamic scale shows as "auto" (never written to settings.ini: only a value the player picks is)
@@ -7391,6 +7402,8 @@ namespace nr
                 if (frame::scaleAuto())
                     return "auto";
                 const char *v = std::getenv("TF_NATIVE_RENDER_SCALE");
+                if (v && std::strcmp(v, "ps2") == 0 && taa::upscalerOn()) // (FSR 3 / 4 draws at the presets' sizes only: the whole one)
+                    return "100";
                 return v ? v : "";
             };
             if (taa::sdkPresent())
@@ -7407,7 +7420,10 @@ namespace nr
                         frame::setRenderScaleToAuto();
                     return frame::scaleAuto();
                 }
-                frame::setRenderScale(std::atoi(value.c_str()));
+                if (value == "ps2")
+                    frame::setPs2Size();
+                else
+                    frame::setRenderScale(std::atoi(value.c_str()));
                 return true;
             };
             s.available = []() {

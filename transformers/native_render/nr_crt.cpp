@@ -96,7 +96,9 @@ uniform vec4 k[16];
 
     bool draw(unsigned int texture, int width, int height, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh, int lines)
     {
-        const int ow = static_cast<int>(std::lround(dw)), oh = static_cast<int>(std::lround(dh));
+        // (in the pixels of the window's images, which on a phone are fewer than the window's: nr_frame.h)
+        const float share = frame::windowShare();
+        const int ow = static_cast<int>(std::lround(dw * share)), oh = static_cast<int>(std::lround(dh * share));
         if (!on() || !texture || width <= 8 || height <= 8 || sw < 1.0f || sh < 1.0f || ow < 64 || oh < 64) // (the 4 x 4 black of a start: as it is)
             return false;
         const float src[4] = {sx, sy, sw, sh};
@@ -104,7 +106,7 @@ uniform vec4 k[16];
             lines = static_cast<int>(std::lround(static_cast<float>(g_lines.load(std::memory_order_relaxed)) * std::min(sh / static_cast<float>(height), 1.0f)));
         lines = std::clamp(lines, 64, 576);
         // (whole pixels of the window: the mask is laid on them)
-        const Rectangle dst{std::round(dx), std::round(dy), static_cast<float>(ow), static_cast<float>(oh)};
+        const Rectangle dst{std::round(dx * share) / share, std::round(dy * share) / share, static_cast<float>(ow) / share, static_cast<float>(oh) / share};
         static const bool byBackend = backend().presentsWindow();
         if (byBackend)
         {
@@ -112,7 +114,7 @@ uniform vec4 k[16];
             if (!backend().crtWindowPicture(texture, width, height, src, ow, oh, lines, shown))
                 return false;
             const Texture2D picture{shown, ow, oh, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-            DrawTexturePro(picture, Rectangle{0.0f, 0.0f, dst.width, dst.height}, dst, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+            DrawTexturePro(picture, Rectangle{0.0f, 0.0f, static_cast<float>(ow), static_cast<float>(oh)}, dst, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
             return true;
         }
         if (!ready())

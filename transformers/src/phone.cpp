@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <string>
 
 void tfScreenRateChanged(); // (overrides.cpp: the limit that follows the screen, worked out again)
 
@@ -17,6 +19,10 @@ namespace phone
     namespace
     {
         std::atomic<int> g_heat{0};
+        std::atomic<float> g_headroom{0.0f};
+        std::atomic<bool> g_saving{false};
+        std::mutex g_noteMutex;
+        std::string g_note;
         std::atomic<Held> g_held{Held::No};
     }
 
@@ -57,6 +63,25 @@ namespace phone
             std::fprintf(stderr, "[phone] temperature: %d (0 cool, 1 warm, 2 hot, 3 and up very hot), it was %d\n", status, was);
     }
     int heat() { return g_heat.load(std::memory_order_relaxed); }
+    void setHeadroom(float share) { g_headroom.store(share, std::memory_order_relaxed); }
+    float headroom() { return g_headroom.load(std::memory_order_relaxed); }
+    void setSaving(bool on)
+    {
+        if (g_saving.exchange(on, std::memory_order_relaxed) != on)
+            std::fprintf(stderr, "[phone] battery saving %s\n", on ? "on" : "off");
+    }
+    bool warm() { return heat() >= 1 || headroom() >= 0.85f || g_saving.load(std::memory_order_relaxed); }
+    bool cool() { return heat() == 0 && headroom() < 0.75f && !g_saving.load(std::memory_order_relaxed); }
+    void setNote(const std::string &text)
+    {
+        std::lock_guard<std::mutex> lock(g_noteMutex);
+        g_note = text;
+    }
+    std::string note()
+    {
+        std::lock_guard<std::mutex> lock(g_noteMutex);
+        return g_note;
+    }
 
     int rateFor(int screenHz) { return held() == Held::No ? screenHz : std::min(screenHz, 60); }
     Held held() { return g_held.load(std::memory_order_relaxed); }

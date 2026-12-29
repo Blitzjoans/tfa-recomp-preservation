@@ -1158,6 +1158,26 @@ nothing. It acts from 8 now. With pictures missing and the chip's time not sayin
 keeps it only if more pictures come of it. `[phone] now:` in the log, every 10 s: the rates, the times, the scale, the heat, the
 memory.
 
+What was left was work that did not go down with the picture's size, and a phone at its limit gets warm, slows its chip, and is over
+the limit for good. In the phone's profile on a PC, the same fight at the same size: 12.9 million pixels a frame down to 8.9, and the
+window's own work with the CRT filter from 6.7 ms to 2.7.
+
+- The scene buffer holds the TV's two fields one above the other, and only one is drawn here. Three of the game's full-screen fills
+  cover both, and one reads the target back: the whole tall buffer, three times and a copy, for a half nobody reads. The frame's
+  draws end where the drawn field does unless something reads the other (`TF_NATIVE_BOTHFIELDS=1`: as before). Not with FSR 3 / 4.
+- Every target's depth was cleared at the frame's start, which writes it, and the first pass read it back. On a tiled chip the clear
+  is now that pass's load operation (`TF_VK_CLEARS=now`: as before).
+- A target drawn into is made readable between two passes, not at the first draw that reads it: that ended the pass it was in.
+- The window's images are smaller than a dense screen (`TF_WINDOW_LINES`, 1500 lines; 0: all of them), and the display's own scaler
+  enlarges them. ImGui, the CRT filter and FSR 1 all draw at that size.
+- They are also turned as the panel is mounted (`preTransform`). Untold, Android turned every picture with the graphics chip.
+  `TF_VK_TURN=90` / `180` / `270` does it on a PC, `0` never.
+- The automatic scale looks at the thermal headroom (`PowerManager.getThermalHeadroom`) and not only at the status, which says
+  "hot" once the chip has already been slowed: getting warm it goes down a size every half minute while the chip is busy for over half
+  of the time, though not to the smallest ones.
+- `[phone] now:` also has the headroom, the battery, the game mode and the processor's busiest threads. `[gpu] a frame's passes`, once
+  a minute, has each pass's time.
+
 `Display.getRefreshRate()` answers with the rate the app was given, not the panel's: the log said 60 with the panel at 90.
 `GameActivity.java` reads the display's mode, asks for the mode besides the rate, and asks again while the panel stays elsewhere.
 `[screen]` tells what was asked for and what is there.
