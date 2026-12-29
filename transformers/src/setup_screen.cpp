@@ -689,6 +689,7 @@ namespace setup_screen
         struct Hands
         {
             bool up = false, down = false, left = false, right = false, ok = false, back = false;
+            bool phone = false; // (that back is the phone's own, a button or a gesture: on the first page it leaves, as in any app)
             Vector2 at{-1.0f, -1.0f}; // (the pointer)
             bool moved = false, click = false;
             float roll = 0.0f; // (rows of a list, by the wheel or a finger)
@@ -711,11 +712,14 @@ namespace setup_screen
                 Hands h;
                 bool dirs[4] = {IsKeyDown(KEY_UP) || IsKeyDown(KEY_W), IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S), IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A), IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D)};
                 bool ok = IsKeyDown(KEY_ENTER) || IsKeyDown(KEY_KP_ENTER) || IsKeyDown(KEY_SPACE) || IsKeyDown(KEY_X);
-                bool back = IsKeyDown(KEY_ESCAPE) || IsKeyDown(KEY_BACKSPACE) || IsKeyDown(KEY_T) || IsKeyDown(KEY_F1); // (F1: a phone's back)
+                bool back = IsKeyDown(KEY_ESCAPE) || IsKeyDown(KEY_BACKSPACE) || IsKeyDown(KEY_T);
                 if (dirs[0] || dirs[1] || dirs[2] || dirs[3] || ok || back)
                     device = Device::Keys;
                 if (IsWindowFocused())
                     pads(dirs, ok, back);
+                // (it comes as F1, android/java/.../GameActivity.java: nobody has a keyboard for that)
+                const bool phone = menu_style::touch() && IsKeyDown(KEY_F1);
+                back = back || phone;
                 const double t0 = now();
                 bool fire[4] = {};
                 for (int i = 0; i < 4; ++i)
@@ -735,6 +739,7 @@ namespace setup_screen
                 h.up = fire[0], h.down = fire[1], h.left = fire[2], h.right = fire[3];
                 h.ok = ok && !m_ok && m_ready;
                 h.back = back && !m_back && m_ready;
+                h.phone = h.back && phone;
                 m_ok = ok, m_back = back;
                 m_ready = m_ready || (!ok && !back); // (what was held when the screen opened is not for it)
 
@@ -1235,6 +1240,8 @@ namespace setup_screen
                     if (!address.empty())
                         chosen({{}, address, {}});
                 }
+                if (m_picking && h.back)
+                    m_picking = false; // (the picker is in front of this screen: it is gone if this gets a press)
                 if (m_picking)
                     return false;
 #endif
@@ -1295,6 +1302,8 @@ namespace setup_screen
 
             bool stepMain(Hands &h)
             {
+                if (h.phone)
+                    return true;
                 const int before = m_row;
                 move(m_row, kRows, h, m_rowAreas, [this](int r) { return enabled(r); });
                 if (m_row != before)

@@ -25,6 +25,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -316,9 +317,17 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     readVariables("env.txt");
     fromAssets("settings.example.ini");
     // (the setup screen's pictures, from the disc of whoever built the APK: tools/setup_screen)
+    // Which ones they are, build_apk.py writes down: without one of its background's the screen draws none of it.
     fs::create_directories("setup_screen", ec);
-    for (const char *f : {"optimus.png", "eyes.png", "logo.png", "font.png", "font.txt", "buttons.png", "buttons.txt", "text.otf", "levels.m2v"})
-        fromAssets((std::string("setup_screen/") + f).c_str(), true);
+    size_t length = 0;
+    if (void *data = SDL_LoadFile("setup_screen.txt", &length))
+    {
+        std::istringstream names(std::string(static_cast<const char *>(data), length));
+        SDL_free(data);
+        for (std::string f; names >> f;)
+            fromAssets(("setup_screen/" + f).c_str(), true);
+    }
+    fs::remove("setup_screen/levels.m2v", ec); // (the background until 0.14)
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");

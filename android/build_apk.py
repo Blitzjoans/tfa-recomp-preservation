@@ -124,6 +124,8 @@ def package(tools, serial):
     # the setup screen's pictures, when they were made from the player's disc (tools/setup_screen/README.md)
     if (ROOT / "setup_screen").is_dir():
         shutil.copytree(ROOT / "setup_screen", work / "assets" / "setup_screen")
+        names = sorted(f.name for f in (ROOT / "setup_screen").iterdir())
+        (work / "assets" / "setup_screen.txt").write_text("\n".join(names) + "\n", encoding="utf-8", newline="\n") # (android_main.cpp)
     base = work / "base.apk"
     run([bt / "aapt2.exe", "link", "-o", base, "-I", jar, "--manifest", here / "AndroidManifest.xml", "-A", work / "assets",
          "--version-name", version, "--version-code", int(major) * 1000 + int(minor), "--rename-manifest-package", PACKAGE, "--min-sdk-version", MIN_API, "--target-sdk-version", TARGET_API, "--java", work / "r", work / "res.zip"])
