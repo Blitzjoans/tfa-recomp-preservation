@@ -11,6 +11,10 @@ set(TF_BATCH_DIR "${TF_WORK_DIR}/batches")
 # the batches covering them (CMake's own unity batches shift with file order).
 file(GLOB TF_BATCH_SOURCES CONFIGURE_DEPENDS "${TF_BATCH_DIR}/batch_*.cpp")
 set(TF_REGISTER_FUNCTIONS "${TF_GENERATED_DIR}/register_functions.cpp")
+if(TF_GAME_MODULE) # (none of it in the program: src/game_module.cpp loads it)
+    set(TF_BATCH_SOURCES "")
+    set(TF_REGISTER_FUNCTIONS "")
+endif()
 
 file(GLOB TF_GAME_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 # The manual's pages (src/game_manual.h) are photographs as a rule: raylib's reader of them, off in its own config.h.
@@ -110,7 +114,7 @@ static const BakedShader kBakedShaders[] = {{0ull, nullptr, 0u}};
 ")
 endif()
 
-if(NOT TF_BATCH_SOURCES OR NOT EXISTS "${TF_REGISTER_FUNCTIONS}")
+if(NOT TF_GAME_MODULE AND (NOT TF_BATCH_SOURCES OR NOT EXISTS "${TF_REGISTER_FUNCTIONS}"))
     message(WARNING
         "No generated game code in ${TF_WORK_DIR}.
 "
@@ -151,12 +155,14 @@ if(ANDROID)
     FetchContent_GetProperties(raylib SOURCE_DIR _tf_raylib_dir) # (the runtime's CMakeLists.txt fetched it)
     target_include_directories(TransformersRecomp PRIVATE "${_tf_raylib_dir}/src/external/glfw/include")
     # (register_functions.cpp's one huge constructor as a table: Clang takes seconds for it instead of many minutes)
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    set(_tf_function_table "${CMAKE_CURRENT_BINARY_DIR}/register_functions_table.cpp")
-    add_custom_command(OUTPUT "${_tf_function_table}"
-        COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/android/function_table.py" "${TF_REGISTER_FUNCTIONS}" "${_tf_function_table}"
-        DEPENDS "${TF_REGISTER_FUNCTIONS}" "${CMAKE_SOURCE_DIR}/android/function_table.py" VERBATIM)
-    set(TF_REGISTER_FUNCTIONS "${_tf_function_table}")
+    if(NOT TF_GAME_MODULE)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        set(_tf_function_table "${CMAKE_CURRENT_BINARY_DIR}/register_functions_table.cpp")
+        add_custom_command(OUTPUT "${_tf_function_table}"
+            COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/android/function_table.py" "${TF_REGISTER_FUNCTIONS}" "${_tf_function_table}"
+            DEPENDS "${TF_REGISTER_FUNCTIONS}" "${CMAKE_SOURCE_DIR}/android/function_table.py" VERBATIM)
+        set(TF_REGISTER_FUNCTIONS "${_tf_function_table}")
+    endif()
 elseif(VITA)
     include("${CMAKE_SOURCE_DIR}/vita/program.cmake")
 else()
@@ -165,7 +171,7 @@ endif()
 target_sources(TransformersRecomp PRIVATE
     ${TF_ANDROID_SOURCES}
     ${TF_BATCH_SOURCES}
-    "${TF_REGISTER_FUNCTIONS}"
+    ${TF_REGISTER_FUNCTIONS}
     ${TF_GAME_SOURCES}
     ${TF_DECOMP_SOURCES}
     ${TF_NATIVE_RENDER_SOURCES}
@@ -216,6 +222,8 @@ set(TF_GAME_DIR "${CMAKE_SOURCE_DIR}/game" CACHE PATH "The disc's extracted file
 
 # The grass's VU1 program as straight C++ (vu1_native.cpp includes it): a translation of the game's own microcode,
 # so it is made from the game's executable at build time (tools/make_vu1_grass.py), never kept in the repository.
+# (With TF_GAME_MODULE it is the module's.)
+if(NOT TF_GAME_MODULE)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(TF_VU1_GRASS_INC "${TF_GENERATED_DIR}/vu1_grass47dd.inc")
 add_custom_command(OUTPUT "${TF_VU1_GRASS_INC}"
@@ -228,6 +236,7 @@ add_custom_command(OUTPUT "${TF_VU1_GRASS_INC}"
     VERBATIM)
 target_sources(TransformersRecomp PRIVATE "${TF_VU1_GRASS_INC}")
 set_source_files_properties("${TF_VU1_GRASS_INC}" PROPERTIES HEADER_FILE_ONLY TRUE GENERATED TRUE)
+endif()
 
 # The private overlay (overlay/overlay.cmake: the mods, registered through src/port_ext.h). Empty or missing: the
 # public build. -DTF_OVERLAY_DIR= (empty) builds the public game from a tree that has the overlay.
@@ -239,10 +248,12 @@ else()
 endif()
 
 add_dependencies(TransformersRecomp tf_version)
+if(NOT TF_GAME_MODULE) # (nothing of the disc in the program then)
 # The exe's icon, made from the player's disc into the build folder (icon.cmake, TODO 198).
 include("${CMAKE_CURRENT_SOURCE_DIR}/icon.cmake")
 # The F1 menu's logo, from the player's disc too (logo.cmake).
 include("${CMAKE_CURRENT_SOURCE_DIR}/logo.cmake")
+endif()
 
 # The launcher (TODO 279, release B: launcher/launcher.cpp): "Transformers Armada.exe", put beside tfa-setup.exe in a
 # player's install folder by build.ps1. A small program of its own (no window, the game's icon when there is one),
@@ -455,9 +466,11 @@ endif()
 # (~640k assignments). It runs once at startup, so optimizing it only makes it
 # the slowest file in the build by far; compile it on its own, unoptimized.
 # (Same finding as BT3-Recomp's docs/BUILD-TIME.md.)
-set_source_files_properties("${TF_REGISTER_FUNCTIONS}" PROPERTIES
-    SKIP_PRECOMPILE_HEADERS ON
-    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/Od>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O0>")
+if(NOT TF_GAME_MODULE)
+    set_source_files_properties("${TF_REGISTER_FUNCTIONS}" PROPERTIES
+        SKIP_PRECOMPILE_HEADERS ON
+        COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/Od>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O0>")
+endif()
 set_source_files_properties(${TF_GAME_SOURCES} ${TF_DECOMP_SOURCES} ${TF_NATIVE_RENDER_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 # /Zi funnels every compiler process through one PDB server, which serializes

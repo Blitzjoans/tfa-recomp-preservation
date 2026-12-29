@@ -1,0 +1,642 @@
+The recompiled code's own headers: what it needs of the runtime, apart from the rest
+
+A game's recompiled code can be built as a library of its own, on a device that has no more than a compiler (the port's
+game_module). For that the headers it includes hold only what it uses, and none of the C++ library's larger ones:
+runtime/ps2_context.h (R5900Context, out of ps2_runtime.h), runtime/ps2_memory_map.h (the memory map's constants, out of
+ps2_memory.h) and runtime/ps2_vu1_state.h (VU1State, out of ps2_vu1.h). The headers they came from include them: nothing
+changes for the code that uses those.
+
+diff --git a/ps2xRecomp/CMakeLists.txt b/ps2xRecomp/CMakeLists.txt
+--- a/ps2xRecomp/CMakeLists.txt
++++ b/ps2xRecomp/CMakeLists.txt
+@@ -136,7 +136,7 @@ install(DIRECTORY include/
+     DESTINATION include
+ )
+ 
+-include("${CMAKE_SOURCE_DIR}/ps2xRuntime/cmake/ReleaseMode.cmake")
++include("${CMAKE_CURRENT_SOURCE_DIR}/../ps2xRuntime/cmake/ReleaseMode.cmake")
+ 
+ if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+     EnableFastReleaseMode(ps2_recomp_lib)
+diff --git a/ps2xRuntime/include/ps2_call_list.h b/ps2xRuntime/include/ps2_call_list.h
+--- a/ps2xRuntime/include/ps2_call_list.h
++++ b/ps2xRuntime/include/ps2_call_list.h
+@@ -538,7 +538,6 @@
+     X(sceSifInitRpc)                          \
+     X(sceSifIsAliveIop)                       \
+     X(sceSifLoadElf)                          \
+-    X(sceSifLoadElfPart)                      \
+     X(sceSifLoadFileReset)                    \
+     X(sceSifLoadIopHeap)                      \
+     X(sceSifLoadModuleBuffer)                 \
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -25,6 +25,7 @@
+ 
+ #include "ps2_log.h"
+ #include "runtime/ps2_address.h"
++#include "runtime/ps2_context.h"
+ #include "runtime/gs/ps2_gif_arbiter.h"
+ #include "runtime/ps2_memory.h"
+ #include "runtime/gs/gs_frontend.h"
+@@ -45,180 +46,6 @@ class PS2IopTransport;
+ class EeScheduler;
+ struct EeEvent;
+ 
+-enum PS2Exception
+-{
+-    EXCEPTION_TLB_REFILL = 0x02,          // TLB refill/load exception
+-    EXCEPTION_ADDRESS_ERROR_LOAD = 0x04,  // Address error on load
+-    EXCEPTION_ADDRESS_ERROR_STORE = 0x05, // Address error on store
+-    EXCEPTION_SYSCALL = 0x08,             // SYSCALL instruction
+-    EXCEPTION_BREAKPOINT = 0x09,          // BREAK instruction
+-    EXCEPTION_RESERVED_INSTRUCTION = 0x0A,
+-    EXCEPTION_INTEGER_OVERFLOW = 0x0C, // From MIPS spec
+-    EXCEPTION_TRAP = 0x0D,             // Trap instruction condition met
+-};
+-
+-// PS2 CPU context (R5900)
+-struct alignas(16) R5900Context
+-{
+-    // General Purpose Registers (128-bit)
+-    __m128i r[32]; // Main registers
+-
+-    // Control registers
+-    uint32_t pc;         // Program counter
+-    uint64_t insn_count; // Instruction counter
+-    uint64_t hi, lo;     // HI/LO registers for mult/div results
+-    uint64_t hi1, lo1;   // Secondary HI/LO registers for MULT1/DIV1
+-    uint32_t sa;         // Shift amount register
+-
+-    // VU0 registers (when used in macro mode)
+-    __m128 vu0_vf[32];        // VU0 vector float registers
+-    uint16_t vi[16];          // VU0 vector integer registers
+-    float vu0_q;              // VU0 Q register (quotient)
+-    float vu0_p;              // VU0 P register (EFU result)
+-    float vu0_i;              // VU0 I register (integer value)
+-    __m128 vu0_r;             // VU0 R register
+-    __m128 vu0_acc;           // VU0 ACC accumulator register
+-    uint16_t vu0_status;      // VU0 status register
+-    uint32_t vu0_mac_flags;   // VU0 MAC flags
+-    uint32_t vu0_clip_flags;  // VU0 clipping flags
+-    uint32_t vu0_clip_flags2; // VU0 clipping flags
+-    uint32_t vu0_cmsar0;      // VU0 microprogram start address
+-    uint32_t vu0_cmsar1;      // VU0 microprogram start address
+-    uint32_t vu0_cmsar2;      // VU0 microprogram start address
+-    uint32_t vu0_cmsar3;      // VU0 microprogram start address
+-    uint32_t vu0_vpu_stat;
+-    uint32_t vu0_vpu_stat2; // extra VPU status (used by CR_VPU_STAT2)
+-    uint32_t vu0_vpu_stat3; // extra VPU status 3
+-    uint32_t vu0_vpu_stat4; // extra VPU status 4
+-    uint32_t vu0_tpc;       // TPC (VU0 PC)
+-    uint32_t vu0_tpc2;      // second TPC
+-    uint32_t vu0_fbrst;     // VIF/VU reset register
+-    uint32_t vu0_fbrst2;    // FBRST2
+-    uint32_t vu0_fbrst3;    // FBRST3
+-    uint32_t vu0_fbrst4;    // FBRST4
+-    uint32_t vu0_itop;
+-    uint32_t vu0_top;
+-    uint32_t vu0_info;
+-    uint32_t vu0_xitop; // VU0 XITOP - input ITOP for VIF/VU sync
+-    uint32_t vu0_pc;
+-
+-    float vu0_cf[4]; // VU0 FMAC control floating-point registers
+-
+-    // COP0 System control registers
+-    uint32_t cop0_index;
+-    uint32_t cop0_random;
+-    uint32_t cop0_entrylo0;
+-    uint32_t cop0_entrylo1;
+-    uint32_t cop0_context;
+-    uint32_t cop0_pagemask;
+-    uint32_t cop0_wired;
+-    uint32_t cop0_badvaddr;
+-    uint32_t cop0_count;
+-    uint32_t cop0_entryhi;
+-    uint32_t cop0_compare;
+-    uint32_t cop0_status;
+-    uint32_t cop0_cause;
+-    uint32_t cop0_epc;
+-    uint32_t cop0_prid;
+-    uint32_t cop0_config;
+-    uint32_t cop0_badpaddr;
+-    uint32_t cop0_debug;
+-    uint32_t cop0_perf;
+-    uint32_t cop0_taglo;
+-    uint32_t cop0_taghi;
+-    uint32_t cop0_errorepc;
+-
+-    // LL/SC reservation state (not part of COP0 Status bits).
+-    uint32_t llbit;
+-    uint32_t lladdr;
+-
+-    // Delay slot state tracking
+-    bool in_delay_slot;
+-    uint32_t branch_pc;
+-
+-    // COP2 control registers (VU0 integer + control)
+-    uint32_t cop2_ccr[32];
+-
+-    // FPU registers (COP1)
+-    float f[32];
+-    float f_acc;    // FPU accumulator
+-    uint32_t fcr31; // Control/status register
+-
+-    R5900Context()
+-    {
+-        std::memset(this, 0, sizeof(*this));
+-
+-        // Initialize VU0 registers
+-        vu0_q = 1.0f; // Q register usually initialized to 1.0
+-
+-        // Reset COP0 registers
+-        cop0_random = 47; // Start at maximum value
+-        // Status as the EE kernel leaves it at handoff. IE (bit 0) and EIE
+-        // (bit 16) are separate enables and guest code reads both; libkernel's
+-        // StartThread refuses to run while IE is clear.
+-        cop0_status = 0x00010001; // EIE | IE
+-        cop0_prid = 0x00002e20; // CPU ID for R5900
+-
+-        in_delay_slot = false;
+-        branch_pc = 0;
+-    }
+-
+-    void dump() const
+-    {
+-        std::ios_base::fmtflags flags = std::cout.flags();
+-        std::cout << std::hex << std::setfill('0');
+-        std::cout << "--- R5900 Context Dump ---\n";
+-        std::cout << "PC: 0x" << std::setw(8) << pc << "\n";
+-        std::cout << "HI: 0x" << std::setw(8) << hi << " LO: 0x" << std::setw(8) << lo << "\n";
+-        std::cout << "HI1:0x" << std::setw(8) << hi1 << " LO1:0x" << std::setw(8) << lo1 << "\n";
+-        std::cout << "SA: 0x" << std::setw(8) << sa << "\n";
+-        for (int i = 0; i < 32; ++i)
+-        {
+-            std::cout << "R" << std::setw(2) << std::dec << i << ": 0x" << std::hex
+-                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 3))
+-                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 2)) << "_"
+-                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 1))
+-                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 0)) << "\n";
+-        }
+-        std::cout << "Status: 0x" << std::setw(8) << cop0_status
+-                  << " Cause: 0x" << std::setw(8) << cop0_cause
+-                  << " EPC: 0x" << std::setw(8) << cop0_epc << "\n";
+-        std::cout << "--- End Context Dump ---\n";
+-        std::cout.flags(flags); // Restore format flags
+-    }
+-
+-    ~R5900Context() = default;
+-};
+-
+-inline uint32_t getRegU32(const R5900Context *ctx, int reg)
+-{
+-    // Check if reg is valid (0-31)
+-    if (reg < 0 || reg > 31)
+-        return 0;
+-    if (reg == 0)
+-        return 0;
+-    return static_cast<uint32_t>(_mm_extract_epi32(ctx->r[reg], 0));
+-}
+-
+-inline void setReturnU32(R5900Context *ctx, uint32_t value)
+-{
+-    // R5900 sign-extends 32-bit results into 64-bit GPR, even for unsigned values.
+-    ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(value))); // $v0
+-}
+-
+-inline void setReturnS32(R5900Context *ctx, int32_t value)
+-{
+-    // Signed 32-bit return should be sign-extended when observed as 64-bit.
+-    ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value)); // $v0
+-}
+-
+-inline void setReturnU64(R5900Context *ctx, uint64_t value)
+-{
+-    // Keep both conventions: full 64-bit value in $v0 and high 32-bit in $v1.
+-    ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
+-    ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
+-}
+-
+ inline constexpr uint32_t PS2_PATH_WATCH_ADDR = 0x01EFFFA0u;
+ inline constexpr uint32_t PS2_PATH_WATCH_BYTES = 0x200u;
+ 
+@@ -660,10 +487,18 @@ private:
+ };
+ 
+ // Generated by ps2xRecomp in ps2xRuntime/src/runner/register_functions.cpp.
++#if defined(PS2X_GAME_MODULE)
++// (the game's code in a library of its own, loaded at start: the table is the library's, the program sets these when it loads it)
++extern uint32_t g_ps2RecompiledFunctionTableBase;
++extern uint32_t g_ps2RecompiledFunctionTableEnd;
++extern uint32_t g_ps2RecompiledFunctionTableSlotCount;
++extern PS2Runtime::RecompiledFunction *g_ps2RecompiledFunctionTable;
++#else
+ extern const uint32_t g_ps2RecompiledFunctionTableBase;
+ extern const uint32_t g_ps2RecompiledFunctionTableEnd;
+ extern const uint32_t g_ps2RecompiledFunctionTableSlotCount;
+ extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
++#endif
+ 
+ // (FPS round 3) The generated code's scratchpad loads and stores inline (ps2_runtime_macros.h);
+ // PS2X_INLINE_SCRATCHPAD=0: through PS2Runtime::Load*/Store* as before.
+diff --git a/ps2xRuntime/include/runtime/ps2_address.h b/ps2xRuntime/include/runtime/ps2_address.h
+--- a/ps2xRuntime/include/runtime/ps2_address.h
++++ b/ps2xRuntime/include/runtime/ps2_address.h
+@@ -14,7 +14,7 @@
+ 
+ #include <cstdint>
+ 
+-#include "runtime/ps2_memory.h"
++#include "runtime/ps2_memory_map.h"
+ 
+ static inline constexpr uint32_t PS2_EE_UNCACHED_RAM_MIRROR_BASE = 0x20000000u;
+ static inline constexpr uint32_t PS2_EE_UNCACHED_RAM_MIRROR_SIZE = 0x20000000u;
+diff --git a/ps2xRuntime/include/runtime/ps2_context.h b/ps2xRuntime/include/runtime/ps2_context.h
+new file mode 100644
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_context.h
+@@ -0,0 +1,190 @@
++#ifndef PS2_CONTEXT_H
++#define PS2_CONTEXT_H
++
++// The EE's registers and its exceptions, apart from the rest of ps2_runtime.h: the game's translated code compiled on its own (a game
++// module, PS2X_GAME_MODULE_CODE) includes this and none of the runtime's other headers. The includer brings the SIMD types.
++
++#include <cstdint>
++#include <cstring>
++#if !defined(PS2X_GAME_MODULE_CODE)
++#include <iomanip>
++#include <iostream>
++#endif
++
++enum PS2Exception
++{
++    EXCEPTION_TLB_REFILL = 0x02,          // TLB refill/load exception
++    EXCEPTION_ADDRESS_ERROR_LOAD = 0x04,  // Address error on load
++    EXCEPTION_ADDRESS_ERROR_STORE = 0x05, // Address error on store
++    EXCEPTION_SYSCALL = 0x08,             // SYSCALL instruction
++    EXCEPTION_BREAKPOINT = 0x09,          // BREAK instruction
++    EXCEPTION_RESERVED_INSTRUCTION = 0x0A,
++    EXCEPTION_INTEGER_OVERFLOW = 0x0C, // From MIPS spec
++    EXCEPTION_TRAP = 0x0D,             // Trap instruction condition met
++};
++
++// PS2 CPU context (R5900)
++struct alignas(16) R5900Context
++{
++    // General Purpose Registers (128-bit)
++    __m128i r[32]; // Main registers
++
++    // Control registers
++    uint32_t pc;         // Program counter
++    uint64_t insn_count; // Instruction counter
++    uint64_t hi, lo;     // HI/LO registers for mult/div results
++    uint64_t hi1, lo1;   // Secondary HI/LO registers for MULT1/DIV1
++    uint32_t sa;         // Shift amount register
++
++    // VU0 registers (when used in macro mode)
++    __m128 vu0_vf[32];        // VU0 vector float registers
++    uint16_t vi[16];          // VU0 vector integer registers
++    float vu0_q;              // VU0 Q register (quotient)
++    float vu0_p;              // VU0 P register (EFU result)
++    float vu0_i;              // VU0 I register (integer value)
++    __m128 vu0_r;             // VU0 R register
++    __m128 vu0_acc;           // VU0 ACC accumulator register
++    uint16_t vu0_status;      // VU0 status register
++    uint32_t vu0_mac_flags;   // VU0 MAC flags
++    uint32_t vu0_clip_flags;  // VU0 clipping flags
++    uint32_t vu0_clip_flags2; // VU0 clipping flags
++    uint32_t vu0_cmsar0;      // VU0 microprogram start address
++    uint32_t vu0_cmsar1;      // VU0 microprogram start address
++    uint32_t vu0_cmsar2;      // VU0 microprogram start address
++    uint32_t vu0_cmsar3;      // VU0 microprogram start address
++    uint32_t vu0_vpu_stat;
++    uint32_t vu0_vpu_stat2; // extra VPU status (used by CR_VPU_STAT2)
++    uint32_t vu0_vpu_stat3; // extra VPU status 3
++    uint32_t vu0_vpu_stat4; // extra VPU status 4
++    uint32_t vu0_tpc;       // TPC (VU0 PC)
++    uint32_t vu0_tpc2;      // second TPC
++    uint32_t vu0_fbrst;     // VIF/VU reset register
++    uint32_t vu0_fbrst2;    // FBRST2
++    uint32_t vu0_fbrst3;    // FBRST3
++    uint32_t vu0_fbrst4;    // FBRST4
++    uint32_t vu0_itop;
++    uint32_t vu0_top;
++    uint32_t vu0_info;
++    uint32_t vu0_xitop; // VU0 XITOP - input ITOP for VIF/VU sync
++    uint32_t vu0_pc;
++
++    float vu0_cf[4]; // VU0 FMAC control floating-point registers
++
++    // COP0 System control registers
++    uint32_t cop0_index;
++    uint32_t cop0_random;
++    uint32_t cop0_entrylo0;
++    uint32_t cop0_entrylo1;
++    uint32_t cop0_context;
++    uint32_t cop0_pagemask;
++    uint32_t cop0_wired;
++    uint32_t cop0_badvaddr;
++    uint32_t cop0_count;
++    uint32_t cop0_entryhi;
++    uint32_t cop0_compare;
++    uint32_t cop0_status;
++    uint32_t cop0_cause;
++    uint32_t cop0_epc;
++    uint32_t cop0_prid;
++    uint32_t cop0_config;
++    uint32_t cop0_badpaddr;
++    uint32_t cop0_debug;
++    uint32_t cop0_perf;
++    uint32_t cop0_taglo;
++    uint32_t cop0_taghi;
++    uint32_t cop0_errorepc;
++
++    // LL/SC reservation state (not part of COP0 Status bits).
++    uint32_t llbit;
++    uint32_t lladdr;
++
++    // Delay slot state tracking
++    bool in_delay_slot;
++    uint32_t branch_pc;
++
++    // COP2 control registers (VU0 integer + control)
++    uint32_t cop2_ccr[32];
++
++    // FPU registers (COP1)
++    float f[32];
++    float f_acc;    // FPU accumulator
++    uint32_t fcr31; // Control/status register
++
++#if !defined(PS2X_GAME_MODULE_CODE) // (the game's own code never makes one)
++    R5900Context()
++    {
++        std::memset(this, 0, sizeof(*this));
++
++        // Initialize VU0 registers
++        vu0_q = 1.0f; // Q register usually initialized to 1.0
++
++        // Reset COP0 registers
++        cop0_random = 47; // Start at maximum value
++        // Status as the EE kernel leaves it at handoff. IE (bit 0) and EIE
++        // (bit 16) are separate enables and guest code reads both; libkernel's
++        // StartThread refuses to run while IE is clear.
++        cop0_status = 0x00010001; // EIE | IE
++        cop0_prid = 0x00002e20; // CPU ID for R5900
++
++        in_delay_slot = false;
++        branch_pc = 0;
++    }
++
++    void dump() const
++    {
++        std::ios_base::fmtflags flags = std::cout.flags();
++        std::cout << std::hex << std::setfill('0');
++        std::cout << "--- R5900 Context Dump ---\n";
++        std::cout << "PC: 0x" << std::setw(8) << pc << "\n";
++        std::cout << "HI: 0x" << std::setw(8) << hi << " LO: 0x" << std::setw(8) << lo << "\n";
++        std::cout << "HI1:0x" << std::setw(8) << hi1 << " LO1:0x" << std::setw(8) << lo1 << "\n";
++        std::cout << "SA: 0x" << std::setw(8) << sa << "\n";
++        for (int i = 0; i < 32; ++i)
++        {
++            std::cout << "R" << std::setw(2) << std::dec << i << ": 0x" << std::hex
++                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 3))
++                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 2)) << "_"
++                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 1))
++                      << std::setw(8) << static_cast<uint32_t>(_mm_extract_epi32(r[i], 0)) << "\n";
++        }
++        std::cout << "Status: 0x" << std::setw(8) << cop0_status
++                  << " Cause: 0x" << std::setw(8) << cop0_cause
++                  << " EPC: 0x" << std::setw(8) << cop0_epc << "\n";
++        std::cout << "--- End Context Dump ---\n";
++        std::cout.flags(flags); // Restore format flags
++    }
++
++    ~R5900Context() = default;
++#endif
++};
++
++inline uint32_t getRegU32(const R5900Context *ctx, int reg)
++{
++    // Check if reg is valid (0-31)
++    if (reg < 0 || reg > 31)
++        return 0;
++    if (reg == 0)
++        return 0;
++    return static_cast<uint32_t>(_mm_extract_epi32(ctx->r[reg], 0));
++}
++
++inline void setReturnU32(R5900Context *ctx, uint32_t value)
++{
++    // R5900 sign-extends 32-bit results into 64-bit GPR, even for unsigned values.
++    ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(value))); // $v0
++}
++
++inline void setReturnS32(R5900Context *ctx, int32_t value)
++{
++    // Signed 32-bit return should be sign-extended when observed as 64-bit.
++    ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value)); // $v0
++}
++
++inline void setReturnU64(R5900Context *ctx, uint64_t value)
++{
++    // Keep both conventions: full 64-bit value in $v0 and high 32-bit in $v1.
++    ctx->r[2] = _mm_set_epi64x(0, static_cast<int64_t>(value));
++    ctx->r[3] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<uint32_t>(value >> 32)));
++}
++
++#endif // PS2_CONTEXT_H
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -23,42 +23,7 @@
+ 
+ class GS;
+ 
+-// (N7) 256 MB: the most the EE's address map allows (the I/O space at 0x10000000; the uncached-accelerated
+-// mirror 0x30000000 needs bit 28 free; DMA tags reach 28 bits). How much of it a game gets is the guest
+-// layout's (PS2Runtime::guestLayout: PS2X_GUEST_RAM_MB=32 gives the PS2's 32 MB layout with the same build).
+-// PS2X_RAM_32MB (a console with little memory, as the PS Vita): the PS2's 32 MB and no more, its scratchpad in the same
+-// block behind it (PS2_SCRATCHPAD_AFTER_RAM), so that generated code finds both from one pointer.
+-#if defined(PS2X_RAM_32MB)
+-constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u;
+-constexpr uint32_t PS2_SCRATCHPAD_AFTER_RAM = PS2_RAM_SIZE + 0x10000u;
+-#else
+-constexpr uint32_t PS2_RAM_SIZE = 256u * 1024u * 1024u; // 256MB
+-#endif
+-constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for the RAM size's alignment
+-constexpr uint32_t PS2_RAM_BASE = 0x00000000;          // Physical base of RDRAM
+-constexpr uint32_t PS2_SCRATCHPAD_BASE = 0x70000000;
+-constexpr uint32_t PS2_SCRATCHPAD_ALIAS_BASE = 0xF0000000;
+-constexpr uint32_t PS2_SCRATCHPAD_SIZE = 16u * 1024u;  // 16KB
+-constexpr uint32_t PS2_IO_BASE = 0x10000000;           // Base for many I/O regs (Timers, DMAC, INTC)
+-constexpr uint32_t PS2_IO_SIZE = 0x10000;              // 64KB
+-constexpr uint32_t PS2_BIOS_BASE = 0x1FC00000;         // Or BFC00000 depending on KSEG
+-constexpr uint32_t PS2_BIOS_SIZE = 4u * 1024u * 1024u; // 4MB
+-
+-constexpr uint32_t PS2_VU0_CODE_BASE = 0x11000000; // Base address as seen from EE
+-constexpr uint32_t PS2_VU0_DATA_BASE = 0x11004000;
+-constexpr uint32_t PS2_VU0_CODE_SIZE = 4u * 1024u; // 4KB Micro Memory
+-constexpr uint32_t PS2_VU0_DATA_SIZE = 4u * 1024u; // 4KB Data Memory (VU Mem)
+-
+-constexpr uint32_t PS2_VU1_CODE_BASE = 0x11008000;
+-constexpr uint32_t PS2_VU1_DATA_BASE = 0x1100C000;
+-constexpr uint32_t PS2_VU1_MEM_BASE = PS2_VU1_CODE_BASE; // Alias used by older code paths
+-constexpr uint32_t PS2_VU1_CODE_SIZE = 16u * 1024u;      // 16KB Micro Memory
+-constexpr uint32_t PS2_VU1_DATA_SIZE = 16u * 1024u;      // 16KB Data Memory (VU Mem)
+-
+-constexpr uint32_t PS2_GS_BASE = 0x12000000;
+-constexpr uint32_t PS2_GS_PRIV_REG_BASE = PS2_GS_BASE; // GS Privileged Registers
+-constexpr uint32_t PS2_GS_PRIV_REG_SIZE = 0x2000;
+-constexpr size_t PS2_GS_VRAM_SIZE = 4u * 1024u * 1024u; // 4MB GS VRAM
++#include "ps2_memory_map.h"
+ 
+ inline constexpr uint32_t PS2_FIO_O_RDONLY = 0x0001;
+ inline constexpr uint32_t PS2_FIO_O_WRONLY = 0x0002;
+@@ -352,7 +317,7 @@ public:
+     // Memory access methods
+     uint8_t *getRDRAM() { return m_rdram; }
+     uint8_t *getScratchpad() { return m_scratchpad; }
+-#if defined(PS2X_RAM_32MB)
++#if defined(PS2X_RAM_32MB) || defined(PS2X_GAME_MODULE)
+     const std::atomic<bool> &completedDmacPending() const { return m_completedDmacPending; }
+ #endif
+     uint8_t *getIOPRAM() { return iop_ram; }
+diff --git a/ps2xRuntime/include/runtime/ps2_memory_map.h b/ps2xRuntime/include/runtime/ps2_memory_map.h
+new file mode 100644
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_memory_map.h
+@@ -0,0 +1,46 @@
++#ifndef PS2_MEMORY_MAP_H
++#define PS2_MEMORY_MAP_H
++
++// The EE's address map (sizes and bases alone), apart from ps2_memory.h: the game's translated code compiled on its own needs no more.
++
++#include <cstddef>
++#include <cstdint>
++
++// (N7) 256 MB: the most the EE's address map allows (the I/O space at 0x10000000; the uncached-accelerated
++// mirror 0x30000000 needs bit 28 free; DMA tags reach 28 bits). How much of it a game gets is the guest
++// layout's (PS2Runtime::guestLayout: PS2X_GUEST_RAM_MB=32 gives the PS2's 32 MB layout with the same build).
++// PS2X_RAM_32MB (a console with little memory, as the PS Vita): the PS2's 32 MB and no more, its scratchpad in the same
++// block behind it (PS2_SCRATCHPAD_AFTER_RAM), so that generated code finds both from one pointer.
++#if defined(PS2X_RAM_32MB)
++constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u;
++constexpr uint32_t PS2_SCRATCHPAD_AFTER_RAM = PS2_RAM_SIZE + 0x10000u;
++#else
++constexpr uint32_t PS2_RAM_SIZE = 256u * 1024u * 1024u; // 256MB
++#endif
++constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for the RAM size's alignment
++constexpr uint32_t PS2_RAM_BASE = 0x00000000;          // Physical base of RDRAM
++constexpr uint32_t PS2_SCRATCHPAD_BASE = 0x70000000;
++constexpr uint32_t PS2_SCRATCHPAD_ALIAS_BASE = 0xF0000000;
++constexpr uint32_t PS2_SCRATCHPAD_SIZE = 16u * 1024u;  // 16KB
++constexpr uint32_t PS2_IO_BASE = 0x10000000;           // Base for many I/O regs (Timers, DMAC, INTC)
++constexpr uint32_t PS2_IO_SIZE = 0x10000;              // 64KB
++constexpr uint32_t PS2_BIOS_BASE = 0x1FC00000;         // Or BFC00000 depending on KSEG
++constexpr uint32_t PS2_BIOS_SIZE = 4u * 1024u * 1024u; // 4MB
++
++constexpr uint32_t PS2_VU0_CODE_BASE = 0x11000000; // Base address as seen from EE
++constexpr uint32_t PS2_VU0_DATA_BASE = 0x11004000;
++constexpr uint32_t PS2_VU0_CODE_SIZE = 4u * 1024u; // 4KB Micro Memory
++constexpr uint32_t PS2_VU0_DATA_SIZE = 4u * 1024u; // 4KB Data Memory (VU Mem)
++
++constexpr uint32_t PS2_VU1_CODE_BASE = 0x11008000;
++constexpr uint32_t PS2_VU1_DATA_BASE = 0x1100C000;
++constexpr uint32_t PS2_VU1_MEM_BASE = PS2_VU1_CODE_BASE; // Alias used by older code paths
++constexpr uint32_t PS2_VU1_CODE_SIZE = 16u * 1024u;      // 16KB Micro Memory
++constexpr uint32_t PS2_VU1_DATA_SIZE = 16u * 1024u;      // 16KB Data Memory (VU Mem)
++
++constexpr uint32_t PS2_GS_BASE = 0x12000000;
++constexpr uint32_t PS2_GS_PRIV_REG_BASE = PS2_GS_BASE; // GS Privileged Registers
++constexpr uint32_t PS2_GS_PRIV_REG_SIZE = 0x2000;
++constexpr size_t PS2_GS_VRAM_SIZE = 4u * 1024u * 1024u; // 4MB GS VRAM
++
++#endif // PS2_MEMORY_MAP_H
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
+--- a/ps2xRuntime/include/runtime/ps2_vu1.h
++++ b/ps2xRuntime/include/runtime/ps2_vu1.h
+@@ -1,40 +1,13 @@
+ #ifndef PS2_VU1_H
+ #define PS2_VU1_H
+ 
++#include "ps2_vu1_state.h"
+ #include <array>
+ #include <cstdint>
+ 
+ class GS;
+ class PS2Memory;
+ 
+-struct VU1State
+-{
+-    float vf[32][4];
+-    int32_t vi[16];
+-    float acc[4];
+-    float q;
+-    float p;
+-    float i;
+-    uint32_t r;
+-    uint32_t pc;
+-    uint32_t mac;
+-    uint32_t clip;
+-    uint32_t status;
+-    uint64_t cycles;
+-    bool ebit;
+-    bool haltAfterDelaySlot;
+-    bool dBitEnabled;
+-    bool tBitEnabled;
+-    bool stoppedByD;
+-    bool stoppedByT;
+-    uint32_t top;  // VIF TOP visible to XTOP
+-    uint32_t itop; // VIF ITOP visible to XITOP
+-
+-    bool branchPending;
+-    uint32_t branchTarget;
+-    uint32_t branchDelay;
+-};
+-
+ class VU1Interpreter
+ {
+ public:
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1_state.h b/ps2xRuntime/include/runtime/ps2_vu1_state.h
+new file mode 100644
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_vu1_state.h
+@@ -0,0 +1,36 @@
++#ifndef PS2_VU1_STATE_H
++#define PS2_VU1_STATE_H
++
++// A VU's registers, apart from ps2_vu1.h: a game's own VU1 routines compiled on their own (a game module) include this alone.
++
++#include <cstdint>
++
++struct VU1State
++{
++    float vf[32][4];
++    int32_t vi[16];
++    float acc[4];
++    float q;
++    float p;
++    float i;
++    uint32_t r;
++    uint32_t pc;
++    uint32_t mac;
++    uint32_t clip;
++    uint32_t status;
++    uint64_t cycles;
++    bool ebit;
++    bool haltAfterDelaySlot;
++    bool dBitEnabled;
++    bool tBitEnabled;
++    bool stoppedByD;
++    bool stoppedByT;
++    uint32_t top;  // VIF TOP visible to XTOP
++    uint32_t itop; // VIF ITOP visible to XITOP
++
++    bool branchPending;
++    uint32_t branchTarget;
++    uint32_t branchDelay;
++};
++
++#endif // PS2_VU1_STATE_H

@@ -1,0 +1,66 @@
+# The grass's VU1 program (tools/make_vu1_grass.py): its pieces (VU1 address, offset in the executable, bytes),
+# where it is entered, and how far back its lagging reads look (tools/vu1_grass47dd_lags.json)
+piece 0 4de060 1104
+piece 450 4ddbb0 48
+piece 480 4fa050 3840
+piece 1380 4e1e10 3872
+piece 22a0 4faf50 1936
+piece 2a30 4e0ec0 704
+piece 2cf0 4de840 2416
+piece 3660 4e0160 448
+piece 3820 5042b0 832
+piece 3b60 4ff510 944
+piece 3f10 502900 208
+crc32 740cd61b
+entry 10
+entry f8
+call 1380
+lag 15e0 clip 2
+lag 15e8 clip 2
+lag 15f8 clip 1
+lag 1600 clip 0
+lag 17a8 clip 1
+lag 17b8 clip 0
+lag 1870 p 0
+lag 19a0 clip 2
+lag 19a8 clip 1
+lag 19c0 clip 1
+lag 19d0 clip 1
+lag 19e8 clip 1
+lag 19f0 clip 0
+lag 1af0 q 0
+lag 1b78 status 0
+lag 1c30 q 1
+lag 1c38 q 1
+lag 1c48 q 0
+lag 1c50 q 0
+lag 1c58 clip 1
+lag 1c68 clip 1
+lag 1c80 clip 1
+lag 1cc8 clip 0
+lag 1cf0 q 1
+lag 1cf8 q 1
+lag 1d08 q 0
+lag 1d10 q 0
+lag 1d18 clip 1
+lag 1d28 clip 1
+lag 1d48 clip 1
+lag 1d58 clip 0
+lag 1e08 q 1
+lag 1e10 q 1
+lag 1e20 clip 1
+lag 1e20 q 0
+lag 1e28 q 0
+lag 1e38 clip 1
+lag 1e50 clip 1
+lag 1e60 clip 0
+lag 1ec8 q 1
+lag 1ed0 q 1
+lag 1ed8 clip 0
+lag 1ee0 q 0
+lag 1ee8 q 0
+lag 1ef8 clip 0
+lag 1f18 clip 1
+lag 1f28 clip 0
+lag 2028 status 0
+lag 20c8 status 0

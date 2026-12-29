@@ -32,9 +32,13 @@
 #include <cstdlib>
 #include <cstring>
 
+#if !defined(PS2X_GAME_MODULE)
 void sub_001B2630_0x1b2630(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 void sub_001B2760_0x1b2760(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 void sub_001B2DD0_0x1b2dd0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+#else
+#include "game_module.h"
+#endif
 
 namespace frustum_native
 {
@@ -45,6 +49,13 @@ namespace frustum_native
         constexpr uint32_t kCond = 0x800000u; // (fcr31's condition bit)
 
         PS2Runtime::RecompiledFunction g_test = nullptr; // (the recompiled Test, for the calls this does not take)
+        // (the game's own Test and its two box tests, to see that nothing has replaced them)
+#if defined(PS2X_GAME_MODULE)
+        PS2Runtime::RecompiledFunction g_ownTest = nullptr, g_ownPlane = nullptr, g_ownSphere = nullptr; // (from the game module, at install)
+#else
+        constexpr PS2Runtime::RecompiledFunction g_ownTest = &sub_001B2DD0_0x1b2dd0, g_ownPlane = &sub_001B2630_0x1b2630,
+                                                 g_ownSphere = &sub_001B2760_0x1b2760;
+#endif
 
         // The general registers as the register cache writes them: the low 64 bits, the upper 64 kept.
         PS2_FORCEINLINE uint64_t lo(const R5900Context *ctx, int n)
@@ -184,8 +195,8 @@ namespace frustum_native
         // (decomp: Test__10mlxFrustumCFRC13mlxAlignedBoxRQ210mlxFrustum10ClipStatus).
         void mlxFrustum_Test(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (ctx->pc != kTest || PS2_CALL_TARGET_IN(kPlane) != &sub_001B2630_0x1b2630 ||
-                PS2_CALL_TARGET_IN(kSphere) != &sub_001B2760_0x1b2760) [[unlikely]]
+            if (ctx->pc != kTest || PS2_CALL_TARGET_IN(kPlane) != g_ownPlane ||
+                PS2_CALL_TARGET_IN(kSphere) != g_ownSphere) [[unlikely]]
             {
                 g_test(rdram, ctx, runtime);
                 return;
@@ -305,8 +316,10 @@ namespace frustum_native
         if (const char *e = std::getenv("TF_FRUSTUM_NATIVE"); e && *e == '0')
             return;
         g_test = runtime.lookupFunction(kTest);
-        if (g_test != &sub_001B2DD0_0x1b2dd0 || runtime.lookupFunction(kPlane) != &sub_001B2630_0x1b2630 ||
-            runtime.lookupFunction(kSphere) != &sub_001B2760_0x1b2760)
+#if defined(PS2X_GAME_MODULE)
+        g_ownTest = game_module::original(kTest), g_ownPlane = game_module::original(kPlane), g_ownSphere = game_module::original(kSphere);
+#endif
+        if (g_test != g_ownTest || runtime.lookupFunction(kPlane) != g_ownPlane || runtime.lookupFunction(kSphere) != g_ownSphere)
         {
             std::fprintf(stderr, "[frustum] mlxFrustum::Test left recompiled: it or a box test is replaced\n");
             return;

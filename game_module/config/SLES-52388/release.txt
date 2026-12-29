@@ -1,0 +1,4 @@
+serial SLES-52388
+elf_name SLES_523.88
+elf_size 6088572
+elf_crc32 a0dba384

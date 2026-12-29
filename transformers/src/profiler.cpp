@@ -11,6 +11,7 @@
 #if defined(_WIN32)
 
 // Before windows.h, whose macros clash with names in the runtime headers.
+#include "disc_art.h"
 #include "install_layout.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -70,10 +71,14 @@ void tfSetWindowIcon(void *window)
 {
     HWND hwnd = static_cast<HWND>(window);
     HINSTANCE module = GetModuleHandleW(nullptr);
-    if (!hwnd || !FindResourceW(module, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(14) /* RT_GROUP_ICON */))
+    const std::filesystem::path made = disc_art::picture("icon.ico"); // (made on the player's device: disc_art.h)
+    if (!hwnd || (made.empty() && !FindResourceW(module, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(14) /* RT_GROUP_ICON */)))
         return;
     const auto load = [&](int size)
-    { return static_cast<HICON>(LoadImageW(module, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)); };
+    {
+        return static_cast<HICON>(made.empty() ? LoadImageW(module, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
+                                               : LoadImageW(nullptr, made.c_str(), IMAGE_ICON, size, size, LR_LOADFROMFILE));
+    };
     if (HICON big = load(GetSystemMetrics(SM_CXICON)))
         SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
     if (HICON small = load(GetSystemMetrics(SM_CXSMICON)))

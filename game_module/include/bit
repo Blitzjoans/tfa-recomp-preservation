@@ -1,0 +1,11 @@
+#pragma once
+#include <stdint.h>
+namespace std
+{
+constexpr int countl_zero(uint32_t x) noexcept { return x ? __builtin_clz(x) : 32; }
+template <typename To, typename From>
+__attribute__((always_inline)) constexpr To bit_cast(const From &from) noexcept
+{
+    return __builtin_bit_cast(To, from);
+}
+}

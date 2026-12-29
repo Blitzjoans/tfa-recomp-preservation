@@ -28,6 +28,13 @@ if(VITA)
     include("${CMAKE_CURRENT_SOURCE_DIR}/vita/vita.cmake")
 endif()
 
+# The program without the game's code (game_module/README.md): it holds nothing made from the disc, and loads the game's code - a library
+# made on the player's device - when it starts. OFF: the translated code in work/ is compiled into the program (build.ps1).
+option(TF_GAME_MODULE "Build the program without the game's code, which it loads from a library of its own" OFF)
+if(TF_GAME_MODULE)
+    add_compile_definitions(PS2X_GAME_MODULE=1)
+endif()
+
 set(PS2RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/PS2Recomp")
 if(NOT EXISTS "${PS2RECOMP_DIR}/ps2xRuntime/CMakeLists.txt")
     message(FATAL_ERROR "PS2Recomp submodule is missing. Run: git submodule update --init --recursive")

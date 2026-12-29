@@ -1,0 +1,6 @@
+#pragma once
+#include <math.h>
+namespace std
+{
+inline double fabs(double x) { return __builtin_fabs(x); }
+}
