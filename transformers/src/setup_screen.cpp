@@ -1519,7 +1519,8 @@ namespace setup_screen
                 if (m_reader.device == Device::Pad && !m_reader.sony)
                     switch (pad_look::look())
                     {
-                    case pad_look::Look::PlayStation: break;
+                    case pad_look::Look::PlayStation:
+                    case pad_look::Look::PlayStation2: break; // (Cross and Circle: the same on both)
                     case pad_look::Look::Nintendo: set = "switch"; break;
                     case pad_look::Look::Steam: set = "steam"; break;
                     default: set = "xbox"; break;

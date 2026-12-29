@@ -109,6 +109,8 @@ namespace game_menu_list
         {Page::F1Only, "TF_CROSSHAIR_GAP", "Crosshair gap", kNone, nullptr},               // (the same)
         {Page::F1Only, "TF_CROSSHAIR_DOT", "Crosshair dot", kNone, nullptr},               // (the same)
         {Page::F1Only, "TF_FOG_STRENGTH", "Distance haze", kNone, nullptr},                // the Graphics pages are full (preset members)
+        {Page::F1Only, "TF_SOFT_PARTICLES", "Soft particles", kNone, nullptr},             // (the same)
+        {Page::F1Only, "TF_SOFT_SHOTS", "Soft shots", kNone, nullptr},                     // (the same)
         {Page::F1Only, "TF_TREE_DITHER", "Tree change", kNone, nullptr},                   // the tree rows follow "Trees" (above)
         {Page::F1Only, "TF_LOD_DITHER", "Scenery change", kNone, nullptr},                 // (the same, for the level's own pieces)
         {Page::F1Only, "TF_FOREST_TRUNK_PICTURES", "Trunk-only trees: picture to 3D", kNone, nullptr}, // the tree rows follow "Trees" (above)
@@ -127,6 +129,10 @@ namespace game_menu_list
         {Page::F1Only, "TF_OCCLUSION_CULL", "Hidden objects", kNone, nullptr},
         {Page::F1Only, "TF_SMALL_OBJECTS", "Tiny distant objects", kNone, nullptr},
         {Page::F1Only, "TF_CULL_MARGIN", "Beyond the picture's edges", kNone, nullptr},
+        {Page::F1Only, "TF_LANGUAGE", "Language", kNone, nullptr},
+        {Page::F1Only, "TF_MENU_TEXT", "Menu text", kNone, nullptr},
+        {Page::F1Only, "TF_DECK_UPSCALE", "Upscaling on the Deck", kNone, nullptr},
+        {Page::F1Only, "TF_PHONE_SOUND", "Sound on the phone", kNone, nullptr},
     };
 
     inline constexpr unsigned kEntryCount = sizeof(kEntries) / sizeof(kEntries[0]);

@@ -339,7 +339,7 @@ namespace nr::frame
         // Its content key (0: none - not a converted game texture, or its texels' hash not made).
         uint64_t contentOf(const Texture &t)
         {
-            if (t.upscaled || t.format != 0u || !t.pixelHash || (t.pending && !t.pending->done.load(std::memory_order_acquire)) || t.keys || t.xbox || t.nintendo || t.steam || t.pixels.empty())
+            if (t.upscaled || t.format != 0u || !t.pixelHash || (t.pending && !t.pending->done.load(std::memory_order_acquire)) || t.keys || t.xbox || t.nintendo || t.steam || t.ps2 || t.pixels.empty())
                 return 0u;
             uint64_t h = t.pixelHash;
             for (const uint64_t v : {static_cast<uint64_t>(t.width) << 32 | t.height, static_cast<uint64_t>(t.gameMips)})
@@ -865,6 +865,8 @@ namespace nr::frame
             // the prompts follow the device from one picture to the next)
             if (texture->keys && keyPromptsShown())
                 return textureFor(texture->keys, standInOk);
+            if (texture->ps2 && ps2PromptsShown())
+                return textureFor(texture->ps2, standInOk);
             if (texture->nintendo && switchPromptsShown())
                 return textureFor(texture->nintendo, standInOk);
             if (texture->steam && steamPromptsShown())
@@ -4593,7 +4595,13 @@ namespace nr::frame
                 const float forward = mayBeSoft && softShots() && !draw.mesh->particle ? spriteForward(draw, pass) * std::min(softParticles() / 20000.0f, 2.0f) : 0.0f;
                 const bool soft = mayBeSoft && (draw.mesh->particle || forward > 0.0f);
                 const float softRange = forward > 0.0f ? forward : softParticles();
-                const bool readsDepth = fog || soft;
+                // (A draw after one of those that does not write the depth either leaves it as it is, read-only: put back and forth for
+                // every other sprite, each change ended the pass - a dozen and more a frame, each one the whole picture loaded and
+                // stored again on a phone's tiled GPU.)
+                static const bool depthKept = !(std::getenv("TF_NATIVE_ZWALT") && *std::getenv("TF_NATIVE_ZWALT")) &&
+                                              !(std::getenv("TF_NATIVE_DEPTHKEEP") && *std::getenv("TF_NATIVE_DEPTHKEEP") == '0');
+                const bool writesDepth = ((pass.zbuf >> 32) & 1u) == 0u;
+                const bool readsDepth = fog || soft || (depthKept && currentFog && &tg == current && !writesDepth);
                 if (&tg != current || readsDepth != currentFog)
                 {
                     dev.use(tg.id, gfx::UseFor::Draw);

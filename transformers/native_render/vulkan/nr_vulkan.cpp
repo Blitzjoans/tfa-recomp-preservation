@@ -41,6 +41,7 @@
 #include "nr_frame.h"
 #include "nr_glshare.h" // (d3d::SharedPicture: the hand-over's metadata)
 #include "nr_grassgpu.h"
+#include "nr_install.h"
 #include "nr_hlsl_sources.h" // (generated at build time from nr_d3d.cpp: extract_hlsl.cmake)
 #if defined(__linux__)
 #include "nr_picture_mailbox.h" // (Published: the TF_VK_ALONE CPU hand-over, tested by tests/vulkan_picture_tests.cpp)
@@ -346,6 +347,8 @@ namespace nr::vulkan
             uint64_t staleSlots = 0, movedForRead = 0; // (resolve: slots read as white, targets moved to be read - all frames)
             // ---- the recording's state (milestone 2) ----
             bool rendering = false;            // dynamic rendering begun (ended before copies, clears, layout changes)
+            VkRect2D area{};                   // (the part of the target it is for: flush)
+            bool tiled = false;                // (a phone's GPU: only the part drawn into loaded and stored)
             gfx::TargetId target = 0;          // setTarget's
             bool withDepth = false;
             gfx::PipelineDesc desc{};          // setPipeline's
@@ -622,21 +625,34 @@ namespace nr::vulkan
             ++frame::g_cntBarriers;
         }
 
+        // (TF_VK_PASS_TRACE=1, a measuring aid: the renderings of one frame every ten seconds - the target, its draws, and the line of
+        // this file that ended it. Each one loads and stores its whole target on a phone's tiled GPU.)
+        struct PassTrace
+        {
+            uint32_t target, w, h, draws;
+            bool depth;
+            int line;
+        };
+        std::vector<PassTrace> g_passTrace;
+        bool g_passTraceOn = false;
+
         // Dynamic rendering ended: before anything that may not happen inside it (a barrier, a copy, a transfer clear).
-        void endRendering()
+        void endRendering(int line = __builtin_LINE())
         {
             if (g.rendering)
             {
                 vkCmdEndRendering(g.cmd[g.slot]);
                 g.rendering = false;
+                if (g_passTraceOn && !g_passTrace.empty())
+                    g_passTrace.back().line = line;
             }
         }
 
-        void moveTo(Image &im, VkImageLayout to)
+        void moveTo(Image &im, VkImageLayout to, int line = __builtin_LINE())
         {
             if (!im.image || im.layout == to || !g.recording)
                 return;
-            endRendering();
+            endRendering(line);
             transition(g.cmd[g.slot], im.image, im.aspect, im.layout, to);
             im.layout = to;
         }
@@ -2196,6 +2212,7 @@ namespace nr::vulkan
                 d.presentId = g.presentId;
                 d.presentWait = g.presentWait;
                 d.timeline = g.timeline;
+                g.tiled = vk::window::onPhone();
                 vk::window::deviceReady(d);
             }
             else if (g.surface)
@@ -3245,6 +3262,8 @@ namespace nr::vulkan
                     si.signalSemaphoreCount = 1u;
                     si.pSignalSemaphores = &g.timeline;
                 }
+                // (the graphics chip full: this frame goes behind the window's, not before it - waitTurn)
+                const bool atOnce = windowPicture >= 0 && vk::window::waitTurn(windowPicture);
                 {
                     std::lock_guard<std::mutex> q(vk::window::queueMutex());
                     if (!ok(vkQueueSubmit(g.queue, 1, &si, g.fence[s]), "vkQueueSubmit"))
@@ -3260,7 +3279,7 @@ namespace nr::vulkan
                     if (pace::mode() != 0)
                     {
                         pace::Moment moment;
-                        moment.dueNs = dueNs;
+                        moment.dueNs = atOnce ? 0 : dueNs;
                         if (end.frame)
                         {
                             moment.periodNs = end.frame->periodNs;
@@ -3309,6 +3328,19 @@ namespace nr::vulkan
                     releaseReadback(shotRead);
                 }
                 savePipelineCache(); // (when new pipelines have settled)
+                if (g_passTraceOn)
+                {
+                    static bool begun = false; // (from the next frame's start to its end)
+                    if (begun)
+                    {
+                        for (const PassTrace &p : g_passTrace)
+                            std::fprintf(stderr, "[pass] target %u %ux%u%s: %u draws, ended at line %d\n", p.target, p.w, p.h, p.depth ? " with depth" : "", p.draws, p.line);
+                        std::fprintf(stderr, "[pass] ---- %zu\n", g_passTrace.size());
+                        g_passTraceOn = false;
+                    }
+                    begun = !begun;
+                    g_passTrace.clear();
+                }
                 const double seconds = std::chrono::duration<double>(Clock::now() - g.since).count();
                 if (seconds >= 10.0)
                 {
@@ -3321,6 +3353,19 @@ namespace nr::vulkan
                                  static_cast<unsigned long long>(g.drawsThisFrame), static_cast<unsigned long long>(g.setChangesThisFrame),
                                  static_cast<unsigned long long>(g.setsThisFrame), g.sets.size(), g.pipelines.size(),
                                  static_cast<unsigned long long>(g.staleSlots), static_cast<unsigned long long>(g.movedForRead));
+                    // (what tells a slow phone's log apart: the size drawn, the passes - each one loads and stores its whole target
+                    // on a tiled GPU -, and the memory, which must not grow while one level is played)
+                    static uint64_t frames = 0, passes = 0, pixels = 0, copies = 0;
+                    const double n = static_cast<double>(std::max<uint64_t>(1u, g.frameIndex - frames));
+                    std::fprintf(stderr, "[vulkan] the picture %ux%u, the GPU %.1f ms a frame (90th percentile %.1f), the window's own %.1f ms a picture; a frame: %.0f passes over %.1f million pixels, "
+                                         "%.0f copies; %u textures, video memory %llu of %llu MB\n",
+                                 g.picW, g.picH, nr::gpuFrameMs(0.5, 240), nr::gpuFrameMs(0.9, 240), static_cast<double>(frame::g_windowGpuMs.load(std::memory_order_relaxed)),
+                                 static_cast<double>(frame::g_cntPasses - passes) / n,
+                                 static_cast<double>(frame::g_cntPassPixels - pixels) / n / 1.0e6, static_cast<double>(frame::g_cntCopies - copies) / n,
+                                 g.texturesLive, static_cast<unsigned long long>(videoMemory(false) >> 20), static_cast<unsigned long long>(videoMemory(true) >> 20));
+                    if (static const bool trace = envIs("TF_VK_PASS_TRACE", "1"); trace)
+                        g_passTraceOn = true;
+                    frames = g.frameIndex, passes = frame::g_cntPasses, pixels = frame::g_cntPassPixels, copies = frame::g_cntCopies;
                     g.presented = g.notPresented = g.noWindowPicture = 0;
                     g.since = Clock::now();
                 }
@@ -3467,7 +3512,7 @@ namespace nr::vulkan
                     return;
                 VkClearColorValue v{};
                 std::memcpy(v.float32, rgba, 4u * sizeof(float));
-                if (g.rendering && id == g.target)
+                if (g.rendering && id == g.target && g.area.extent.height == im.h)
                 {
                     const VkClearAttachment a{VK_IMAGE_ASPECT_COLOR_BIT, 0u, VkClearValue{v}};
                     const VkClearRect r{{{0, 0}, {im.w, im.h}}, 0u, 1u};
@@ -3488,7 +3533,7 @@ namespace nr::vulkan
                 Image &im = depthOf(*t);
                 if (!im.image) // (a target made without depth: none to clear)
                     return;
-                if (g.rendering && id == g.target && g.withDepth && im.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                if (g.rendering && id == g.target && g.withDepth && im.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL && g.area.extent.height == im.h)
                 {
                     VkClearValue cv{};
                     cv.depthStencil = {value, 0u};
@@ -4109,8 +4154,32 @@ namespace nr::vulkan
                 for (int k = 0; k < 3; ++k)
                     b[k] = resolve(g.tex[k], &col, dep);
                 const VkCommandBuffer c = g.cmd[g.slot];
+                // The part of the target the rendering is for. A phone's tiled GPU loads and stores all of it, and the game keeps its
+                // two frame buffers one above the other, one tall target here: half of it where the draw's scissor is in one half -
+                // and all of it from the first draw that is not.
+                const auto scissorIn = [](const VkRect2D &a)
+                {
+                    const VkRect2D &s = g.boundScissor;
+                    return s.extent.height == 0u || s.extent.width == 0u ||
+                           (s.offset.y >= a.offset.y && static_cast<int64_t>(s.offset.y) + s.extent.height <= static_cast<int64_t>(a.offset.y) + a.extent.height);
+                };
+                bool wide = !g.tiled || !g.haveScissor || col.h < 512u || (col.h & 1u) != 0u;
+                if (g.rendering && g.area.extent.height != col.h && !scissorIn(g.area))
+                {
+                    endRendering();
+                    wide = true;
+                }
                 if (!g.rendering)
                 {
+                    g.area = {{0, 0}, {col.w, col.h}};
+                    if (!wide)
+                    {
+                        const VkRect2D upper{{0, 0}, {col.w, col.h / 2u}}, lower{{0, static_cast<int32_t>(col.h / 2u)}, {col.w, col.h / 2u}};
+                        if (scissorIn(upper))
+                            g.area = upper;
+                        else if (scissorIn(lower))
+                            g.area = lower;
+                    }
                     // Drawn into again with its layout as it was left - by another pass of this frame, or by the frame before: no
                     // transition orders the two, and only the order inside one rendering is given. Without a dependency a tiled
                     // GPU (a phone's) may load what the pass before has not written yet: parts of the picture missing now and then.
@@ -4144,14 +4213,20 @@ namespace nr::vulkan
                         da.storeOp = readOnly ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE;
                     }
                     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-                    ri.renderArea = {{0, 0}, {col.w, col.h}};
+                    ri.renderArea = g.area;
                     ri.layerCount = 1u;
                     ri.colorAttachmentCount = 1u;
                     ri.pColorAttachments = &ca;
                     ri.pDepthAttachment = dep ? &da : nullptr;
                     vkCmdBeginRendering(c, &ri);
                     g.rendering = true;
+                    ++frame::g_cntPasses;
+                    if (g_passTraceOn)
+                        g_passTrace.push_back({g.target, col.w, g.area.extent.height, 0u, dep != nullptr, 0});
+                    frame::g_cntPassPixels += static_cast<uint64_t>(col.w) * g.area.extent.height * (dep ? 2u : 1u);
                 }
+                if (g_passTraceOn && !g_passTrace.empty())
+                    ++g_passTrace.back().draws;
                 if (pipeline != g.boundPipeline)
                 {
                     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);

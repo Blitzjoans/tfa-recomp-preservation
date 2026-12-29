@@ -45,6 +45,8 @@ its own settings, and all of them share the saved games.
 - The whole game as an app: Vulkan, gamepads by Bluetooth or USB, touch controls, five languages.
 - The frame rate follows the phone's screen, with fixed limits and no limit as other choices. It goes back to 60 when the phone
   gets warm or cannot keep up.
+- The picture's size follows what the graphics chip manages, and each pass loads only the part of the picture it touches.
+- The touch controls show the PS2 pad's buttons. A connected gamepad shows its own.
 - The game is installed inside the app from your disc's image, or from a `.zip` that holds it.
 - Sound up to 200 % with a limiter, and a log you can share after a crash.
 - Needs Android 13 and a GPU with the Vulkan features listed in [android/README.md](android/README.md). Most Mali GPUs lack one.
@@ -58,7 +60,8 @@ Each of these has its own row in F1.
 - **Trees** go from picture to 3D model pixel by pixel.
 - **Motion blur:** the PS2's own, which the port's renderer did not draw, and an optional short one when you transform.
 - **CRT filter:** a TV by AV cable, a TV by SCART, a studio monitor or a computer monitor, with strength and curved glass.
-- **Soft shots and explosions:** smoke and flashes fade where they meet a wall instead of being cut in a straight line.
+- **Soft particles** and **Soft shots and explosions:** smoke and flashes fade where they meet a wall instead of being cut in a
+  straight line. Each has its row in F1 > Graphics > Effects.
 - **FSR** explains itself: which one runs now, which ones your graphics card can use, and a button to turn it on. FSR 1 also works
   under Vulkan.
 

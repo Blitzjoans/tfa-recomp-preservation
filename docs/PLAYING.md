@@ -203,6 +203,8 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Preset | Low, Medium, High or Ultra (and PS2 in the PS2 mode): one choice for the settings below. It stays chosen when you change one of them: the row says how many differ, each of them is marked **Changed**, and **Reset N changed settings to ...** puts them back. |
 | Render scale | How many of the window's pixels the picture is drawn with, on both axes. |
 | Horizontal resolution | Full, 75%, 67% or 50% of the window's width, every line kept: sharper than a render scale that saves as much. It does not add to a render scale already below it. |
+| Soft particles | Smoke columns and spray fade out where they meet a wall or the ground: Off, or how far from it they begin to. |
+| Soft shots and explosions | The same for the smoke, flashes and light of a fight. |
 | Internal buffers | Exact: the scene drawn at exactly the size you see, about a fifth less work for built-in graphics at a 100% render scale. Larger: the next whole multiple of the console's. |
 | Renderer | Native (the new Direct3D 12 renderer, faster and sharper) or Emulated (the PS2's look). |
 | Draw distance | How far you see detail. Under Advanced: scenery, forest, far trees, grass and ground detail separately. |

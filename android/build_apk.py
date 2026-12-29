@@ -140,8 +140,12 @@ def package(tools, serial):
             image.save(work / "assets" / to, "PNG", optimize=True)
             names.append(to.as_posix())
         used = set()
-        for kind in ("text_ps5", "text_xbox", "text_switch"):
+        # (text_ps2: the touch controls' buttons, the console's own; only the images with buttons in them, the letters are text_ps5's)
+        buttons = {f.stem for f in (fonts / "text_xbox").rglob("*.png")}
+        for kind in ("text_ps5", "text_xbox", "text_switch", "text_ps2"):
             for f in sorted((fonts / kind).rglob("*.png")):
+                if kind == "text_ps2" and f.stem not in buttons:
+                    continue
                 image = Image.open(f).convert("RGBA")
                 size = (image.width // 2, image.height // 2)
                 plain = image.getchannel("A").getextrema() == (255, 255)

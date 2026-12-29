@@ -54,6 +54,11 @@ namespace nr
     {
         return mode == kPadPromptsSteam || (mode == kPadPromptsAuto && steam && followDevice && !ps2Symbols);
     }
+    // The console's own pad (SELECT and START, not a DualSense's Create and Options): a phone's touch controls, drawn as that pad.
+    inline bool usePs2Prompts(int mode, bool touchControls, bool followDevice, bool ps2Symbols)
+    {
+        return mode == kPadPromptsAuto && touchControls && followDevice && !ps2Symbols;
+    }
     inline bool useXboxPrompts(const std::string &setting, bool sony, bool followDevice = true, bool ps2Symbols = false)
     {
         return useXboxPrompts(padPromptsFrom(setting), sony, followDevice, ps2Symbols);

@@ -483,6 +483,9 @@ namespace nr::frame
     // with and without the clipping shader, target changes, draws, target copies - TODO 94)
     inline uint64_t g_cntBarriers = 0, g_cntPso = 0, g_cntGsSwitch = 0, g_cntTargets = 0, g_cntDraws = 0, g_cntIndices = 0, g_cntGsIndices = 0;
     inline uint64_t g_cntCopies = 0, g_cntScissors = 0, g_cntFactors = 0;
+    // (Vulkan's window) Its own work on the GPU a picture, in ms (the enlarging, the CRT filter, the menus): measured on a phone, 0 elsewhere.
+    inline std::atomic<float> g_windowGpuMs{0.0f};
+    inline uint64_t g_cntPasses = 0, g_cntPassPixels = 0; // (Vulkan: the renderings begun, and the pixels each loads and stores)
     inline uint64_t g_picturesMade = 0;                 // the picture's surfaces made (again)
     inline double g_frameGpu = 0.0, g_slotWaitMs = 0.0; // the whole frame on the GPU; the render thread waiting for a frame slot
     inline uint32_t g_frameGpuFrames = 0;

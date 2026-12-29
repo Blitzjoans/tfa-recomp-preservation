@@ -966,7 +966,7 @@ namespace mod_menu
             {"lright", "Move right"},         {"r1", "Fire (R1)"},             {"r3", "R3 (recon zoom; the right mouse button runs recon mode)"},
             {"l1", "Jump / movement Mini-Con (L1)"}, {"triangle", "Transform (Triangle)"},
             {"r2", "Mini-Con ability (R2)"},  {"l2", "Mini-Con ability (L2)"}, {"start", "Pause (Start)"},
-            {"select", "Select"},             {"cross", "Cross (menus: confirm)"}, {"circle", "Circle (menus: back)"},
+            {"select", "SELECT"},             {"cross", "Cross (menus: confirm)"}, {"circle", "Circle (menus: back)"},
             {"square", "Square"},             {"l3", "L3"},                    {"up", "D-pad up"},
             {"down", "D-pad down"},           {"left", "D-pad left"},          {"right", "D-pad right"},
             {"rup", "Look up (keys)"},        {"rdown", "Look down (keys)"},   {"rleft", "Look left (keys)"},
@@ -1611,7 +1611,7 @@ namespace mod_menu
             {"l1", "Jump / movement Mini-Con (L1)"}, {"r1", "Fire (R1)"}, {"l2", "Mini-Con ability (L2)"},
             {"r2", "Mini-Con ability (R2)"}, {"triangle", "Transform (Triangle)"}, {"r3", "Recon (R3)"},
             {"cross", "Cross (menus: confirm)"}, {"circle", "Circle (menus: back)"}, {"square", "Square"}, {"l3", "L3"},
-            {"start", "Pause (Start)"}, {"select", "Select"}, {"up", "D-pad up"}, {"down", "D-pad down"},
+            {"start", "Pause (Start)"}, {"select", "SELECT"}, {"up", "D-pad up"}, {"down", "D-pad down"},
             {"left", "D-pad left"}, {"right", "D-pad right"}};
         // The controller buttons, in the layout's order (up .. select), with the raylib button each is.
         const char *const kPadNames[16] = {"up", "down", "left", "right", "cross", "circle", "square", "triangle",
@@ -1624,6 +1624,8 @@ namespace mod_menu
                                     GAMEPAD_BUTTON_MIDDLE_LEFT};
         const char *const kPadPlayStation[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "Cross", "Circle", "Square",
                                                  "Triangle", "L1", "R1", "L2", "R2", "L3", "R3", "Options", "Create"};
+        const char *const kPadPs2[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "Cross", "Circle", "Square",
+                                         "Triangle", "L1", "R1", "L2", "R2", "L3", "R3", "START", "SELECT"}; // (as printed on it, in every language)
         const char *const kPadXbox[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "A", "B", "X", "Y",
                                           "LB", "RB", "LT", "RT", "LS", "RS", "Menu", "View"};
         const char *const kPadSwitch[16] = {"D-pad up", "D-pad down", "D-pad left", "D-pad right", "B", "A", "Y", "X",
@@ -1707,9 +1709,10 @@ namespace mod_menu
 
         void drawPadButtons()
         {
-            const bool xbox = ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::Xbox;
-            const pad_look::Look look = xbox ? pad_look::look() : pad_look::Look::PlayStation; // (the pad behind Steam Input, Nintendo's)
-            const char *const *names = look == pad_look::Look::Nintendo ? kPadSwitch : look == pad_look::Look::PlayStation ? kPadPlayStation
+            const bool xbox = ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::Xbox || (phone::on() && pad_look::look() != pad_look::Look::Unknown);
+            const bool touchPad = pad_look::look() == pad_look::Look::PlayStation2; // (a phone's touch controls: the console's names)
+            const pad_look::Look look = xbox || touchPad ? pad_look::look() : pad_look::Look::PlayStation; // (the pad behind Steam Input, Nintendo's)
+            const char *const *names = touchPad ? kPadPs2 : look == pad_look::Look::Nintendo ? kPadSwitch : look == pad_look::Look::PlayStation ? kPadPlayStation
                                        : look == pad_look::Look::Steam ? kPadSteam : kPadXbox;
             say::wrapped("Which controller button does what. Click Change, then press the controller button (Esc, or "
                                "waiting 8 seconds, cancels). The F1 menu's own buttons stay as they are.");
@@ -2738,7 +2741,7 @@ namespace mod_menu
             static double at = -1.0;
             static double gpu = 0.0;
             if (const double now = GetTime(); at < 0.0 || now - at > 1.0)
-                at = now, gpu = nr::gpuFrameMs(0.90, 60u);
+                at = now, gpu = nr::gpuFrameMs(0.90, 60u) + nr::frame::g_windowGpuMs.load(std::memory_order_relaxed);
             char ms[16];
             std::snprintf(ms, sizeof(ms), "%.1f", gpu);
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -3287,12 +3290,12 @@ namespace mod_menu
             keyRow("TF_FOG_STRENGTH"); // (TODO 399: Distance haze - a main row, the user 2026-11-16: not advanced)
             keyRow("TF_IMAGE_BLUR");
             keyRow("TF_TRANSFORM_BLUR");
+            keyRow("TF_SOFT_PARTICLES"); // (the two that end an effect softly where it meets the scenery: rows of their own, not advanced)
+            keyRow("TF_SOFT_SHOTS");
             if (advanced("graphics-effects"))
             {
                 keyRow("TF_NATIVE_BLOOM_STRENGTH");
                 keyRow("TF_MOTION_TRAILS");
-                keyRow("TF_SOFT_PARTICLES");
-                keyRow("TF_SOFT_SHOTS");
                 keyRow("TF_NATIVE_TONEMAP");
                 keyRow("TF_NATIVE_TONE_STRENGTH");
                 keyRow("TF_NATIVE_CLARITY");
@@ -4125,6 +4128,8 @@ namespace mod_menu
                 return ""; // (its buttons are on the picture)
             if (ps2x::sonypad::readHostPad(s))
                 return "CROSS  PAUSE     LEFT / RIGHT  10 SECONDS     CIRCLE  CLOSE";
+            if (IsGamepadAvailable(0) && pad_look::look() == pad_look::Look::PlayStation)
+                return "CROSS  PAUSE     LEFT / RIGHT  10 SECONDS     CIRCLE  CLOSE";
             if (IsGamepadAvailable(0))
                 return "A  PAUSE     LEFT / RIGHT  10 SECONDS     B  CLOSE";
             return "SPACE  PAUSE     LEFT / RIGHT  10 SECONDS     ESC  CLOSE";
@@ -4153,7 +4158,10 @@ namespace mod_menu
             ps2x::sonypad::InputState s;
             if (ps2x::sonypad::readHostPad(s))
                 return "PS  CLOSE     CROSS  SELECT     CIRCLE  BACK";
-            if (IsGamepadAvailable(0))
+            const pad_look::Look look = pad_look::look();
+            if (look == pad_look::Look::PlayStation && IsGamepadAvailable(0)) // (one the system reads, as on a phone: its PS button is the system's)
+                return "CREATE + OPTIONS  CLOSE     CROSS  SELECT     CIRCLE  BACK";
+            if (look != pad_look::Look::PlayStation2 && IsGamepadAvailable(0)) // (not a phone's touch controls: the finger, below)
                 return "VIEW + MENU  CLOSE     A  SELECT     B  BACK";
             if (menu_style::touch())
                 return "TAP  CHANGE     DRAG  SCROLL";
@@ -5120,6 +5128,43 @@ namespace mod_menu
                 const std::string label = hd_progress::makeLabel();
                 const std::string note = hd_progress::makeHdTextures();
                 std::fprintf(stderr, "[mod menu] TF_HD_BUTTON_AT: '%s' -> %s\n", label.c_str(), note.c_str());
+            }
+        }
+        // TF_SETTING_AT=<vblank>:<KEY>=<value>[,...] (tests): a setting chosen at that VBlank, as F1 chooses it, the menu not opened.
+        {
+            struct Change
+            {
+                unsigned long long at;
+                std::string key, value;
+            };
+            static std::vector<Change> changes = []
+            {
+                std::vector<Change> list;
+                std::string all = std::getenv("TF_SETTING_AT") ? std::getenv("TF_SETTING_AT") : "";
+                for (size_t from = 0; from < all.size();)
+                {
+                    const size_t comma = std::min(all.find(',', from), all.size());
+                    const std::string one = all.substr(from, comma - from);
+                    const size_t colon = one.find(':'), equals = one.find('=');
+                    if (colon != std::string::npos && equals != std::string::npos && equals > colon)
+                        list.push_back({std::strtoull(one.c_str(), nullptr, 10), one.substr(colon + 1u, equals - colon - 1u), one.substr(equals + 1u)});
+                    from = comma + 1u;
+                }
+                return list;
+            }();
+            while (!changes.empty() && runtime.eeScheduler().currentVSyncTick() >= changes.front().at)
+            {
+                const Change c = changes.front();
+                changes.erase(changes.begin());
+                bool found = false;
+                for (const SettingRow &r : ps2_settings::detail::rows())
+                    if (r.key == c.key)
+                    {
+                        ps2_settings::detail::choose(r.entry, c.value);
+                        found = true;
+                        break;
+                    }
+                std::fprintf(stderr, "[mod menu] TF_SETTING_AT: %s = %s%s\n", c.key.c_str(), c.value.c_str(), found ? "" : " (no such setting)");
             }
         }
         // TF_MOD_MENU_AT=<vblank> (tests): the menu opened at that VBlank (with TF_MENU_SHOT: its picture).

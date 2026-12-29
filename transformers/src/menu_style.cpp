@@ -585,12 +585,38 @@ namespace menu_style
         }
         const float size = textSize();
         const float width = ImGui::GetContentRegionAvail().x;
-        const float height = size * (touch() ? 2.5f : 2.0f);
+        const int count = static_cast<int>(choices.size());
+        // (the control's column, and what is left of the row for the name: a longer name - a phone's text is large for its screen,
+        // and other languages' words are longer - goes on two lines, a little smaller, and the row grows with them)
+        const float selWidth = std::min(width * 0.46f, size * 17.0f);
+        const float controlH = size * (touch() ? 2.5f : 2.0f) - size * 0.55f;
+        const ControlKind kind = controlKindOf(given, choices, selWidth, size);
+        ImFont *const nameFont = fonts().text;
+        const float nameLeft = size * 0.7f;
+        const float badgeWidth = badge.empty() ? 0.0f : fonts().heading->CalcTextSizeA(size * 0.5f, FLT_MAX, 0.0f, badge.c_str()).x + 10.0f + size * 0.6f;
+        float controlWidth = selWidth;
+        if (kind == ControlKind::Switch) // (its switch and its word alone)
+        {
+            controlWidth = controlH * 1.9f + size * 0.5f;
+            float word = 0.0f;
+            for (const std::string &c : choices)
+                word = std::max(word, nameFont->CalcTextSizeA(size * 0.92f, FLT_MAX, 0.0f, c.c_str()).x);
+            controlWidth += word;
+        }
+        const float nameRoom = std::max(size * 4.0f, width - nameLeft - badgeWidth - controlWidth - size * 1.1f);
+        float labelSize = size, wrapAt = 0.0f;
+        ImVec2 labelExtent = nameFont->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, label.c_str());
+        if (labelExtent.x > nameRoom)
+        {
+            labelSize = size * 0.88f;
+            wrapAt = nameRoom;
+            labelExtent = nameFont->CalcTextSizeA(labelSize, FLT_MAX, wrapAt, label.c_str());
+        }
+        const float height = std::max(size * (touch() ? 2.5f : 2.0f), wrapAt > 0.0f ? labelExtent.y + size * 0.6f : 0.0f);
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const ImVec2 b(a.x + width, a.y + height);
         ImGui::PushID(id);
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        const int count = static_cast<int>(choices.size());
         // (TODO 212) The controller: Cross flips an On / Off row, holds a row of more choices (Left / Right step it,
         // Cross sets it, Circle lets go), Circle at a held row lets go unchanged.
         int chosen = -1;
@@ -663,10 +689,8 @@ namespace menu_style
         }
         dl->AddLine(ImVec2(a.x, b.y - 1.0f), ImVec2(b.x, b.y - 1.0f), IM_COL32(255, 255, 255, 14));
         ImFont *textFont = fonts().text;
-        const float labelSize = size;
-        const ImVec2 labelExtent = textFont->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, label.c_str());
         const float labelY = a.y + (height - labelExtent.y) * 0.5f;
-        dl->AddText(textFont, labelSize, ImVec2(a.x + size * 0.7f, labelY), enabled ? kText : kDim, label.c_str());
+        dl->AddText(textFont, labelSize, ImVec2(a.x + nameLeft, labelY), enabled ? kText : kDim, label.c_str(), nullptr, wrapAt);
         if (!badge.empty())
         {
             ImFont *h = fonts().heading;
@@ -682,12 +706,10 @@ namespace menu_style
         // On / Off a switch, 2 to 4 short choices side by side, a numeric range of 5 or more a slider, anything else a
         // list that opens under its row with the current choice ticked. TF_MENU_CONTROLS=old: the "< value >" selector
         // for every row, as before. The controller is the same for each: Left / Right step, Cross holds or flips.
-        const float selWidth = std::min(width * 0.46f, size * 17.0f);
         const float selX = b.x - selWidth - size * 0.6f;
-        const float selH = height - size * 0.55f;
+        const float selH = controlH;
         const float selY = a.y + (height - selH) * 0.5f;
         const ImVec2 sa(selX, selY), sb(selX + selWidth, selY + selH);
-        const ControlKind kind = controlKindOf(given, choices, selWidth, size);
         const ImU32 valueCol = enabled ? IM_COL32(255, 255, 255, 255) : kDim;
         // (TODO 344) A row that takes no choice: its chosen value is grey too, not the live blue
         const ImU32 kOff = IM_COL32(70, 80, 96, 255);
@@ -782,9 +804,12 @@ namespace menu_style
             if (count > 0)
             {
                 const std::string &value = choices[static_cast<size_t>(std::clamp(current, 0, count - 1))];
-                const float vs = size * 0.92f;
-                const float room = selWidth - selH * 1.3f;
+                float vs = size * 0.92f;
+                const float room = selWidth - selH * 0.95f - size * 0.6f;
                 std::string shown = value;
+                // (a value a little too long is written smaller, down to three quarters, before any of it is left out)
+                if (const float whole = textFont->CalcTextSizeA(vs, FLT_MAX, 0.0f, shown.c_str()).x; whole > room)
+                    vs = std::max(vs * 0.75f, vs * room / whole * 0.995f);
                 while (shown.size() > 3 && textFont->CalcTextSizeA(vs, FLT_MAX, 0.0f, shown.c_str()).x > room)
                 {
                     shown.resize(shown.size() - 4);
@@ -806,8 +831,13 @@ namespace menu_style
         const float listTall = static_cast<float>(count) * (size * 1.15f + listGap) + ImGui::GetStyle().WindowPadding.y * 2.0f;
         const float under = static_cast<float>(GetScreenHeight()) - sb.y - size * 0.6f, over = sa.y - size * 0.6f;
         const bool listOver = listTall > under && over > under;
-        ImGui::SetNextWindowPos(ImVec2(selX, listOver ? sa.y - 2.0f : sb.y + 2.0f), ImGuiCond_Always, ImVec2(0.0f, listOver ? 1.0f : 0.0f));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(selWidth, 0.0f), ImVec2(selWidth, std::max(size * 4.0f, std::min(size * 22.0f, listOver ? over : under))));
+        // (as wide as its longest choice where that is wider than the control, to the left from the same right edge)
+        float listWidth = selWidth;
+        for (const std::string &c : choices)
+            listWidth = std::max(listWidth, textFont->CalcTextSizeA(size, FLT_MAX, 0.0f, c.c_str()).x + size * 2.8f);
+        listWidth = std::min(listWidth, width - size * 0.6f);
+        ImGui::SetNextWindowPos(ImVec2(sb.x - listWidth, listOver ? sa.y - 2.0f : sb.y + 2.0f), ImGuiCond_Always, ImVec2(0.0f, listOver ? 1.0f : 0.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(listWidth, 0.0f), ImVec2(listWidth, std::max(size * 4.0f, std::min(size * 22.0f, listOver ? over : under))));
         if (touch())
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(size * 0.6f, size * 0.7f));
         if (ImGui::BeginPopup("list", touch() ? ImGuiWindowFlags_NoMove : ImGuiWindowFlags_None))
@@ -818,7 +848,7 @@ namespace menu_style
             for (int i = 0; i < count; ++i)
             {
                 const bool sel = i == current;
-                if (ImGui::Selectable(choices[static_cast<size_t>(i)].c_str(), sel, 0, ImVec2(selWidth - size * 1.6f, 0.0f)))
+                if (ImGui::Selectable(choices[static_cast<size_t>(i)].c_str(), sel, 0, ImVec2(listWidth - size * 1.6f, 0.0f)))
                     chosen = i;
                 if (sel && ImGui::IsWindowAppearing())
                     ImGui::SetScrollHereY(0.5f);

@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -17,6 +18,7 @@ import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.TouchJoystick;
@@ -26,6 +28,9 @@ public class GameActivity extends SDLActivity {
     private TouchControls mControls;
     /** The rate last asked for the window's surface (0: none, or the surface is another one since). */
     private static volatile float sAsked;
+    /** When it was asked for (a screen that stays at another rate is asked again), and what the screen said last (for the log). */
+    private static long sAskedAt;
+    private static volatile String sScreen = "";
 
     /** 1: the game's window is there; 2: the F1 menu or the setup screen is open; 4: the setup screen (android_main.cpp). */
     static native int nativeState();
@@ -67,6 +72,8 @@ public class GameActivity extends SDLActivity {
      * The screen's refresh now, in Hz, after asking for what the game's frame rate limit needs (0: the most the screen can do).
      * Android holds a game at 60 unless it asks. Called from the game's thread about once a second. Above the 16th bit: how
      * hot the phone is (PowerManager's thermal status; 2 and up: the phone slows itself down).
+     * The refresh is the screen's own mode's: Display.getRefreshRate() says the rate this app was given, 60, with the screen at 90.
+     * And a surface's rate is a wish that Android weighs with others: the window asks for the screen's mode too.
      */
     public static int screenRate(int limit) {
         final GameActivity a = (GameActivity) getContext();
@@ -76,14 +83,43 @@ public class GameActivity extends SDLActivity {
         }
         float most = 60.0f;
         final Display.Mode now = d.getMode();
+        final StringBuilder rates = new StringBuilder();
         for (Display.Mode m : d.getSupportedModes()) {
             if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()) {
                 most = Math.max(most, m.getRefreshRate());
+                rates.append(' ').append(Math.round(m.getRefreshRate()));
             }
         }
         final float ask = limit <= 0 ? most : Math.min(most, Math.max(60.0f, limit));
+        // (the mode for it: that rate, else the slowest one that is a whole number of times it, else the nearest above)
+        Display.Mode best = null;
+        float bestScore = Float.MAX_VALUE;
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight() || m.getRefreshRate() < ask - 1.0f) {
+                continue;
+            }
+            final float times = m.getRefreshRate() / ask;
+            final float score = m.getRefreshRate() + (Math.abs(times - Math.round(times)) < 0.02f ? 0.0f : 1000.0f);
+            if (score < bestScore) {
+                bestScore = score;
+                best = m;
+            }
+        }
+        final int mode = best == null ? 0 : best.getModeId();
+        final long time = SystemClock.uptimeMillis();
+        if (best != null && Math.abs(now.getRefreshRate() - best.getRefreshRate()) > 1.0f && time - sAskedAt > 10000) {
+            sAsked = 0.0f; // (not there after ten seconds: asked again)
+        }
         final Surface s = mSurface == null ? null : mSurface.getHolder().getSurface();
         if (s != null && s.isValid() && ask != sAsked) {
+            sAskedAt = time;
+            a.runOnUiThread(() -> {
+                final WindowManager.LayoutParams p = a.getWindow().getAttributes();
+                if (p.preferredDisplayModeId != mode) {
+                    p.preferredDisplayModeId = mode;
+                    a.getWindow().setAttributes(p);
+                }
+            });
             try {
                 s.setFrameRate(ask, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS);
                 sAsked = ask;
@@ -94,7 +130,14 @@ public class GameActivity extends SDLActivity {
         }
         final PowerManager power = (PowerManager) a.getSystemService(Context.POWER_SERVICE);
         final int heat = power == null ? 0 : power.getCurrentThermalStatus();
-        return Math.round(d.getRefreshRate()) | heat << 16;
+        sScreen = "asked for " + Math.round(ask) + " Hz; the screen's mode " + Math.round(now.getRefreshRate()) + " Hz, the app given "
+            + Math.round(d.getRefreshRate()) + "; it can do" + rates;
+        return Math.round(now.getRefreshRate()) | heat << 16;
+    }
+
+    /** What the screen said at the last screenRate, for the game's log. */
+    public static String screenText() {
+        return sScreen;
     }
 
     @Override

@@ -87,7 +87,7 @@ namespace nr
             fs::path crisp;
             std::string crispSet;
             // (the keyboard's key prompts: text_keys / keys, drawn while the keyboard is the device last used)
-            std::string keysSet, xboxSet, xbox360Set, switchSet, steamSet;
+            std::string keysSet, xboxSet, xbox360Set, switchSet, steamSet, ps2Set;
             bool fontsOnly = false;
             bool ps2Symbols = false; // (TF_BUTTON_SYMBOLS=ps2: Auto keeps them, xboxPromptsShown)
             // (TODO 290 (17)) A PCSX2 texture pack (TF_HD_PACK): our texture name (relpath) -> the pack's image, through
@@ -189,6 +189,15 @@ namespace nr
             g.steamSet = text ? "text_steam" : "steam";
             if (!fs::is_directory(g.crisp / g.steamSet, ec))
                 g.steamSet.clear();
+            // (The console's own pad's, for a phone's touch controls alone: no other machine has them, nor keeps these images.)
+#if defined(__ANDROID__)
+            constexpr bool phoneHere = true;
+#else
+            const char *touch = std::getenv("TF_TOUCH");
+            const bool phoneHere = touch && *touch == '1';
+#endif
+            if (phoneHere && text && ps5 && fs::is_directory(g.crisp / "text_ps2", ec))
+                g.ps2Set = "text_ps2";
             // (The game's own letters and symbols chosen, and the PlayStation's buttons for every pad - the PS2 mode: no set at all.
             // With one there the atlas itself was drawn as a replaced image, filtered a little differently from the game's own.)
             if (const char *p = std::getenv("TF_PAD_PROMPTS"); !text && !ps5 && p && std::string(p) == "ps")
@@ -1185,6 +1194,15 @@ namespace nr
                     out.steam = std::move(steam);
                 }
             }
+            if (!forceSet && out.xbox && !g.ps2Set.empty()) // (the atlases with button symbols: those that have the Xbox twin)
+            {
+                auto ps2 = std::make_shared<Texture>();
+                if (loadLarge(name, game, *ps2, &g.ps2Set))
+                {
+                    ps2->id = game.id | (1ull << 57);
+                    out.ps2 = std::move(ps2);
+                }
+            }
             g_loadMs += static_cast<uint64_t>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
             return true;
         }
@@ -1370,6 +1388,12 @@ namespace nr
         const nr_core::HiresHost &host = nr_core::hiresHost();
         return useSteamPrompts(g_padPrompts.load(std::memory_order_relaxed), host.lastPadIsSteam && host.lastPadIsSteam(),
                                host.keyboardPrompts && host.keyboardPrompts(), g.ps2Symbols);
+    }
+    bool ps2PromptsShown()
+    {
+        const nr_core::HiresHost &host = nr_core::hiresHost();
+        return usePs2Prompts(g_padPrompts.load(std::memory_order_relaxed), host.lastPadIsPs2 && host.lastPadIsPs2(),
+                             host.keyboardPrompts && host.keyboardPrompts(), g.ps2Symbols);
     }
     bool xbox360PromptsShown() { return g_padPrompts.load(std::memory_order_relaxed) == kPadPromptsXbox360; }
 

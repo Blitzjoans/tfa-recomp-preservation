@@ -1133,9 +1133,38 @@ block, the ground with it, the share of its last piece, and the sky showed throu
 it for a picture, and `TF_LOD_DITHER_HOLD=s<frames>` takes it to and fro in that many frames. `TF_MOD_MENU_SCROLL=<pixels>` opens
 F1 that far down its page (with `TF_MOD_MENU_AT` and `TF_MOD_MENU_TAB`).
 
+## A phone's graphics chip (Vulkan)
+
+A tiled chip loads its picture from memory when a pass begins and stores it when the pass ends, all of the render area, whatever is
+drawn. What a frame costs there goes with the pixels of its passes, not with its draws: the first bridge had 53 passes and 56 to 60
+million pixels, for a picture of one.
+
+- Softened particles read the depth, so their pass has it read-only. Sprites that write no depth either now stay in that pass
+  (`TF_NATIVE_DEPTHKEEP=0`: as before). Every other sprite had ended it.
+- On a phone a tall target's render area is the half the draw's scissor is in, until something is drawn outside it.
+- Together, 28 million. `TF_VK_PASS_TRACE=1` lists the passes; the 10 s line has their count and pixels.
+
+One queue serves the frames and the window, and three things followed from it:
+
+- The window waited on the GPU for the screen to let go of an image, and the frames behind waited too: a picture lasted whole
+  refreshes, 45 a second on a screen at 90 Hz. On a phone it now waits on the CPU (`TF_VK_ACQUIRE=gpu`: as before).
+- With the chip full, two frames were queued for every picture shown, and half of the work was thrown away (36 drawn, 18 shown).
+  `waitTurn` in `nr_vulkan_window.cpp` then has the game and the window take turns (`TF_VK_TURNS=0` / `1`: never / on a PC too). It
+  engages only with a quarter of the pictures wasted and the chip busy, and lets go by itself.
+- The window's own work (FSR 1, the CRT filter) is timed too, and the automatic scale counts it.
+
+The automatic scale on a phone (`phoneTick`, `dynamic_scale.cpp`) used to take a game under 25 frames a second for a load and did
+nothing. It acts from 8 now. With pictures missing and the chip's time not saying why, it tries a smaller size for a few seconds and
+keeps it only if more pictures come of it. `[phone] now:` in the log, every 10 s: the rates, the times, the scale, the heat, the
+memory.
+
+`Display.getRefreshRate()` answers with the rate the app was given, not the panel's: the log said 60 with the panel at 90.
+`GameActivity.java` reads the display's mode, asks for the mode besides the rate, and asks again while the panel stays elsewhere.
+`[screen]` tells what was asked for and what is there.
+
 ## Shots and explosions, softened
 
-`TF_SOFT_SHOTS` (F1 > Graphics > Soft shots and explosions; off in the Low preset and in the PS2 mode), `spriteForward` in
+`TF_SOFT_SHOTS` (F1 > Graphics > Effects > Soft shots and explosions; off in the Low preset and in the PS2 mode), `spriteForward` in
 `nr_frame.cpp`. The game's own particles were softened already (`TF_SOFT_PARTICLES`: smoke columns, spray), but nothing of a fight
 is one of them: the smoke and the flash of a shot are effects' quads, the light of an explosion is a sprite of VU1's (0x22a0,
 ALPHA 0x48). Both cut a wall in a straight line, as on the console. Softened, such a sprite comes nearer by a quarter of its size

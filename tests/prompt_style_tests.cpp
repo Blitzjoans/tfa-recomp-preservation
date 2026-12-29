@@ -82,6 +82,11 @@ int main()
         assert(lookFrom(0x057Eu, 0x0337u, "GameCube Controller Adapter", "") == Look::Unknown);
         assert(lookFrom(0u, 0u, "Generic USB Gamepad", "") == Look::Unknown);
         assert(lookFrom(0u, 0u, "", "switchpro") == Look::Nintendo && lookFrom(0u, 0u, "", "joyconpair") == Look::Nintendo);
+        // (a phone's touch controls: the console's pad, until another one is connected)
+        assert(lookFrom(0u, 0u, "Touch controls", "") == Look::PlayStation2);
+        assert(nr::usePs2Prompts(nr::kPadPromptsAuto, true, true, false) && !nr::usePs2Prompts(nr::kPadPromptsAuto, false, true, false));
+        assert(!nr::usePs2Prompts(nr::kPadPromptsPlayStation, true, true, false) && !nr::usePs2Prompts(nr::kPadPromptsXbox, true, true, false));
+        assert(!nr::usePs2Prompts(nr::kPadPromptsAuto, true, false, false) && !nr::usePs2Prompts(nr::kPadPromptsAuto, true, true, true));
         assert(lookFrom(0u, 0u, "", "ps5") == Look::PlayStation && lookFrom(0u, 0u, "", "xboxone") == Look::Xbox);
 
         unsigned vid = 0, pid = 0;

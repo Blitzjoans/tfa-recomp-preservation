@@ -93,7 +93,7 @@ namespace pad_look
         const int found = static_cast<int>(lookNow());
         if (g_look.exchange(found, std::memory_order_relaxed) != found)
         {
-            static const char *const names[] = {"as the controller's name says", "PlayStation", "Xbox", "Nintendo", "Steam"};
+            static const char *const names[] = {"as the controller's name says", "PlayStation", "Xbox", "Nintendo", "Steam", "PlayStation 2 (the touch controls)"};
             std::fprintf(stderr, "[pad] the prompts' controller: %s\n", names[found]);
         }
     }

@@ -45,6 +45,8 @@ guarda sus propios ajustes y todos comparten las partidas.
 - El juego entero como aplicación: Vulkan, mandos por Bluetooth o USB, controles táctiles y cinco idiomas.
 - Las imágenes por segundo siguen a la pantalla del móvil; también hay límites fijos y sin límite. Baja a 60 si el móvil se calienta
   o no llega.
+- El tamaño del dibujo se ajusta solo a lo que da la gráfica, y cada pasada carga únicamente la parte de la imagen que toca.
+- Los controles táctiles enseñan los botones del mando de la PS2. Al conectar un mando, salen los suyos.
 - El juego se instala dentro de la app con la imagen de tu disco o con un `.zip` que la lleve.
 - Sonido hasta el 200 % con limitador, y un registro que se puede compartir si algo falla.
 - Necesita Android 13 y una gráfica con lo que pide [android/README.md](android/README.md). A casi todas las Mali les falta algo.
@@ -58,7 +60,8 @@ Cada cosa tiene su propia fila en F1.
 - **Los árboles** pasan de imagen a modelo 3D píxel a píxel.
 - **Desenfoque de movimiento:** el de la PS2, que el motor del port no dibujaba, y uno breve y opcional al transformarte.
 - **Filtro CRT:** tele con cable AV, tele con euroconector, monitor de estudio o monitor de ordenador, con intensidad y cristal curvo.
-- **Disparos y explosiones suaves:** el humo y los destellos se difuminan donde tocan una pared en vez de cortarse en línea recta.
+- **Partículas suaves** y **Disparos y explosiones suaves:** el humo y los destellos se difuminan donde tocan una pared en vez de cortarse en
+  línea recta. Cada una tiene su fila en F1 > Gráficos > Efectos.
 - **El FSR** se explica solo: cuál funciona ahora, cuáles admite tu gráfica y un botón para activarlo. FSR 1 va también en Vulkan.
 
 ## Rendimiento

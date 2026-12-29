@@ -33,6 +33,8 @@ namespace nr::vk::window
 #include "nr_vulkan_shaders.h"
 #include "nr_crt.h"
 #include "nr_crt_hlsl.h"
+#include "nr_frame.h"
+#include "nr_install.h"
 
 #include "runtime/ps2_host_present.h"
 #include "runtime/ps2_platform.h"
@@ -205,6 +207,12 @@ namespace nr::vk::window
             uint64_t serial = 0, nextValue = 0;
             int64_t lastNs = 0;
             std::vector<Retired> retired; // (let go by the window after its frames in flight)
+            // (waitTurn: whether the window took the newest picture and when it last took one, the last picture it submitted; the pictures
+            // handed over and those of them replaced before it took them; whether the two take turns, until when, for how long next time)
+            bool newestTaken = true, turns = false;
+            int64_t takenNs = 0, countedNs = 0, turnsUntilNs = 0, turnsForNs = 5000000000ll;
+            uint64_t submittedValue = 0u;
+            uint32_t handed = 0u, replaced = 0u, fine = 0u, turnsTold = 0u;
             // the window's own (the main thread)
             bool imguiReady = false;
             void *nativeWindow = nullptr; // (Android: the window the surface was made on, and the surface lost - surfaceReady)
@@ -221,6 +229,10 @@ namespace nr::vk::window
             VkSemaphore acquired[kInFlight] = {};
             VkFence fence[kInFlight] = {};
             bool inFlight[kInFlight] = {};
+            VkFence acquiredFence = VK_NULL_HANDLE; // (a phone's: the swapchain's image waited for here, not on the GPU's queue - present)
+            VkQueryPool stamps = VK_NULL_HANDLE;    // (a phone's: the window's work timed, frame::g_windowGpuMs)
+            float stampPeriod = 0.0f;
+            bool stamped[kInFlight] = {};
             VkCommandPool pool = VK_NULL_HANDLE;
             VkCommandBuffer cmd[kInFlight] = {};
             int frame = 0;
@@ -575,6 +587,17 @@ namespace nr::vk::window
                 if (!ok(vkCreateSemaphore(s.dev.device, &si, nullptr, &s.acquired[i]), "vkCreateSemaphore (window)") ||
                     !ok(vkCreateFence(s.dev.device, &fi, nullptr, &s.fence[i]), "vkCreateFence (window)"))
                     return false;
+            static const bool timed = onPhone() || (std::getenv("TF_NATIVE_PROFILE") && *std::getenv("TF_NATIVE_PROFILE") == '1');
+            if (timed)
+            {
+                VkPhysicalDeviceProperties props{};
+                vkGetPhysicalDeviceProperties(s.dev.phys, &props);
+                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qi.queryCount = 2u * kInFlight;
+                if (props.limits.timestampPeriod > 0.0f && ok(vkCreateQueryPool(s.dev.device, &qi, nullptr, &s.stamps), "vkCreateQueryPool (window)"))
+                    s.stampPeriod = props.limits.timestampPeriod;
+            }
             VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
             sc.magFilter = sc.minFilter = VK_FILTER_LINEAR;
             sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -660,6 +683,17 @@ namespace nr::vk::window
                 for (Picture &p : s.pics)
                     if (p.heldBy == f)
                         p.heldBy = -1;
+            }
+            if (s.stamped[f])
+            {
+                s.stamped[f] = false;
+                uint64_t t[2] = {};
+                if (vkGetQueryPoolResults(s.dev.device, s.stamps, 2u * f, 2u, sizeof(t), t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] >= t[0])
+                {
+                    const float ms = static_cast<float>(static_cast<double>(t[1] - t[0]) * s.stampPeriod / 1.0e6), was = nr::frame::g_windowGpuMs.load(std::memory_order_relaxed);
+                    if (ms < 200.0f)
+                        nr::frame::g_windowGpuMs.store(was > 0.0f ? was + 0.1f * (ms - was) : ms, std::memory_order_relaxed);
+                }
             }
             if (s.fsr.stamped[f])
             {
@@ -1284,7 +1318,7 @@ namespace nr::vk::window
             VkImage target = VK_NULL_HANDLE;
             VkImageView targetView = VK_NULL_HANDLE;
             VkExtent2D extent{};
-            bool acquired = false;
+            bool acquired = false, waited = false;
 #if defined(__ANDROID__)
             if (!unseen && !surfaceReady())
             {
@@ -1325,7 +1359,30 @@ namespace nr::vk::window
                 }
                 if (s.swapchain && !s.stale)
                 {
-                    const VkResult r = vkAcquireNextImageKHR(s.dev.device, s.swapchain, 100ull * 1000000ull, s.acquired[f], VK_NULL_HANDLE, &imageIndex);
+                    // A phone gives an image that its screen is still showing, and the submit that waits for it holds the GPU's one queue:
+                    // the game's next frames wait behind it, and the pictures come at a whole number of the screen's refreshes - a phone
+                    // at 90 Hz gave 45 a second, to the hundredth of a millisecond, where its GPU had room for 60. So the image is waited
+                    // for here, before the submit, while the GPU goes on with the game's frames. (TF_VK_ACQUIRE=gpu: as before.)
+                    static const bool here = onPhone() && !(std::getenv("TF_VK_ACQUIRE") && std::strcmp(std::getenv("TF_VK_ACQUIRE"), "gpu") == 0);
+                    if (here && !s.acquiredFence)
+                    {
+                        const VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+                        ok(vkCreateFence(s.dev.device, &fi, nullptr, &s.acquiredFence), "vkCreateFence (window)");
+                    }
+                    waited = here && s.acquiredFence;
+                    const VkResult r = vkAcquireNextImageKHR(s.dev.device, s.swapchain, 100ull * 1000000ull, waited ? VK_NULL_HANDLE : s.acquired[f],
+                                                             waited ? s.acquiredFence : VK_NULL_HANDLE, &imageIndex);
+                    if ((r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) && waited)
+                    {
+                        if (vkWaitForFences(s.dev.device, 1, &s.acquiredFence, VK_TRUE, 1000ull * 1000000ull) != VK_SUCCESS)
+                        {
+                            s.acquiredFence = VK_NULL_HANDLE; // (still to be signalled: another one the next time, and another swapchain)
+                            s.stale = true;
+                            ++s.notPresented;
+                            return;
+                        }
+                        vkResetFences(s.dev.device, 1, &s.acquiredFence);
+                    }
                     if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)
                     {
                         acquired = true;
@@ -1365,6 +1422,12 @@ namespace nr::vk::window
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(c, &bi);
+            if (s.stamps)
+            {
+                // (from the frames before it done to its own: BOTTOM_OF_PIPE both)
+                vkCmdResetQueryPool(c, s.stamps, 2u * f, 2u);
+                vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.stamps, 2u * f);
+            }
             uploadTextures(c);
             fsrRecord(c, f);
             crtRecord(c, f);
@@ -1423,6 +1486,11 @@ namespace nr::vk::window
             else if (acquired)
                 barrier(c, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
+            if (s.stamps)
+            {
+                vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.stamps, 2u * f + 1u);
+                s.stamped[f] = true;
+            }
             vkEndCommandBuffer(c);
             // The submit: after the acquire (the swapchain image free), and - on the GPU - after the frame that copied
             // the window picture it draws (the timeline's value). The CPU never waits for the frame.
@@ -1430,7 +1498,7 @@ namespace nr::vk::window
             VkPipelineStageFlags stages[2];
             uint64_t values[2] = {0u, 0u};
             uint32_t nWaits = 0u;
-            if (acquired)
+            if (acquired && !waited)
             {
                 waits[nWaits] = s.acquired[f];
                 stages[nWaits] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1460,8 +1528,16 @@ namespace nr::vk::window
                 si.pSignalSemaphores = &s.renderDone[imageIndex];
             }
             if (!ok(vkQueueSubmit(s.dev.queue, 1, &si, s.fence[f]), "vkQueueSubmit (window)"))
+            {
+                s.stamped[f] = false;
                 return;
+            }
             s.inFlight[f] = true;
+            {
+                std::lock_guard<std::mutex> lock(s.picMutex);
+                s.submittedValue = std::max(s.submittedValue, s.drawnValue);
+            }
+            s.picCv.notify_all(); // (waitTurn: the game's next frame may go behind this one)
             if (acquired)
             {
                 VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -1682,6 +1758,12 @@ namespace nr::vk::window
             s.fence[f] = VK_NULL_HANDLE;
             s.acquired[f] = VK_NULL_HANDLE;
         }
+        if (s.stamps)
+            vkDestroyQueryPool(s.dev.device, s.stamps, nullptr);
+        s.stamps = VK_NULL_HANDLE;
+        if (s.acquiredFence)
+            vkDestroyFence(s.dev.device, s.acquiredFence, nullptr);
+        s.acquiredFence = VK_NULL_HANDLE;
         dropSwapchainParts();
         if (s.swapchain)
             vkDestroySwapchainKHR(s.dev.device, s.swapchain, nullptr);
@@ -1760,6 +1842,10 @@ namespace nr::vk::window
             // (the pacer's: when the GPU was seen done with it; without the pacer, the submit - the window's own submit then
             // waits for it on the GPU)
             p.readyNs = readyNs ? readyNs : nowNs();
+            ++s.handed;
+            if (!s.newestTaken)
+                ++s.replaced;
+            s.newestTaken = false;
             s.newest = index;
             ++s.serial;
             s.lastNs = p.readyNs;
@@ -1779,6 +1865,7 @@ namespace nr::vk::window
             p.value = value;
         else
             p.layout = VK_IMAGE_LAYOUT_UNDEFINED; // (its copy never ran)
+        s.picCv.notify_all();
     }
 
     bool latest(unsigned int &texture, int &width, int &height, uint64_t &serial, bool &has3D, uint64_t &tick, int64_t &dueNs, int64_t &readyNs)
@@ -1801,6 +1888,11 @@ namespace nr::vk::window
                 p.setGeneration = p.generation;
             }
             p.heldBy = s.frame; // (the frame about to be presented draws it: never written until that frame is done)
+            if (!s.newestTaken)
+            {
+                s.newestTaken = true;
+                s.takenNs = nowNs();
+            }
             copy = p;
             serial = s.serial;
         }
@@ -1929,6 +2021,81 @@ namespace nr::vk::window
         s.picCv.wait_until(lock, until, [&] { return s.serial != serial; });
         lastNs = s.lastNs;
         return s.serial != serial;
+    }
+
+    bool onPhone()
+    {
+        static const bool is = [] {
+            if (const char *e = std::getenv("TF_PHONE"); e && *e)
+                return *e == '1';
+#if defined(__ANDROID__)
+            return true;
+#else
+            return false;
+#endif
+        }();
+        return is;
+    }
+
+    // With the graphics chip full, the game's frames fill its queue two deep, and each of the window's waits behind them: every other
+    // picture is drawn for nothing - a phone drew 36 a second and showed 18. Once a quarter of the pictures handed over (of 16) were
+    // replaced before the window drew them, the two take turns: a frame is submitted once the window has submitted the picture before
+    // the last, so the queue holds one of each, and its picture is handed over as soon as it is ready (the pacer's steady delay would
+    // leave the chip idle meanwhile). With time to spare there are more pictures on their way and none is wasted, so it is tried without
+    // again after 5 seconds - and after 10, 20, up to 60 while it still needs it.
+    bool waitTurn(int index)
+    {
+        static const bool on = [] {
+            const char *e = std::getenv("TF_VK_TURNS");
+            return e && *e ? *e == '1' : onPhone();
+        }();
+        if (!on)
+            return false;
+        State &s = S();
+        const int64_t now = nowNs();
+        std::unique_lock<std::mutex> lock(s.picMutex);
+        if (now - s.takenNs >= 250000000ll) // (a window that takes nothing: hidden, a film, a load)
+        {
+            s.turns = false;
+            s.handed = s.replaced = 0u;
+            s.countedNs = now;
+            return false;
+        }
+        if (s.turns && now >= s.turnsUntilNs)
+        {
+            s.turns = false;
+            s.handed = s.replaced = s.fine = 0u;
+            s.countedNs = now;
+        }
+        if (!s.turns && s.handed >= 16u)
+        {
+            // (full: these frames' time on the GPU and the window's, against the time they took. With time to spare the pictures go to
+            // waste for another reason - a screen slower than the limit chosen - and turns would mend nothing.)
+            const double busyMs = s.handed * nr::gpuFrameMs(0.50, 16u) + (s.handed - s.replaced) * static_cast<double>(nr::frame::g_windowGpuMs.load(std::memory_order_relaxed));
+            const bool wasted = 4u * s.replaced >= s.handed && busyMs > 0.70 * static_cast<double>(now - s.countedNs) / 1.0e6;
+            if (wasted)
+            {
+                s.turns = true;
+                s.turnsUntilNs = now + s.turnsForNs;
+                if (s.turnsTold++ < 6u)
+                    std::fprintf(stderr, "[vulkan window] the graphics chip is full: %u of %u pictures drawn and not shown - the game and the window take turns for %.0f s\n",
+                                 s.replaced, s.handed, static_cast<double>(s.turnsForNs) / 1.0e9);
+                s.turnsForNs = std::min<int64_t>(2 * s.turnsForNs, 60000000000ll);
+            }
+            else if (++s.fine >= 8u)
+                s.turnsForNs = 5000000000ll;
+            s.handed = s.replaced = 0u;
+            s.countedNs = now;
+        }
+        if (!s.turns)
+            return false;
+        s.picCv.wait_until(lock, Clock::time_point(std::chrono::nanoseconds(now + 30000000ll)), [&] {
+            int coming = s.newest >= 0 && s.pics[s.newest].value > s.submittedValue ? 1 : 0;
+            for (int i = 0; i < kPictures; ++i)
+                coming += i != index && s.pics[i].pending ? 1 : 0;
+            return coming <= 1;
+        });
+        return true;
     }
 
     void takeCounts(uint64_t &presented, uint64_t &notPresented)

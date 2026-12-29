@@ -101,6 +101,13 @@ namespace nr::vk::window
     // when the last one was.
     bool waitNewer(uint64_t serial, int64_t untilNs, int64_t &lastNs);
 
+    // The render thread, before a frame's submit: with the graphics chip full, waits for the window's own submit of the picture before
+    // (see the source; `index`: this frame's window picture). True: this frame's picture is to be handed over as soon as it is ready.
+    // On a phone, or with TF_VK_TURNS=1; 0: never.
+    bool waitTurn(int index);
+    // A phone's (Android; TF_PHONE=1 in a test): its GPU draws in tiles and shares one queue with the screen's hand-over.
+    bool onPhone();
+
     // Figures: pictures presented / not presented since the last call (the backend's 10 s line), and the screen's
     // refresh seen in the presents (ms between refreshes; 0 unknown).
     void takeCounts(uint64_t &presented, uint64_t &notPresented);

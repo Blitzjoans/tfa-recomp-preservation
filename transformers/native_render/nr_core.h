@@ -72,6 +72,7 @@ namespace nr_core
         bool (*lastPadIsPlayStation)() = nullptr; // ps2_host_input::lastPadStyle() == PlayStation, or pad_look's
         bool (*lastPadIsNintendo)() = nullptr;    // pad_look::look() == Nintendo
         bool (*lastPadIsSteam)() = nullptr;       // pad_look::look() == Steam
+        bool (*lastPadIsPs2)() = nullptr;         // pad_look::look() == PlayStation2 (a phone's touch controls)
         bool (*keyboardPrompts)() = nullptr;      // ps2_host_input::keyboardPrompts()
         const char *(*applicationDirectory)() = nullptr; // the folder of the executable (raylib's GetApplicationDirectory)
         std::string devTree;                      // the developer's asset tree (empty: none)

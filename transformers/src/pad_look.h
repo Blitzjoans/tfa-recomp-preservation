@@ -20,7 +20,8 @@ namespace pad_look
         PlayStation,
         Xbox,
         Nintendo,
-        Steam // (the Steam Deck's own buttons, and a Steam Controller's)
+        Steam, // (the Steam Deck's own buttons, and a Steam Controller's)
+        PlayStation2 // (a phone's touch controls: the console's own pad, with SELECT and START)
     };
 
     // From a pad's USB ids (0: not known), its name and SDL's word for its kind ("switchpro", "ps5", "xboxone"...; or empty).
@@ -35,8 +36,8 @@ namespace pad_look
         lower(name);
         lower(type);
         const auto has = [](const std::string &s, const char *part) { return s.find(part) != std::string::npos; };
-        if (name == "touch controls") // (the phone's own, drawn with the PlayStation's: TouchJoystick.java)
-            return Look::PlayStation;
+        if (name == "touch controls") // (the phone's own, drawn as the console's pad: TouchJoystick.java)
+            return Look::PlayStation2;
         if (type == "gamecube" || (vid == 0x057Eu && pid == 0x0337u))
             return Look::Unknown; // (other buttons in other places: the host's answer)
         if (has(type, "switch") || has(type, "joycon"))

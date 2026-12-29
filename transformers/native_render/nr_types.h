@@ -113,6 +113,8 @@ namespace nr
         std::shared_ptr<const Texture> nintendo;
         // (and with the Steam Deck's: steamPromptsShown)
         std::shared_ptr<const Texture> steam;
+        // (and with the console's own pad's: ps2PromptsShown)
+        std::shared_ptr<const Texture> ps2;
         // (TODO 164) Set while a worker converts it: its pixels are not there until pending->done (waitTexture).
         std::shared_ptr<TexturePending> pending;
         // (TODO 164) Its texels' hash (pixelHash, nr_texture.cpp), made where it was converted; 0 = not made yet.
@@ -136,6 +138,7 @@ namespace nr
     bool xbox360PromptsShown();
     bool switchPromptsShown();
     bool steamPromptsShown();
+    bool ps2PromptsShown();
 
     // The mip chain below a texture's image (each level the one above box-filtered), into its mips.
     void buildMips(Texture &texture);

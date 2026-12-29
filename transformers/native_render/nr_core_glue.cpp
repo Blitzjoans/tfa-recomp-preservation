@@ -13,6 +13,7 @@
 #include "dev_tree.h"
 #include "key_text.h"
 #include "pad_look.h"
+#include "phone.h"
 
 #include "raylib.h"
 
@@ -26,6 +27,14 @@
 
 namespace
 {
+    // On a phone a pad connected over the touch controls is the one in use, whether or not a button of it was pressed yet: its
+    // own pictures from the start (the runtime's answer is the pad last used, and the PlayStation's before that).
+    bool otherPadNow()
+    {
+        const pad_look::Look look = pad_look::look();
+        return phone::on() && (look == pad_look::Look::Xbox || look == pad_look::Look::Nintendo || look == pad_look::Look::Steam);
+    }
+
     const bool g_hiresHostSet = []
     {
         nr_core::HiresHost host;
@@ -46,11 +55,13 @@ namespace
         host.keyboardPromptsShown = []() { return key_text::symbolsAsKeys(pad_look::keysShown()); };
         // (pad_look: the pad behind Steam Input's virtual Xbox one, and Nintendo's)
         host.lastPadIsPlayStation = []()
-        { return ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::PlayStation || pad_look::look() == pad_look::Look::PlayStation; };
+        { return !otherPadNow() && (ps2_host_input::lastPadStyle() == ps2_host_input::PadStyle::PlayStation || pad_look::look() == pad_look::Look::PlayStation ||
+                                    pad_look::look() == pad_look::Look::PlayStation2); };
+        host.lastPadIsPs2 = []() { return pad_look::look() == pad_look::Look::PlayStation2; };
         host.lastPadIsNintendo = []()
-        { return ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation && pad_look::look() == pad_look::Look::Nintendo; };
+        { return (otherPadNow() || ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation) && pad_look::look() == pad_look::Look::Nintendo; };
         host.lastPadIsSteam = []()
-        { return ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation && pad_look::look() == pad_look::Look::Steam; };
+        { return (otherPadNow() || ps2_host_input::lastPadStyle() != ps2_host_input::PadStyle::PlayStation) && pad_look::look() == pad_look::Look::Steam; };
         host.keyboardPrompts = []() { return ps2_host_input::keyboardPrompts(); };
         host.applicationDirectory = []() -> const char * { return GetApplicationDirectory(); };
         host.devTree = devTree().string();

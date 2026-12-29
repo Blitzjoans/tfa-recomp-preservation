@@ -260,6 +260,26 @@ int androidScreenRate(int limit)
         env->ExceptionClear();
         rate = 0;
     }
+    // (said in the log each time it changes: what was asked for, the screen's own mode, the rate the app is given)
+    if (jmethodID m = env->GetStaticMethodID(c, "screenText", "()Ljava/lang/String;"))
+    {
+        if (auto text = static_cast<jstring>(env->CallStaticObjectMethod(c, m)); text && !env->ExceptionCheck())
+        {
+            static std::string told;
+            if (const char *now = env->GetStringUTFChars(text, nullptr))
+            {
+                if (told != now)
+                {
+                    told = now;
+                    std::fprintf(stderr, "[screen] %s\n", now);
+                }
+                env->ReleaseStringUTFChars(text, now);
+            }
+            env->DeleteLocalRef(text);
+        }
+    }
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
     env->DeleteLocalRef(c);
     env->DeleteLocalRef(activity);
     return rate;
