@@ -1909,7 +1909,8 @@ namespace setup_screen
                 {
                 case 0:
                     name = m_there[0] ? t("GAME INSTALLED") : t("INSTALL THE GAME");
-                    if (!m_placed && setup_work::filesThere(m_game))
+                    // (its code made there once, by this version or an older one; without it that installation was stopped half way)
+                    if (std::error_code e; !m_placed && setup_work::filesThere(m_game) && fs::exists(m_game.folder / "CODE" / "code.txt", e))
                     {
                         name = t("UPDATE THE GAME");
                         hint = menu_text::fill("It is installed in {0}. This puts the new version there: your saves and settings stay.", {setup_disc::text(m_place)});
