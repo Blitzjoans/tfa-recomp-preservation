@@ -8,10 +8,14 @@
 #include "../tools/film_to_pss/film_encoder.h"
 
 #include <SDL3/SDL.h>
+#include <dlfcn.h>
 #include <jni.h>
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -158,6 +162,48 @@ void androidAskSearch()
         j.env->CallStaticVoidMethod(j.type, m);
     if (j.type)
         j.failed();
+}
+
+std::filesystem::path androidPrograms()
+{
+    // (where this very library is: the manifest's extractNativeLibs puts the app's libraries in a folder)
+    Dl_info info{};
+    return dladdr(reinterpret_cast<const void *>(&androidPrograms), &info) && info.dli_fname ? std::filesystem::path(info.dli_fname).parent_path() : std::filesystem::path();
+}
+
+std::filesystem::path androidMaker()
+{
+    namespace fs = std::filesystem;
+    const char *own = SDL_GetAndroidInternalStoragePath();
+    size_t size = 0;
+    const std::unique_ptr<uint8_t, void (*)(void *)> tar(own ? static_cast<uint8_t *>(SDL_LoadFile("maker.tar", &size)) : nullptr, SDL_free);
+    if (!tar)
+        return {};
+    const fs::path folder = fs::path(own) / "maker";
+    std::error_code e;
+    fs::remove_all(folder, e); // (an older app's)
+    // (as tools/make_package.py writes it: plain files, "ustar")
+    for (size_t at = 0; at + 512 <= size && tar.get()[at] != 0;)
+    {
+        const char *head = reinterpret_cast<const char *>(tar.get() + at);
+        const std::string name(head, strnlen(head, 100)), prefix(head + 345, strnlen(head + 345, 155));
+        const size_t length = std::strtoul(std::string(head + 124, 12).c_str(), nullptr, 8);
+        const char kind = head[156];
+        at += 512;
+        if (length > size - at)
+            return {};
+        const fs::path file = folder / (prefix.empty() ? name : prefix + "/" + name);
+        if (kind == '0' || kind == 0)
+        {
+            fs::create_directories(file.parent_path(), e);
+            std::FILE *f = std::fopen(file.c_str(), "wb");
+            const bool good = f && std::fwrite(tar.get() + at, 1, length, f) == length;
+            if (!f || std::fclose(f) != 0 || !good)
+                return {};
+        }
+        at += (length + 511u) & ~size_t{511u};
+    }
+    return folder;
 }
 
 std::string androidZip(const std::string &address, const std::string &gameFolder, setup_disc::Progress &progress)

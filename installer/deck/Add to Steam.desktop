@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Add Transformers Armada to Steam
+Name[es]=Añadir Transformers Armada a Steam
+Name[fr]=Ajouter Transformers Armada à Steam
+Name[de]=Transformers Armada zu Steam hinzufügen
+Name[it]=Aggiungi Transformers Armada a Steam
+Comment=Adds the game in this folder to your Steam library
+Icon=steam
+Terminal=false
+Categories=Game;
+Exec=python3 -c "import os, subprocess, sys, urllib.parse; here = os.path.dirname(urllib.parse.unquote(sys.argv[1]).replace('file://', '')); sys.exit(subprocess.call([sys.executable, os.path.join(here, 'steam_deck.py'), '--here']))" %k

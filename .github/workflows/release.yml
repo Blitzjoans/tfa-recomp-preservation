@@ -1,0 +1,196 @@
+# What players download: the setup for a PC, the Android app and the Steam Deck's icon, built and tried on GitHub's own machines when
+# something of theirs changes, and published as a release when a tag asks for it: v<EDITION> (v0.20), v<EDITION>-2 for the same number made
+# again, or v<EDITION>-beta1 for a test one (a pre-release). A push to the branch publishes nothing.
+# There is no disc here, so there is nothing of the game in any of them: each makes the game's own part on the player's device, from the
+# player's own disc (game_module/README.md).
+name: Release
+
+on:
+  push:
+    branches: [modos-ps2-pc]
+    tags: ["v[0-9]*"]
+    paths: [".github/workflows/release.yml", "game_module/**", "installer/one_file/**", "installer/deck/**", "installer/release/**", "patches/ps2recomp/**", "android/**", "EDITION"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }} # (the program then says when there is a newer one)
+  SERIAL: SLES-52388
+
+jobs:
+  tag:
+    if: github.repository == 'Blitzjoans/tfa-recomp-preservation'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag goes with EDITION
+        run: |
+          edition=$(head -1 EDITION | tr -d '\r\n ')
+          [ -z "$TF_RELEASE" ] || [[ "$TF_RELEASE" =~ ^v${edition/./\\.}(-[0-9]+|-beta[0-9]+)?$ ]] || { echo "::error::$TF_RELEASE does not go with EDITION, $edition"; exit 1; }
+      - name: The Steam Deck's program
+        run: python3 tests/check_steam_deck.py
+
+  windows:
+    needs: tag
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0 # (version.cmake reads the commit's history)
+      - name: PS2Recomp's patches
+        shell: bash
+        run: ./build.sh --patches-only
+      - name: The program, with nothing of the game in it
+        shell: pwsh
+        run: |
+          cmake -S . -B out/build-host -A x64 -DTF_GAME_MODULE=ON "-DTF_GAME_VERSION=$env:SERIAL" "-DTF_GAME_DIR=$env:RUNNER_TEMP/none" "-DTF_WORK_DIR=$env:RUNNER_TEMP/none"
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/build-host --config RelWithDebInfo --target TransformersRecomp -- /m /v:m /nologo
+          if ($LASTEXITCODE) { exit 1 }
+          # (its shaders built in, as build.ps1 does: it writes them, and is linked again with them)
+          & out/build-host/transformers/RelWithDebInfo/TransformersRecomp.exe --bake-shaders out/build-host/transformers/baked/nr_shaders_baked.inc
+          if ($LASTEXITCODE -notin 0, 2) { exit 1 }
+          cmake --build out/build-host --config RelWithDebInfo --target TransformersRecomp -- /m /v:m /nologo
+      - name: What makes the game's part, and the small programs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S game_module/maker -B out/maker -A x64; if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/maker --config Release --target tf-make-game -- /m /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          cmake -S installer/one_file -B out/one_file -A x64; if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/one_file --config Release -- /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          ./tools/film_to_pss/build.ps1
+      - name: The setup, one file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ndk = Get-ChildItem "$env:ANDROID_HOME/ndk" -Directory | Where-Object Name -like '28.*' | Sort-Object Name | Select-Object -Last 1
+          if (-not $ndk) { throw "no NDK 28 here: $((Get-ChildItem "$env:ANDROID_HOME/ndk").Name)" }
+          $llvm = "$($ndk.FullName)/toolchains/llvm/prebuilt/windows-x86_64" # (its clang and lld are LLVM's own, small and complete)
+          $runtime = Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT' -Directory | Select-Object -Last 1
+          python tools/make_package.py out/package --exe out/build-host/transformers/RelWithDebInfo/TransformersRecomp.exe --maker out/maker/Release/tf-make-game.exe --llvm $llvm --film out/film_to_pss/film_to_pss.exe --runtime $runtime.FullName
+          if ($LASTEXITCODE) { exit 1 }
+          python installer/one_file/pack.py out/one_file/Release/one_file.exe out/package out/release/Transformers-Armada-setup.exe
+          if ($LASTEXITCODE) { exit 1 }
+          # its compiler works from its own folder
+          New-Item -ItemType Directory out/try | Out-Null
+          & out/package/maker/tf-make-game.exe --try-compiler --support out/package/maker/support --out out/try --clang out/package/maker/clang.exe --resource out/package/maker/support/clang --target windows
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem out/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: out/release/Transformers-Armada-setup.exe
+          compression-level: 0
+          retention-days: 14
+
+  android:
+    needs: tag
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: PS2Recomp's patches
+        shell: bash
+        run: ./build.sh --patches-only
+      - name: The compiler the app carries (android-compiler.yml's last one)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --limit 200 --status success --json databaseId,name --jq 'map(select(.name == "Android compiler"))[0].databaseId')
+          [ -n "$id" ] || { echo "::error::no compiler: run the Android compiler workflow"; exit 1; }
+          gh run download "$id" --name android-compiler --dir compiler
+          tar -C compiler -xJf compiler/android-compiler.tar.xz && ls -la compiler && cat compiler/version.txt
+      - name: The shaders
+        shell: pwsh
+        run: |
+          cmake -S . -B out/build-vulkan -A x64 -DTF_GAME_MODULE=ON -DTF_VULKAN=ON -DPS2X_SDL3=ON "-DTF_GAME_VERSION=$env:SERIAL" "-DTF_GAME_DIR=$env:RUNNER_TEMP/none" "-DTF_WORK_DIR=$env:RUNNER_TEMP/none"
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/build-vulkan --config Release --target tf_vulkan_bake -- /m /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          $bake = Get-ChildItem out/build-vulkan/transformers/tf_vulkan_bake -Recurse -Filter tf_vulkan_bake.exe | Select-Object -First 1
+          & $bake.FullName (Resolve-Path out/build-vulkan/_deps/tf_dxc-src/bin/x64/dxcompiler.dll).Path "$PWD/out/spirv.cpp"
+          if ($LASTEXITCODE -or (Get-Item out/spirv.cpp).Length -lt 1MB) { exit 1 }
+      - name: The app, with nothing of the game in it
+        shell: pwsh
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }} # (base64; without it the app is signed with a key of this run's own, and does not update another)
+          TF_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = "$env:RUNNER_TEMP/android-tools"; New-Item -ItemType Directory $tools | Out-Null
+          $sdk = $env:ANDROID_HOME
+          $last = { param($folder, $like) (Get-ChildItem "$sdk/$folder" -Directory | Where-Object Name -match $like | Sort-Object { [version](($_.Name -replace '[^0-9.]', '') + $(if ($_.Name -notmatch '\.') { '.0' })) } | Select-Object -Last 1).FullName }
+          $parts = @{ ndk = & $last ndk '^28\.'; platform = & $last platforms '^android-3[4-6]$'; 'build-tools' = & $last build-tools '^3[4-6]\.\d+\.\d+$'; jdk = $env:JAVA_HOME_17_X64 }
+          foreach ($p in $parts.GetEnumerator()) { "$($p.Key): $($p.Value)"; New-Item -ItemType Junction -Path "$tools/$($p.Key)" -Target $p.Value | Out-Null }
+          $key = @()
+          if ($env:KEYSTORE) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/app.keystore", [Convert]::FromBase64String($env:KEYSTORE))
+            $key = '--key', "$env:RUNNER_TEMP/app.keystore"
+          } else { Write-Host '::warning::No ANDROID_KEYSTORE secret: this app does not update one already installed' }
+          python android/build_apk.py --tools $tools --serial $env:SERIAL --without-game --compiler compiler --spirv "$PWD/out/spirv.cpp" @key
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item "$env:RUNNER_TEMP/app.keystore" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force out/release | Out-Null
+          Copy-Item out/build-android-app/TransformersArmada.apk out/release/Transformers-Armada.apk
+          Get-ChildItem out/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: out/release/Transformers-Armada.apk
+          compression-level: 0
+          retention-days: 14
+
+  phone: # (an ARM64 machine: the app's own two programs, out of the app, compile one of the game part's files as a phone does)
+    needs: android
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - run: |
+          unzip -q Transformers-Armada.apk 'lib/arm64-v8a/*' 'assets/maker.tar' -d app
+          mkdir files code && tar -C files -xf app/assets/maker.tar
+          chmod +x app/lib/arm64-v8a/libtf*.so
+          app/lib/arm64-v8a/libtfmake.so --try-compiler --support files/support --out code --clang app/lib/arm64-v8a/libtfcompile.so --clang-first clang --resource files/support/clang --target android
+          app/lib/arm64-v8a/libtfcompile.so ld.lld --version
+
+  publish:
+    needs: [windows, android, phone]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          here="https://github.com/$GITHUB_REPOSITORY/releases/download/$TF_RELEASE"
+          cp installer/deck/steam_deck.py files/
+          sed "s|@ADDRESS@|$here|g" installer/deck/Transformers-Armada-Steam-Deck.desktop.in > files/Transformers-Armada-Steam-Deck.desktop
+          (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          sed -e "s|@REPO@|$GITHUB_REPOSITORY|g" -e "s|@TAG@|$TF_RELEASE|g" -e "s|@COMMIT@|$GITHUB_SHA|g" installer/release/notes.md > notes.md
+          kind=--latest
+          if [[ "$TF_RELEASE" == *-beta* ]]; then
+            kind=--prerelease
+            printf '> **Versión de prueba / test version.**\n\n' | cat - notes.md > with.md && mv with.md notes.md
+          fi
+          gh release create "$TF_RELEASE" files/* --verify-tag --title "Transformers Armada ${TF_RELEASE#v}" --notes-file notes.md $kind

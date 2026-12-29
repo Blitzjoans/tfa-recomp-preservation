@@ -387,6 +387,9 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 
     setenv("TRANSFORMERS_GAME_DIR", (g_folder + "/game").c_str(), 1);
+    // (an app without the game in it: the game's code, made on the phone - only from the app's own storage does Android run it)
+    if (const char *own = SDL_GetAndroidInternalStoragePath())
+        setenv("TF_CODE_DIR", (std::string(own) + "/CODE").c_str(), 1);
 
     ps2_android::startAgain = startAgain;
     SDL_AddEventWatch(onEvent, nullptr);

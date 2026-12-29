@@ -3,16 +3,21 @@
 The same game as an app for a 64-bit phone: the C++ of the port and the runtime built for ARM with the NDK, SDL3's
 activity for the window, the sound and the pads, and the Vulkan renderer. Nothing of it is part of the PC's builds.
 
-**For your own phone only.** The APK holds code made from your disc: do not pass it on.
+Two apps come out of the same sources:
+
+- **The one in the [releases](https://github.com/Blitzjoans/tfa-recomp-preservation/releases)**, with nothing of the game in it. It makes the
+  game's code on the phone from your disc ([game_module/README.md](../game_module/README.md)): no PC needed.
+- **One with the game's code inside**, made on your PC as told below. It installs sooner, and it is **for your own phone only**: it holds
+  code made from your disc, so do not pass it on.
 
 ## What the phone needs
 
 - A 64-bit Snapdragon with an Adreno 700 or 800 GPU, Android 13 or later. The renderer asks Vulkan for 1.3 with dynamic
   rendering, `shaderDemoteToHelperInvocation`, `shaderClipDistance` and BC textures; most Mali GPUs have no
   `shaderClipDistance` and draw nothing.
-- About 4.5 GB free.
+- About 4.5 GB free, and as much again while the disc's image is still in Downloads.
 
-## Making it
+## Making the one with the game inside
 
 1. The PC's Vulkan build first (`build.ps1 -SkipRecompile -Vulkan -BuildDir build-vulkan`): SDL3, volk and the shaders
    as SPIR-V are taken from `out/build-vulkan`.

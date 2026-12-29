@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Transformers Armada - install
+Name[es]=Transformers Armada - instalar
+Name[fr]=Transformers Armada - installer
+Name[de]=Transformers Armada - installieren
+Name[it]=Transformers Armada - installa
+Comment=Downloads the program and adds it to your Steam library
+Icon=steamdeck-gaming-return
+Terminal=false
+Categories=Game;
+Exec=bash -c "if curl -fsSL @ADDRESS@/steam_deck.py -o /tmp/tfa-steam-deck.py; then python3 /tmp/tfa-steam-deck.py --from @ADDRESS@/Transformers-Armada-setup.exe; else kdialog --title 'Transformers Armada' --error 'No internet connection - Sin conexión a internet'; fi"
