@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""setup.ico: the app's own plain sign (android/res/drawable/icon.xml), for a file that is handed on - the icon with Optimus Prime is made
+"""setup.ico: a plain sign, for a file that is handed on - the icon with Optimus Prime is made
 from the player's disc on their own device. Run again only if the drawing changes.
     python installer/one_file/make_icon.py
 Deps: Pillow.

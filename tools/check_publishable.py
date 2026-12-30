@@ -6,7 +6,8 @@ Purpose: the public repository holds the static recompilation only: no game data
          at every file a snapshot would publish and fails on:
          - the private folders: overlay/ (the mods, the decomp bridge), private/, api/;
          - a game file type or a file over 1 MB (as check_no_game_data.py, stricter on size);
-         - an icon (*.ico): the game's icon is made from the player's disc at build time, never committed;
+         - an icon (*.ico): the game's icon is made from the player's disc at build time, never committed (the Android app's is a
+           drawing of its own, among the reviewed pictures below);
          - a picture anywhere but docs/images/*.jpg and *.gif (the README's screenshots; a GIF up to 5 MB);
          - text that names a private place or thing: LAN addresses, the test machines and their keys, user
            folders, the decomp repository and its tools (the symbol table, the bridge, its switches), the
@@ -64,6 +65,8 @@ REVIEWED_BINARIES = {
     "assets/crisp_fonts/xbox_DECK.png": "207a446c15a88125e94e8becf576f47e586828097bde6aedfc6f4a5e7ad4a8a6",
     "assets/crisp_fonts/xbox_USUZUFONT.png": "fbfb7a25b5fcaaffb90849ea38363e843a0ede2234a9899c85d8e9c199788ca9",
     "assets/setup_screen/buttons.png": "4e5fc473f757571de2d9c5ff885bb7d295cd7087bb8aa039bae4a8c8976c464a",
+    # The Android app's icon: filters over screenshots of the menu, by the fork's owner (android/make_icon.py; README.md, credits)
+    "android/res/drawable-nodpi/icon_art.png": "f78e36a2aa54a2b65f0bb4be00a8d4b194d04f2d83ff371cc450c055720ab727",
     "installer/one_file/setup.ico": "7b3a8c00af5f3e79a58b71f33435d7bf8f69d053daadafe4b9a00e09d071682c",
 }
 # (pattern, what it is) - checked on every text line

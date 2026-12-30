@@ -1,4 +1,4 @@
-**Español** — necesitas tu disco europeo de *Transformers* (SLES-52388) en un archivo `.iso`. Aquí no hay nada del juego: cada aparato crea su parte con tu disco.
+**Español** — necesitas tu disco europeo de *Transformers* (SLES-52388) en un archivo `.iso`. Aquí no hay ningún archivo del juego: cada aparato crea su parte con tu disco.
 
 | | Qué descargar | Qué hacer |
 |---|---|---|
@@ -10,7 +10,7 @@
 
 Los pasos, con imágenes: [README](https://github.com/@REPO@/blob/@COMMIT@/README.es.md#instalar). Si Windows avisa de que protegió tu PC, el programa no va firmado: *Más información > Ejecutar de todas formas*.
 
-**English** — you need your European *Transformers* disc (SLES-52388) as an `.iso` file. There is nothing of the game here: each device makes its part from your disc.
+**English** — you need your European *Transformers* disc (SLES-52388) as an `.iso` file. None of the game's files are here: each device makes its part from your disc.
 
 | | What to download | What to do |
 |---|---|---|
@@ -23,5 +23,7 @@ Los pasos, con imágenes: [README](https://github.com/@REPO@/blob/@COMMIT@/READM
 The steps, with pictures: [README](https://github.com/@REPO@/blob/@COMMIT@/README.md#install). If Windows says it protected your PC, the program is not signed: *More info > Run anyway*.
 
 ---
+
+El icono de la app de Android lo ha creado el dueño de este fork con filtros sobre capturas de su copia original del juego; si no se puede redistribuir, se quita. / The Android app's icon was made by the owner of this fork, with filters over screenshots of their own original copy of the game; if it may not be redistributed, it will be taken out.
 
 `steam_deck.py` is what the Steam Deck's icon downloads. Built by GitHub from commit @COMMIT@ ([how](https://github.com/@REPO@/blob/@COMMIT@/.github/workflows/release.yml)). Based on [kayliox/transformers-armada-recomp](https://github.com/kayliox/transformers-armada-recomp).

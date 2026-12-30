@@ -159,7 +159,7 @@ def package(tools, serial, compiler=None, key=None):
         run([strip, "--strip-all", MAKER / "tf-make-game", "-o", libraries / "libtfmake.so"])
         shutil.copy2(compiler / "libtfcompile.so", libraries / "libtfcompile.so")
 
-    # the resources: the icon, from the player's disc when the PC's build made one
+    # the resources: the icon, from the player's disc when the PC's build made one (else the app's own, make_icon.py)
     res = work / "src-res"
     shutil.copytree(here / "res", res)
     icon = None if compiler else png_of(PC / "transformers" / "tf_icon" / "transformers.ico")

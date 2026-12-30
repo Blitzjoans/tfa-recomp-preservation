@@ -5,7 +5,7 @@ activity for the window, the sound and the pads, and the Vulkan renderer. Nothin
 
 Two apps come out of the same sources:
 
-- **The one in the [releases](https://github.com/Blitzjoans/tfa-recomp-preservation/releases)**, with nothing of the game in it. It makes the
+- **The one in the [releases](https://github.com/Blitzjoans/tfa-recomp-preservation/releases)**, with none of the game's files in it. It makes the
   game's code on the phone from your disc ([game_module/README.md](../game_module/README.md)): no PC needed.
 - **One with the game's code inside**, made on your PC as told below. It installs sooner, and it is **for your own phone only**: it holds
   code made from your disc, so do not pass it on.

@@ -106,5 +106,10 @@ and is not included here.
 
 ## The game
 
-*Transformers* is a trademark of Hasbro. The game is copyright its owners (Hasbro, Atari, Melbourne House). No part
+*Transformers* is a trademark of Hasbro. The game is copyright its owners (Hasbro, Atari, Melbourne House). No file
 of the game is included in this repository or in the setup program. It is built from the player's own disc.
+
+The README's pictures are captures of the game. The Android app's icon (`android/res/drawable-nodpi/icon_art.png`) was made
+by the owner of this fork with filters over screenshots of the menu of their own original copy (`android/make_icon.py`). The
+character in it belongs to the game's owners, and the project's licence does not cover it: if it may not be redistributed, it
+will be taken out.

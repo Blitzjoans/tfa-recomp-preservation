@@ -265,3 +265,7 @@ Licencia: [GPL-3.0](LICENSE), la misma que el original. Terceros: [THIRD_PARTY_N
 
 Es un proyecto de aficionados, no oficial y sin relación con Hasbro, Atari, Melbourne House o Sony. *Transformers* es una marca de
 Hasbro. Las imágenes son capturas del juego, a modo de ilustración.
+
+El icono de la app de Android lo ha creado el dueño de este fork, pasando filtros ([make_icon.py](android/make_icon.py)) a capturas del
+menú hechas con su copia original del juego. No es un archivo del disco. El personaje es de sus propietarios: si el icono no se puede
+redistribuir, se quita.
