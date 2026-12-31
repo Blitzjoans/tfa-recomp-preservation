@@ -50,8 +50,8 @@ REVIEWED_BINARIES = {
     "tools/ffmpeg_static/prebuilt/ffmpeg-7.1-tfa-static-msvc-x64.zip": "8405647d6c8fdb5cefd35902ddcc89f9416bafe697d4b2d3edd5d2141b225657",
     # Drawn by our own tools, nothing of the disc in them: the letters of the free font, the arrows, the buttons and keys
     # (tools/hd_textures/make_font_overlays.py, tools/setup_screen) and the setup's plain icon (installer/one_file/make_icon.py)
-    "assets/crisp_fonts/keys_DECK.png": "0e102c388265b2358b078a97dc02dd55ad4734c21d036a27ef380f75caf5de3a",
-    "assets/crisp_fonts/keys_USUZUFONT.png": "ad0955aefa99502b7012013a67508466c87d95ebf9983162aafe90a76e5ec3f1",
+    "assets/crisp_fonts/keys_DECK.png": "203fe1f34788dfb47adfd0fc9efdf1f46c5fe97c77e746062974c0e992b0baf7",
+    "assets/crisp_fonts/keys_USUZUFONT.png": "b3d49f839cc3f62f7c72cda3cfdfc9787f4fc7ff162eb7c8a69fa9d9c953e142",
     "assets/crisp_fonts/ps5_DECK.png": "30fac0f1f92910dd88aa8b3088e7d2f6b5ad76c0984ec82b79d0bc2795eac618",
     "assets/crisp_fonts/ps5_USUZUFONT.png": "0031318844f8bff7a306453e44fe3cedf9de67fb7fab32e79aa83dc530e51e93",
     "assets/crisp_fonts/steam_DECK.png": "153a02b86d9b04e633df1419035f54497b1223ec6165a10aea2e15bdafd88945",

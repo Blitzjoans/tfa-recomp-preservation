@@ -87,8 +87,9 @@ Cada cosa tiene su propia fila en F1.
   Steam y no están en este repositorio.
 - La mira del juego ya no tiembla con el ratón, y la cruz pequeña tiene separación y punto ajustables.
 - **Zoom en tercera persona** con el botón derecho del ratón (opcional): la cámara se pone sobre el hombro del robot, con un clic para
-  entrar y otro para salir o mientras lo mantienes, y puedes andar, saltar y disparar como siempre. F1 > Controles > *Apuntar con clic
-  derecho*.
+  entrar y otro para salir o mientras lo mantienes, y puedes andar, saltar y disparar como siempre. La primera persona del juego pasa al
+  clic de la rueda. F1 > Controles > *Apuntar con clic derecho*.
+- **Una tecla para cada cosa** en el teclado, como en los juegos de disparos de ahora: Mayús transforma, F activa, Q y E son los Mini-Cons.
 - F1 se maneja con el mando y con el dedo. Su página de gráficos empieza por el nivel, marca lo que has cambiado y lo devuelve.
 - Todos los menús que añadió el port, también *Quit Game*, en inglés, francés, español, alemán e italiano.
 - *Invertir eje Y* en todos los modos.
@@ -124,8 +125,9 @@ Van aparte porque allí pueden servir igual:
 ## Qué cambia sin tocar nada
 
 Comparado con el modo PC del original: los árboles cambian por píxeles, el escenario usa el morph, los disparos y explosiones son
-suaves (de *Medio* para arriba), al transformarte hay un desenfoque ligero y la mira va firme. F1 apaga cada cosa. El modo PS2 solo
-lleva las partículas suaves; con *Partículas suaves: No* se cortan, como en la consola.
+suaves (de *Medio* para arriba), al transformarte hay un desenfoque ligero, la mira va firme y el teclado tiene
+[otras teclas](docs/PLAYING.md#keyboard-and-mouse). F1 apaga cada cosa y cambia cualquier tecla. El modo PS2 no lleva ninguno de los
+cambios de imagen.
 
 ## Cómo instalarlo
 

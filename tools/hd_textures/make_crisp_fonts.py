@@ -859,9 +859,8 @@ def draw_symbol(kind, w, h, ink_box_px, top_alpha):
 # PS5 symbols' style, in the symbol's own place and size.
 
 DEFAULT_LAYOUT = (
-    "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=X;circle=C,BACKSPACE;square=R,KP_0;"
-    "triangle=T,V,F,KP_1;l1=SPACE,Q,MOUSE_MIDDLE;r1=LEFT_ALT,MOUSE_LEFT;l2=Z,LEFT_SHIFT;"
-    "r2=E,LEFT_CONTROL,RIGHT_SHIFT;l3=G;r3=B,MOUSE_RIGHT;start=ENTER,ESCAPE,P;select=TAB")
+    "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=F;circle=C;square=R;triangle=LEFT_SHIFT;"
+    "l1=SPACE;r1=MOUSE_LEFT,LEFT_ALT;l2=Q;r2=E;l3=;r3=;start=ENTER,ESCAPE;select=TAB")
 KEY_SHORT = {"SPACE": "SPACE", "ENTER": "ENTER", "ESCAPE": "ESC", "TAB": "TAB", "BACKSPACE": "BKSP", "INSERT": "INS",
              "DELETE": "DEL", "HOME": "HOME", "END": "END", "PAGE_UP": "PGUP", "PAGE_DOWN": "PGDN", "LEFT_SHIFT": "SHIFT",
              "RIGHT_SHIFT": "SHIFT", "LEFT_CONTROL": "CTRL", "RIGHT_CONTROL": "CTRL", "LEFT_ALT": "ALT", "RIGHT_ALT": "ALT",
@@ -883,7 +882,10 @@ def key_layout(controls):
     layout = parse(DEFAULT_LAYOUT)
     if controls and os.path.exists(controls):
         with open(controls, encoding="utf-8", errors="replace") as f:
-            layout.update(parse(f.read().strip()))
+            layout.update(parse(f.readline().strip()))
+    # (with no key of their own: L3 leaves recon mode, as Circle does, and the right mouse button is R3's there)
+    layout["l3"] = layout.get("l3") or layout.get("circle", [])
+    layout["r3"] = layout.get("r3") or ["MOUSE_RIGHT"]
     return layout
 
 

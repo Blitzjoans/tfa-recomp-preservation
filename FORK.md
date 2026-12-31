@@ -88,7 +88,9 @@ Each of these has its own row in F1.
   are not in this repository.
 - The game's own crosshair no longer shakes with the mouse, and the small cross has an adjustable gap and dot.
 - **Third-person zoom** with the right mouse button (an option): the camera comes over the robot's shoulder, with a click in and a
-  click out or while the button is held, and you walk, jump and shoot as always. F1 > Controls > *Right-click aim*.
+  click out or while the button is held, and you walk, jump and shoot as always. The game's first person goes to the wheel's click.
+  F1 > Controls > *Right-click aim*.
+- **One key for each thing** on the keyboard, as in today's shooters: Shift transforms, F acts, Q and E are the Mini-Cons.
 - F1 works with a pad and with a finger, begins its Graphics page with the preset, marks what differs from it and puts it back.
 - Every menu the port added, *Quit Game* too, in English, French, Spanish, German and Italian.
 - *Invert Y axis* in every mode.
@@ -124,8 +126,8 @@ Written apart, since they may be useful there as well:
 ## What is different without touching anything
 
 Compared with the original's PC mode: trees change by pixels, scenery morphs, shots and explosions are soft (from *Medium* up),
-transforming has a light blur and the crosshair is steady. F1 turns each one off. The PS2 mode has only the soft particles;
-*Soft particles: Off* leaves them cut, as on the console.
+transforming has a light blur, the crosshair is steady and the keyboard has [other keys](docs/PLAYING.md#keyboard-and-mouse). F1 turns
+each one off and changes any key. The PS2 mode has none of the changes to the picture.
 
 ## Installing it
 

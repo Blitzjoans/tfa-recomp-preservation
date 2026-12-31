@@ -137,6 +137,23 @@ namespace apex_keys
         }
     }
 
+    std::string spare(const std::string &input, const std::string &layout)
+    {
+        const std::string name = input == "triangle" ? "T" : input == "circle" ? "BACKSPACE" : "";
+        if (name.empty())
+            return {};
+        for (int i = 0; i < kKeys; ++i)
+            if (const int code = key(static_cast<Key>(i)); code >= 0 && ps2_host_input::keyName(code) == name)
+                return {};
+        for (size_t at = layout.find(name); at != std::string::npos; at = layout.find(name, at + 1))
+        {
+            const size_t end = at + name.size();
+            if (at > 0 && (layout[at - 1] == '=' || layout[at - 1] == ',') && (end == layout.size() || layout[end] == ';' || layout[end] == ','))
+                return {}; // (the player has it on something)
+        }
+        return name;
+    }
+
     std::string layoutWithout(const std::string &layout)
     {
         std::string names[kKeys];
@@ -174,6 +191,8 @@ namespace apex_keys
                     list += (list.empty() ? "" : ",") + name;
             }
             const std::string input = item.substr(0, eq);
+            if (list.empty() && !keys.empty())
+                list = spare(input, layout);
             for (const std::string *extra : {input == "l1" ? &jump : nullptr, input == "lup" ? &forward : nullptr})
                 if (extra && !extra->empty())
                     list += (list.empty() ? "" : ",") + *extra;

@@ -1,0 +1,31 @@
+The default keys: one for each thing
+
+Transform on Left Shift, act on F, the two Mini-Con abilities on Q and E, jump on Space, fire on the left mouse button: the places
+today's third-person shooters have them in. The spare keys go (the same action was on up to four), but for Left Alt and I J K L,
+which play with no mouse. A layout the player saved is the game's to keep (it writes the whole of it).
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -304,14 +304,14 @@ namespace
+         {"lup", 0},           {"ldown", 0},           {"lleft", 0},             {"lright", 0},
+         {"rup", 0},           {"rdown", 0},           {"rleft", 0},             {"rright", 0}};
+ 
+-    // The Transformers layout (patch 0009's): L1 jumps and is the movement Mini-Con, Triangle
+-    // transforms, R1 fires, R2 and L2 are Mini-Con abilities, Start pauses. R3 has no key (patch 0155):
+-    // the right mouse button runs the game's recon mode itself (takeMouseButtonPresses), a player may
+-    // still bind R3 to a key.
++    // The Transformers layout: a key for each thing, as today's third-person shooters have them. L1 jumps and is the
++    // movement Mini-Con, Triangle transforms, R1 fires, L2 and R2 are the Mini-Con abilities (Q and E: the left and the right
++    // one), Cross acts, Square powerlinks, Circle is the aiming view (recon mode), Start pauses. R3 has no key (patch 0155):
++    // the right mouse button runs recon mode itself (takeMouseButtonPresses), a player may still bind R3 to a key. L3 only
++    // leaves recon mode, as Circle does. Left Alt and I J K L are there for playing with no mouse.
+     const char *const kDefaultKeymap =
+-        "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=X;circle=C,BACKSPACE;square=R,KP_0;"
+-        "triangle=T,V,F,KP_1;l1=SPACE,Q,MOUSE_MIDDLE;r1=LEFT_ALT,MOUSE_LEFT;l2=Z,LEFT_SHIFT;"
+-        "r2=E,LEFT_CONTROL,RIGHT_SHIFT;l3=G;r3=;start=ENTER,ESCAPE,P;select=TAB;"
++        "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=F;circle=C;square=R;triangle=LEFT_SHIFT;"
++        "l1=SPACE;r1=MOUSE_LEFT,LEFT_ALT;l2=Q;r2=E;l3=;r3=;start=ENTER,ESCAPE;select=TAB;"
+         "lup=W;ldown=S;lleft=A;lright=D;rup=I;rdown=K;rleft=J;rright=L";
+ 
+     struct KeyName

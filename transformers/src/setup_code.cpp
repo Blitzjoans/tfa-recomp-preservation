@@ -231,7 +231,8 @@ namespace setup_work
     {
         if (!game_module::needed())
             return;
-        if (disc_art::fontsThere(gameFolder))
+        const bool there = disc_art::fontsThere(gameFolder);
+        if (there)
         {
             const std::string folder = disc_art::fontsOf(gameFolder).string();
 #if defined(_WIN32)
@@ -242,7 +243,7 @@ namespace setup_work
             if (disc_art::fontsMade(gameFolder))
                 return;
         }
-        std::thread([gameFolder]
+        std::thread making([gameFolder]
         {
 #if defined(__ANDROID__)
             const fs::path tools = androidMaker();
@@ -255,7 +256,11 @@ namespace setup_work
             std::error_code e;
             fs::remove_all(tools, e); // (out of the app again)
 #endif
-        }).detach();
+        });
+        if (there)
+            making.join(); // (only the keys' pictures, after an update: a moment, and the game reads the new ones at once)
+        else
+            making.detach();
     }
 
     std::string makeArt(const setup_screen::Game &game, const Chosen &from)

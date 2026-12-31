@@ -967,6 +967,8 @@ namespace camera_mode
         constexpr int kEnterWatchFrames = 120; // (TF_RECON_TRACE: frames to see a click reach recon mode)
         int g_reconEnterWait = 0;
         bool g_reconPending = false; // (TODO 292 G: a click while the one before is being done, kept for after it)
+        bool g_middlePending = false; // (the same for the middle button)
+        bool g_reconRound = false;    // (the zoom goes round, as the game has it: past the last level is the first, not out)
 
         // (TODO 292 H) Right-click aim: 0 = Click (the game's recon mode, a click each for in, zoom, zoom, out), 1 = Hold (the
         // aiming view while the button is held, out when it is let go; the wheel steps the zoom while held, unless a
@@ -1018,6 +1020,38 @@ namespace camera_mode
             return held;
         }
 
+        // TF_RECON_CLICKS=300,500,... and TF_MIDDLE_CLICKS (testing aids): right or middle clicks at those game frames of a level
+        // (counted from the first frame a level runs), for hidden runs where no mouse can click.
+        struct TestClicks
+        {
+            const char *variable;
+            std::vector<long> at;
+            size_t next = 0;
+            long frames = 0;
+            bool read = false;
+            int now(bool inLevel)
+            {
+                if (!read)
+                {
+                    read = true;
+                    if (const char *e = std::getenv(variable))
+                        for (const char *p = e; *p;)
+                        {
+                            char *end = nullptr;
+                            const long v = std::strtol(p, &end, 10);
+                            if (end == p)
+                                break;
+                            at.push_back(v);
+                            p = *end == ',' ? end + 1 : end;
+                        }
+                }
+                if (!inLevel || next >= at.size() || ++frames < at[next])
+                    return 0;
+                ++next;
+                return 1;
+            }
+        };
+
         uint32_t playerActor(const uint8_t *rdram)
         {
             const uint32_t manager = word(rdram, kPlayerManager);
@@ -1033,9 +1067,11 @@ namespace camera_mode
             g_reconButton.store(button, std::memory_order_relaxed);
             g_reconFrames.store(kPressFrames, std::memory_order_relaxed);
             if (g_reconTrace)
-                std::fprintf(stderr, "[recon] right click: %s\n", what);
+                std::fprintf(stderr, "[recon] mouse: %s\n", what);
         }
     }
+
+    bool reconOnMiddle() { return g_rightAim.load(std::memory_order_relaxed) >= 2 && !ps2_host_input::mouseButtonBound(2); }
 
     uint16_t reconButtons()
     {
@@ -1051,32 +1087,10 @@ namespace camera_mode
         static const bool init = (g_reconTrace = std::getenv("TF_RECON_TRACE") != nullptr, true);
         (void)init;
         int clicks = ps2_host_input::takeMouseButtonPresses(1); // (raylib's MOUSE_BUTTON_RIGHT)
-        // TF_RECON_CLICKS=300,500,... (a testing aid): right clicks at those game frames of a level (counted from the first
-        // frame a level runs), for hidden runs where no mouse can click.
-        {
-            static std::vector<long> at;
-            static size_t next = 0;
-            static long frames = 0;
-            static const bool parsed = [] {
-                if (const char *e = std::getenv("TF_RECON_CLICKS"))
-                    for (const char *p = e; *p;)
-                    {
-                        char *end = nullptr;
-                        const long v = std::strtol(p, &end, 10);
-                        if (end == p)
-                            break;
-                        at.push_back(v);
-                        p = *end == ',' ? end + 1 : end;
-                    }
-                return true;
-            }();
-            (void)parsed;
-            if (inLevel && next < at.size() && ++frames >= at[next])
-            {
-                ++next;
-                ++clicks;
-            }
-        }
+        int middle = ps2_host_input::takeMouseButtonPresses(2); // (MOUSE_BUTTON_MIDDLE: the wheel pressed)
+        static TestClicks testRight{"TF_RECON_CLICKS"}, testMiddle{"TF_MIDDLE_CLICKS"};
+        clicks += testRight.now(inLevel);
+        middle += testMiddle.now(inLevel);
         const uint32_t actor = inLevel && rdram ? playerActor(rdram) : 0u;
         const uint32_t state = actor ? word(rdram, actor + kCurrentState) : ~0u;
         const uint32_t look = actor ? word(rdram, actor + kStates + 4u * kLookState) : 0u;
@@ -1111,9 +1125,10 @@ namespace camera_mode
             else if (index == 0u && g_reconIndex != 0u)
             {
                 g_reconWatch = 0; // (round to the first level: that was the last - out)
-                reconPress(kL3, "past the last zoom level: leave recon mode (L3)");
+                if (!g_reconRound)
+                    reconPress(kL3, "past the last zoom level: leave recon mode (L3)");
             }
-            else if (--g_reconWatch == 0 && g_reconIndex != 0u)
+            else if (--g_reconWatch == 0 && g_reconIndex != 0u && !g_reconRound)
                 reconPress(kL3, "no zoom level further: leave recon mode (L3)");
         }
         // (TODO 292 H) Hold to aim: in while the right button is held (walking and running too, as the click), out when it is
@@ -1129,13 +1144,41 @@ namespace camera_mode
         // The zoom in third person: on foot and not in recon mode, where the button is the game's as ever (and in the car, and with
         // the first-person mode on, which has no shoulder to look over).
         const int rightAim = g_rightAim.load(std::memory_order_relaxed);
+        // (paused, the buttons are the menu's. The sound system's own state, as mod_menu.cpp reads it)
+        const uint32_t sound = actor ? word(rdram, 0x006CF2A8u) : 0u;
+        const bool paused = sound != 0u && word(rdram, sound + 0x28u) == 2u;
+        // Into recon mode, from standing, walking or running (states 0 to 2).
+        // (TODO 292 G) R3 enters recon mode only from standing: the walk and run states answer Circle's action
+        // (0x35) alone - measured, 14 of 14 clicks while walking or running did nothing (the user: "most of the time
+        // it doesn't"). So moving, the click is Circle whatever option 3 says. TF_RECON_MOVING_R3=1: R3 as before.
+        const auto enterRecon = [&]
+        {
+            static const bool r3Moving = std::getenv("TF_RECON_MOVING_R3") && *std::getenv("TF_RECON_MOVING_R3") == '1';
+            const uint32_t options = word(rdram, kOptionsPointer);
+            const uint8_t *opt = options ? getConstMemPtr(rdram, options + kOptionR3Look) : nullptr;
+            if (opt && *opt && (state == 0u || r3Moving))
+                reconPress(kR3, "into recon mode (R3)");
+            else
+                reconPress(kCircle, "into recon mode (Circle)");
+            g_reconEnterWait = kEnterWatchFrames;
+        };
+        // With the right button's zoom in third person, the first person is the middle button's: in, and out again. In it the right
+        // button only zooms, round and round as R3 does on the console.
+        g_reconRound = !apexAds && reconOnMiddle();
+        if (!g_reconRound || !actor || paused)
+            g_middlePending = false;
+        else if (middle > 0 || g_middlePending)
+        {
+            g_middlePending = g_reconFrames.load(std::memory_order_relaxed) > 0 || g_reconWatch > 0;
+            if (!g_middlePending && state <= 2u) // (else once the press before is done)
+                enterRecon();
+            else if (!g_middlePending && state == kLookState && word(rdram, look + kLookPhase) != 3u)
+                reconPress(kL3, "leave recon mode (L3)");
+        }
         if (rightAim >= 2 && !apexAds && actor && state != kLookState && !inVehicle() && !g_firstPerson.load(std::memory_order_relaxed) &&
             !ps2_host_input::mouseButtonBound(1))
         {
             const bool held = ps2_host_input::mouseButtonHeld(1) || testHeld(inLevel);
-            // (paused, the button is the menu's: Back. The sound system's own state, as mod_menu.cpp reads it)
-            const uint32_t sound = word(rdram, 0x006CF2A8u);
-            const bool paused = sound != 0u && word(rdram, sound + 0x28u) == 2u;
             if (!paused && clicks % 2 != 0)
                 g_zoomToggled = !g_zoomToggled;
             const bool in = paused ? g_zoomWanted.load(std::memory_order_relaxed) : rightAim == 3 ? held : g_zoomToggled;
@@ -1301,20 +1344,8 @@ namespace camera_mode
             g_reconWatch = kWatchFrames;
             reconPress(kR3, "zoom in (R3)");
         }
-        else if (state <= 2u) // (standing, walking, running: into recon mode)
-        {
-            // (TODO 292 G) R3 enters recon mode only from standing: the walk and run states answer Circle's action
-            // (0x35) alone - measured, 14 of 14 clicks while walking or running did nothing (the user: "most of the time
-            // it doesn't"). So moving, the click is Circle whatever option 3 says. TF_RECON_MOVING_R3=1: R3 as before.
-            static const bool r3Moving = std::getenv("TF_RECON_MOVING_R3") && *std::getenv("TF_RECON_MOVING_R3") == '1';
-            const uint32_t options = word(rdram, kOptionsPointer);
-            const uint8_t *opt = options ? getConstMemPtr(rdram, options + kOptionR3Look) : nullptr;
-            if (opt && *opt && (state == 0u || r3Moving))
-                reconPress(kR3, "into recon mode (R3)");
-            else
-                reconPress(kCircle, "into recon mode (Circle)");
-            g_reconEnterWait = kEnterWatchFrames;
-        }
+        else if (state <= 2u)
+            enterRecon();
         else
             reconPress(kR3, "R3 (not on foot)");
     }
@@ -1332,7 +1363,8 @@ namespace camera_mode
         s.label = "Right-click aim";
         s.help = "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - "
                  "or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, "
-                 "and you can walk, jump and shoot as always. The first person is still there on Circle (C on the keyboard).";
+                 "and you can walk, jump and shoot as always; the first person goes to the middle button (the wheel pressed), and in it the "
+                 "right one zooms.";
         s.choices = {{"0", "First person, click"}, {"1", "First person, hold"}, {"2", "Third person, click"}, {"3", "Third person, hold"}};
         s.defaultValue = "0";
         s.apply = [](const std::string &value)

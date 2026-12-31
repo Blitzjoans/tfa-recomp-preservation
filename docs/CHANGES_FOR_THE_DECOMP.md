@@ -193,6 +193,7 @@ field, with a click in and a click out or while it is held. The game knows nothi
   at `+0x10`, the point it looks at at `+0x20`. Changed right after it, the manager's mix of cameras and the test against walls come later and hold.
 - The crosshair's line starts at the pivot `0x2D1330` gives; moved by the same amount, the crosshair and the shots agree.
 - The mouse turns more slowly by as much as the zoom enlarges.
+- With it, the game's first person (recon mode) goes to the wheel's click, and in it the right button zooms (0.26).
 
 **Where:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Settings:** `TF_RIGHT_AIM` 2 and 3, `TF_AIM_ZOOM`. **Edition:** 0.25.
 **In the decomp:** a few lines at the end of that function.
@@ -271,6 +272,11 @@ The same with the manual's pages, by language. **Where:** `src/game_manual.cpp`.
 
 ### F8. The game's logo in F1 🔵
 Taken from the player's disc when it is built or installed. **Where:** `src/menu_logo.cpp`. **Commit:** `cd7ae70`.
+
+### F9. One key for each thing 🔵
+The keyboard's default layout had each action on up to four keys, and the usual ones in odd places. Now Shift transforms, F acts, Q and E are the
+Mini-Cons, R powerlinks, Space jumps, a left click fires. Who had changed some keeps those, and the rest go to the new ones.
+**Where:** patch `1022`, `src/mod_menu.cpp` (`withNewDefaults`), `assets/crisp_fonts/keys_*.png`. **Edition:** 0.26.
 
 ## G. Modes and machines
 
@@ -359,6 +365,7 @@ Most make sense with the recompilation alone. The ones that matter elsewhere are
 | `1018` | Volume and limiter (H1) | 🔵 |
 | `1019` | The recompiled code's headers (J1) | ⚪ |
 | `1020`, `1021` | Finger, mouse and keyboard on a phone (I3) | 🔵 |
+| `1022` | The keys' layout (F9) | 🔵 |
 
 ## Before proposing it to the authors
 

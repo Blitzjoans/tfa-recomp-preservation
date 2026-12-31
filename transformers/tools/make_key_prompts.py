@@ -55,9 +55,8 @@ CELLS = {
 
 # The port's default layout (ps2_pad.cpp's kDefaultKeymap)
 DEFAULT_LAYOUT = (
-    "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=X;circle=C,BACKSPACE;square=R,KP_0;"
-    "triangle=T,V,F,KP_1;l1=SPACE,Q,MOUSE_MIDDLE;r1=LEFT_ALT,MOUSE_LEFT;l2=Z,LEFT_SHIFT;"
-    "r2=E,LEFT_CONTROL,RIGHT_SHIFT;l3=G;r3=B,MOUSE_RIGHT;start=ENTER,ESCAPE,P;select=TAB")
+    "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=F;circle=C;square=R;triangle=LEFT_SHIFT;"
+    "l1=SPACE;r1=MOUSE_LEFT,LEFT_ALT;l2=Q;r2=E;l3=;r3=;start=ENTER,ESCAPE;select=TAB")
 
 SHORT = {"SPACE": "SPACE", "ENTER": "ENTER", "ESCAPE": "ESC", "TAB": "TAB", "BACKSPACE": "BKSP",
          "INSERT": "INS", "DELETE": "DEL", "HOME": "HOME", "END": "END", "PAGE_UP": "PGUP",
@@ -180,7 +179,10 @@ def main():
     layout = parse_layout(DEFAULT_LAYOUT)
     if args.controls and os.path.exists(args.controls):
         with open(args.controls, encoding="utf-8") as f:
-            layout.update(parse_layout(f.read().strip()))
+            layout.update(parse_layout(f.readline().strip()))
+    # (with no key of their own: L3 leaves recon mode, as Circle does, and the right mouse button is R3's there)
+    layout["l3"] = layout.get("l3") or layout.get("circle", [])
+    layout["r3"] = layout.get("r3") or ["MOUSE_RIGHT"]
 
     size = ATLAS * args.scale
     base = Image.open(args.base).convert("RGBA").resize((size, size), Image.LANCZOS)

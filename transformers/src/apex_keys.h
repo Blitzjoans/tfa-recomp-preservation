@@ -2,7 +2,7 @@
 // (TODO 300 (6)) The Apex movement mod's keys (apex_keys.cpp). While the mod is on and the player is on foot in a level (setActive,
 // from the mod's game frame) these keys belong to the mod: sprint (TF_APEX_SPRINT_KEY, Left Shift), crouch (TF_APEX_CROUCH_KEY, C)
 // and slide (TF_APEX_SLIDE_KEY, Left Control). mod_menu's key overlay takes them off the game's keyboard layout meanwhile, so the
-// game's actions there keep only their other keys (in the default layout Circle: Backspace, L2: Z, R2: E / Right Shift). The
+// game's actions there keep only their other keys (in the default layout Circle: Backspace, Triangle: T - spare). The
 // window loop polls them (windowFrame): sprintHeld() is the sprint key held - or toggled, with TF_APEX_SPRINT_TOGGLE=1.
 //
 // (TODO 326) Two more keys for the game's own actions, only while the mod is on: jump (TF_APEX_JUMP_EXTRA_KEY, the mouse wheel
@@ -45,7 +45,9 @@ namespace apex_keys
     void stopSprint();
     // The window thread, each picture (mod_menu's draw).
     void windowFrame();
-    // The layout ("cross=X;circle=C,BACKSPACE;...") with the mod's keys taken off every input, and the two extra keys added to
+    // The key an input whose only one the mod takes has instead ("": none, or the player uses it for something).
+    std::string spare(const std::string &input, const std::string &layout);
+    // The layout ("cross=F;circle=C;...") with the mod's keys taken off every input, and the two extra keys added to
     // the jump (l1) and to the left stick's up (lup).
     std::string layoutWithout(const std::string &layout);
 }

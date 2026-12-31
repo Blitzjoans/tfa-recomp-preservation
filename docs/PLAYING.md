@@ -104,11 +104,11 @@ Xbox-style controllers.
 | Camera | Right stick | Right stick |
 | Fire | R1 | RB |
 | Jump, movement Mini-Con | L1 | LB |
-| Transform | Triangle | Y |
+| Transform; menus: back | Triangle | Y |
 | Mini-Con abilities | L2, R2 | LT, RT |
-| Aiming view (toggle) | R3 | Right stick click |
-| Confirm | Cross | A |
-| Back | Circle | B |
+| Aiming view (toggle) | R3 or Circle | Right stick click or B |
+| Action; menus: confirm | Cross | A |
+| Powerlinx | Square | X |
 | Pause | Options (Start) | Menu |
 | Answer an HQ call (Select) | Create (Select) | View |
 
@@ -127,29 +127,32 @@ plays the same way, with no click needed: its touch controls go away, and a fing
 | Action | Keys |
 |---|---|
 | Move | W A S D |
-| Camera | Mouse (or I J K L) |
-| Fire | Left mouse button, or Left Alt |
-| Jump, movement Mini-Con | Space, Q, or the middle mouse button |
-| Transform | T, F or V |
-| Mini-Con ability (L2) | Left Shift or Z |
-| Mini-Con ability (R2) | E, Left Ctrl or Right Shift |
+| Camera | Mouse (with none, I J K L) |
+| Fire | Left mouse button (with no mouse, Left Alt) |
+| Jump, movement Mini-Con | Space |
+| Transform | Left Shift |
+| Action (Cross) | F |
+| Mini-Con ability (L2) | Q |
+| Mini-Con ability (R2) | E |
+| Powerlinx (Square) | R |
 | Aiming view (toggle) | Right mouse button, or C |
-| Confirm (Cross) | X |
-| Back (Circle) | C or Backspace |
-| Square | R |
-| Pause | Enter or P |
-| Select | Tab |
+| Answer an HQ call (Select) | Tab |
+| Pause (Start) | Esc or Enter |
 | D-pad | Arrow keys |
 
+In the menus Enter, Space or a left click confirms, and Esc or a right click goes back.
+
 Change any key in **F1 > Controls**: click **Change** and press the new key, or **Add** to keep the old one too.
-**F1 > Controls > Drive with movement keys** lets W and S drive the car.
+**F1 > Controls > Drive with movement keys** lets W and S drive the car. These are the keys since edition 0.26; if you had changed some
+before, yours stay and the rest are the new ones.
 
 **F1 > Controls > Right-click aim** says what the right mouse button does on foot:
 
 - **First person, click** (the default): the game's own aiming view. A click each for in, zoom, zoom, out.
 - **First person, hold:** the same while you hold the button. The mouse wheel changes the zoom.
 - **Third person, click** and **Third person, hold:** the camera comes over the robot's shoulder and enlarges what you point at (**Third-person
-  zoom**, 1.25x to 2.5x). You walk, jump and shoot as always. The first person stays on Circle (C).
+  zoom**, 1.25x to 2.5x). You walk, jump and shoot as always. The first person goes to the middle button (the wheel pressed): a click in,
+  a click out, and in it the right button zooms.
 
 ### Function keys
 
@@ -205,7 +208,7 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Preset | Low, Medium, High or Ultra (and PS2 in the PS2 mode): one choice for the settings below. It stays chosen when you change one of them: the row says how many differ, each of them is marked **Changed**, and **Reset N changed settings to ...** puts them back. |
 | Render scale | How many of the window's pixels the picture is drawn with, on both axes. *PS2 original*: the console's own size, 512 x 448 (512 lines in the European 50 Hz picture), whatever the screen; a wider picture than 4:3 gets more pixels across, of the same shape. In the PS2 mode, *Auto* starts at that size and only goes down. |
 | Horizontal resolution | Full, 75%, 67% or 50% of the window's width, every line kept: sharper than a render scale that saves as much. It does not add to a render scale already below it. |
-| Soft particles | Spray, mist, smoke, shots, flashes and explosions fade out where they meet a wall, the ground or the water: Off (cut in a straight line, as on the PS2), or how far from it they begin to. |
+| Soft particles | Spray, mist, smoke, shots, flashes and explosions fade out where they meet a wall, the ground or the water: Off (cut in a straight line, as on the PS2; the PS2 mode's), or how far from it they begin to. |
 | CRT filter | The picture as a television of the time showed it: a TV by AV cable, a TV by SCART, a studio monitor or a computer monitor. Strength and curved glass have their own rows. |
 | CRT dot size | How large the screen's coloured dots are. Automatic: the tube's own, and twice that on a phone, whose pixels are too small for them. Fine to Very large: one to four times the tube's own. |
 | CRT lines | Thin: one for each of the console's 448. Thick: half as many, twice as thick. |

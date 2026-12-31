@@ -56,7 +56,7 @@ namespace play_mode
         // a gamepad have the console's buttons as before.)
         constexpr Value kPhoneDesk[] = {{"TF_KEY_PROMPTS", "1"}, {"TF_MOUSE", "1"}, {"TF_MENU_MOUSE", "1"}, {"TF_CAR_KEYS", "1"}};
         constexpr const char *kPhoneDeskDone = "TF_PHONE_DESK_DONE"; // (a file made before 0.24 had them off: phoneDesk)
-        constexpr const char *kSoft = "20000", *kSoftDone = "TF_PS2_SOFT_DONE"; // (the same, before 0.25: softParticles)
+        constexpr const char *kSoftDone = "TF_PS2_SOFT_DONE"; // (0.25 alone wrote it, with the soft particles on: softParticles)
 
         const std::vector<Part> &ps2Values()
         {
@@ -84,7 +84,7 @@ namespace play_mode
                   {"TF_HIRES", "0"},
                   {"TF_NATIVE_AA", "0"},
                   {"PS2X_GPU_MSAA", "0"},
-                  {"TF_SOFT_PARTICLES", kSoft}, // (not as on the console: asked for here too; Off is)
+                  {"TF_SOFT_PARTICLES", "0"},
                   {"TF_MOTION_TRAILS", "original"},
                   {"TF_IMAGE_BLUR", "original"},
                   {"TF_TRANSFORM_BLUR", "off"},
@@ -309,8 +309,6 @@ namespace play_mode
                     for (const Value &v : part.values)
                         lines.push_back(std::string(v.key) + "=" + v.value);
                 }
-            if (ps2)
-                lines.push_back(std::string(kSoftDone) + "=1");
             if (ps2 && phone::on())
                 lines.push_back(std::string(kPhoneDeskDone) + "=1");
             if (machine)
@@ -384,18 +382,19 @@ namespace play_mode
                 std::fprintf(stderr, "[play mode] %s: a keyboard and a mouse connected to the phone are used in this mode too\n", file.string().c_str());
         }
 
-        // A PS2 mode file from before 0.25: the soft particles on, once.
+        // A PS2 mode file that 0.25 made or changed: it turned the soft particles on, and this mode is the console's. Off again, once.
         void softParticles(const fs::path &file)
         {
             std::vector<std::string> lines = readLines(file);
-            if (std::any_of(lines.begin(), lines.end(), [](const std::string &l) { return keyOf(l) == kSoftDone; }))
+            const auto mark = std::remove_if(lines.begin(), lines.end(), [](const std::string &l) { return keyOf(l) == kSoftDone; });
+            if (mark == lines.end())
                 return;
+            lines.erase(mark, lines.end());
             for (std::string &line : lines)
                 if (keyOf(line) == "TF_SOFT_PARTICLES")
-                    line = std::string("TF_SOFT_PARTICLES=") + kSoft;
-            lines.push_back(std::string(kSoftDone) + "=1");
+                    line = "TF_SOFT_PARTICLES=0";
             if (writeLines(file, lines))
-                std::fprintf(stderr, "[play mode] %s: soft particles in this mode too\n", file.string().c_str());
+                std::fprintf(stderr, "[play mode] %s: the effects are cut as on the console again\n", file.string().c_str());
         }
 
         // `mode`'s file set back to its first values, the one there kept as <file>.bak-restaurar.

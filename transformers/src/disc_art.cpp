@@ -1068,24 +1068,27 @@ namespace
             fail("a font's picture could not be made");
     }
 
+    // (one more when the keys' pictures change, the default layout's: a game folder that has the pictures gets those again)
 #if defined(__ANDROID__)
-    constexpr int kFontsVersion = 2; // (2: the keys beside the game's own letters too, for the PS2 mode)
+    constexpr int kFontsVersion = 3; // (2: the keys beside the game's own letters too, for the PS2 mode)
 #else
-    constexpr int kFontsVersion = 1;
+    constexpr int kFontsVersion = 2;
 #endif
     constexpr const char *kAtlases[] = {"DECK", "USUZUFONT", "HUDFONT", "LITTLEFONT", "TARGW24", "6MILL", "6MILL_COL", "BANKGOTHIC", "UIFONT", "WHITE18"};
 
-    // (`more`: the letters' images are there from the version before: only the game's own letters' sets are made)
+    // (`more`: the images are there from a version before: only the keys' are made again)
     void fonts(const std::string &name, const DiscPicture &picture, const fs::path &own, const fs::path &steam, const fs::path &out, const std::atomic<bool> &stop, bool more)
     {
+        if (std::error_code e; more && !fs::exists(own / ("keys_" + name + ".png"), e))
+            return;
         const fs::path rel = fs::path("TFA2") / "FONTS" / (name + ".png");
         const Sheet game = sheetOf(picture);
         if (!more)
             saveSheet(out / "converted" / "textures" / rel, game);
-        Sheet text = more ? Sheet() : sharp(game);
+        Sheet text = sharp(game);
         std::vector<Cell> buttons, arrows;
         std::ifstream list(own / "cells.txt");
-        const std::optional<Sheet> letters = more ? std::nullopt : ownSheet(own / ("text_" + name + ".png"));
+        const std::optional<Sheet> letters = ownSheet(own / ("text_" + name + ".png"));
         for (std::string line; std::getline(list, line);)
         {
             std::istringstream in(line);
@@ -1112,7 +1115,7 @@ namespace
         {
             if (stop)
                 fail("Stopped.");
-            if (more && &base == &text)
+            if (more && look != "keys")
                 return;
             Sheet s = base;
             const std::optional<Sheet> drawn = look == "ps2" ? plain : ownSheet(own / (look + "_" + name + ".png"));

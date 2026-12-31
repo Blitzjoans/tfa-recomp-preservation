@@ -1,6 +1,7 @@
 // The game's words for the sticks said for the keyboard (TODO 223): key_text.h.
 
 #include "key_text.h"
+#include "camera_mode.h"
 #include "pad_look.h"
 
 #include "mod_menu.h"
@@ -20,6 +21,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -139,7 +141,17 @@ namespace key_text
         {
             const auto it = keys.find(button);
             if (it == keys.end() || it->second.empty())
+            {
+                // (L3 leaves recon mode, as Circle does: with no key of its own, Circle's. R3 with none: the mouse button that
+                // runs recon mode, TODO 224)
+                if (std::string_view(button) == "l3")
+                    return shownKey(keys, "circle");
+                if (std::string_view(button) == "r3" && camera_mode::reconOnMiddle())
+                    return "wheel click"; // ("Recon: wheel click": no longer than "Recon on R3 button", as it has to be)
+                if (std::string_view(button) == "r3" && !ps2_host_input::mouseButtonBound(1))
+                    return "right click";
                 return {};
+            }
             const std::vector<std::string> &k = it->second;
             static const char *const modifiers[] = {"LEFT_SHIFT", "RIGHT_SHIFT", "LEFT_CONTROL", "RIGHT_CONTROL", "LEFT_ALT", "RIGHT_ALT"};
             if (std::find_if(std::begin(modifiers), std::end(modifiers), [&](const char *m) { return k[0] == m; }) != std::end(modifiers))
@@ -177,22 +189,20 @@ namespace key_text
             // (the mouse buttons' names, as keyWord gives them in English, in the string's language)
             static const std::map<std::string, std::string> mouse[5] = {
                 {},
-                {{"left click", "clic gauche"}, {"right click", "clic droit"}, {"middle click", "clic milieu"},
+                {{"left click", "clic gauche"}, {"right click", "clic droit"}, {"middle click", "clic milieu"}, {"wheel click", "clic milieu"},
                  {"side mouse button", "bouton souris"}, {"extra mouse button", "bouton souris"},
                  {"wheel up", "molette haut"}, {"wheel down", "molette bas"}},
-                {{"left click", "Linksklick"}, {"right click", "Rechtsklick"}, {"middle click", "Mittelklick"},
+                {{"left click", "Linksklick"}, {"right click", "Rechtsklick"}, {"middle click", "Mittelklick"}, {"wheel click", "Mittelklick"},
                  {"side mouse button", "Maustaste"}, {"extra mouse button", "Maustaste"},
                  {"wheel up", "Mausrad hoch"}, {"wheel down", "Mausrad runter"}},
-                {{"left click", "clic sinistro"}, {"right click", "clic destro"}, {"middle click", "clic centrale"},
+                {{"left click", "clic sinistro"}, {"right click", "clic destro"}, {"middle click", "clic centrale"}, {"wheel click", "clic centrale"},
                  {"side mouse button", "tasto mouse"}, {"extra mouse button", "tasto mouse"},
                  {"wheel up", "rotellina su"}, {"wheel down", "rotellina gi\xf9"}},
-                {{"left click", "clic izquierdo"}, {"right click", "clic derecho"}, {"middle click", "clic central"},
+                {{"left click", "clic izquierdo"}, {"right click", "clic derecho"}, {"middle click", "clic central"}, {"wheel click", "clic central"},
                  {"side mouse button", "bot\xf3n del rat\xf3n"}, {"extra mouse button", "bot\xf3n del rat\xf3n"},
                  {"wheel up", "rueda arriba"}, {"wheel down", "rueda abajo"}}};
             const auto key = [&](const char *button) {
-                std::string k = shownKey(keys, button);
-                if (k.empty() && std::string(button) == "r3" && !ps2_host_input::mouseButtonBound(1))
-                    k = "right click"; // (TODO 224: R3 has no key by default, the right mouse button does recon mode)
+                const std::string k = shownKey(keys, button);
                 const auto it = mouse[lang].find(k);
                 return it != mouse[lang].end() ? it->second : k;
             };
@@ -397,9 +407,7 @@ namespace key_text
                 {"L1", "l1"}, {"R1", "r1"}, {"L2", "l2"}, {"R2", "r2"}, {"L3", "l3"}, {"R3", "r3"}, {"X", "cross"}, {"START", "start"}};
             for (const auto &[name, button] : buttons)
             {
-                std::string key = shownKey(keys, button);
-                if (key.empty() && std::string(button) == "r3" && !ps2_host_input::mouseButtonBound(1))
-                    key = "right click"; // (TODO 224: R3 has no key by default, the right mouse button does recon mode)
+                const std::string key = shownKey(keys, button);
                 if (key.empty())
                     continue;
                 const std::string the = std::string("the ") + name + " button";
@@ -725,7 +733,8 @@ namespace key_text
                 g_searched = false;
             return;
         }
-        const std::string layoutText = mod_menu::playerKeyLayout();
+        // (with which mouse button runs recon mode: the words are made again when it changes)
+        const std::string layoutText = mod_menu::playerKeyLayout() + (camera_mode::reconOnMiddle() ? ";recon=MOUSE_MIDDLE" : "");
         // On a change of device or layout at once; else checked once a second (a state loaded puts back what it held).
         if (keyboard == g_shown && layoutText == g_shownLayout && now - g_lastCheck < std::chrono::seconds(1))
             return;

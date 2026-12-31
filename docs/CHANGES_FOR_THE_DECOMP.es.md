@@ -191,6 +191,7 @@ de visión, con un clic para entrar y otro para salir o mientras se mantiene. El
   `+0x10` y el punto al que mira en `+0x20`. Si se cambia justo después, la mezcla de cámaras y el choque con las paredes van más tarde y lo respetan.
 - La línea de la mira sale del pivote que da `0x2D1330`; movido lo mismo, la mira y los disparos coinciden.
 - El ratón gira más despacio en la misma medida en que el zoom agranda.
+- Con él, la primera persona del juego (la vista de reconocimiento) pasa al clic de la rueda, y dentro el derecho hace zoom (0.26).
 
 **Dónde:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Ajustes:** `TF_RIGHT_AIM` 2 y 3, `TF_AIM_ZOOM`. **Edición:** 0.25.
 **En la decomp:** unas líneas al final de esa función.
@@ -270,6 +271,11 @@ Lo mismo con las páginas del manual, por idiomas. **Dónde:** `src/game_manual.
 
 ### F8. El logo del juego en F1 🔵
 Sacado del disco del jugador al compilar o instalar. **Dónde:** `src/menu_logo.cpp`. **Commit:** `cd7ae70`.
+
+### F9. Una tecla para cada cosa 🔵
+El reparto por defecto del teclado repetía cada acción en hasta cuatro teclas y dejaba las habituales en sitios raros. Ahora: Mayús transforma, F activa,
+Q y E son los Mini-Cons, R enlaza, espacio salta, clic izquierdo dispara. Quien había cambiado alguna conserva las suyas y el resto pasa a las nuevas.
+**Dónde:** parche `1022`, `src/mod_menu.cpp` (`withNewDefaults`), `assets/crisp_fonts/keys_*.png`. **Edición:** 0.26.
 
 ## G. Modos y aparatos
 
@@ -356,6 +362,7 @@ La mayoría solo tiene sentido con la recompilación. Los que importan fuera est
 | `1018` | Volumen y limitador (H1) | 🔵 |
 | `1019` | Cabeceras del código recompilado (J1) | ⚪ |
 | `1020`, `1021` | Dedo, ratón y teclado en el móvil (I3) | 🔵 |
+| `1022` | El reparto de teclas (F9) | 🔵 |
 
 ## Antes de proponérselo a los autores
 

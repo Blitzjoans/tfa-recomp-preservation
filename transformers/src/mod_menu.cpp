@@ -963,11 +963,11 @@ namespace mod_menu
         };
         const ControlRow kControls[] = {
             {"lup", "Move forward"},          {"ldown", "Move back"},          {"lleft", "Move left"},
-            {"lright", "Move right"},         {"r1", "Fire (R1)"},             {"r3", "R3 (recon zoom; the right mouse button runs recon mode)"},
-            {"l1", "Jump / movement Mini-Con (L1)"}, {"triangle", "Transform (Triangle)"},
-            {"r2", "Mini-Con ability (R2)"},  {"l2", "Mini-Con ability (L2)"}, {"start", "Pause (Start)"},
-            {"select", "SELECT"},             {"cross", "Cross (menus: confirm)"}, {"circle", "Circle (menus: back)"},
-            {"square", "Square"},             {"l3", "L3"},                    {"up", "D-pad up"},
+            {"lright", "Move right"},         {"r1", "Fire (R1)"},             {"l1", "Jump / movement Mini-Con (L1)"},
+            {"triangle", "Transform (Triangle; menus: back)"}, {"cross", "Action (Cross; menus: confirm)"},
+            {"l2", "Mini-Con ability (L2)"},  {"r2", "Mini-Con ability (R2)"}, {"square", "Powerlinx (Square)"},
+            {"circle", "Aiming view (Circle)"}, {"select", "Answer the HQ (Select)"}, {"start", "Pause (Start)"},
+            {"r3", "R3 (recon zoom; the right mouse button runs recon mode)"}, {"l3", "L3"}, {"up", "D-pad up"},
             {"down", "D-pad down"},           {"left", "D-pad left"},          {"right", "D-pad right"},
             {"rup", "Look up (keys)"},        {"rdown", "Look down (keys)"},   {"rleft", "Look left (keys)"},
             {"rright", "Look right (keys)"}};
@@ -1174,12 +1174,74 @@ namespace mod_menu
             }
         }
 
+        std::string joined(const std::string &a, const std::string &b);
+
+        // The default layout until edition 0.25, which every controls.txt of then holds whole, whatever the player changed in it; since
+        // then its second line says which default it goes with.
+        constexpr const char *kFirstDefault = "up=UP;down=DOWN;left=LEFT;right=RIGHT;cross=X;circle=C,BACKSPACE;square=R,KP_0;"
+                                              "triangle=T,V,F,KP_1;l1=SPACE,Q,MOUSE_MIDDLE;r1=LEFT_ALT,MOUSE_LEFT;l2=Z,LEFT_SHIFT;"
+                                              "r2=E,LEFT_CONTROL,RIGHT_SHIFT;l3=G;r3=;start=ENTER,ESCAPE,P;select=TAB;"
+                                              "lup=W;ldown=S;lleft=A;lright=D;rup=I;rdown=K;rleft=J;rright=L";
+        constexpr const char *kLayoutVersion = "2";
+
+        std::vector<std::string> keysOf(const std::string &list)
+        {
+            std::vector<std::string> out;
+            for (size_t at = 0; at <= list.size();)
+            {
+                const size_t end = std::min(list.find(',', at), list.size());
+                if (end > at)
+                    out.push_back(list.substr(at, end - at));
+                at = end + 1;
+            }
+            return out;
+        }
+
+        // A layout of then with today's default keys on the rows the player had left alone, less those the player's own rows use.
+        std::string withNewDefaults(const std::string &layout)
+        {
+            const auto has = [](const std::vector<std::string> &list, const std::string &key) { return std::find(list.begin(), list.end(), key) != list.end(); };
+            const std::string now = ps2_host_input::defaultKeyBindings();
+            std::vector<std::string> taken, given;
+            std::vector<const char *> alone;
+            for (const ControlRow &c : kControls)
+            {
+                const auto was = keysOf(listFor(kFirstDefault, c.input)), is = keysOf(listFor(layout, c.input));
+                bool own = std::any_of(is.begin(), is.end(), [&](const std::string &key) { return !has(was, key); });
+                for (const std::string &key : was) // (a key it lost to another row does not make it the player's: the menu moved it)
+                    if (!has(is, key))
+                        own = own || std::none_of(std::begin(kControls), std::end(kControls),
+                                                  [&](const ControlRow &o) { return o.input != c.input && has(keysOf(listFor(layout, o.input)), key); });
+                if (own)
+                    taken.insert(taken.end(), is.begin(), is.end());
+                else
+                    alone.push_back(c.input);
+                const auto today = keysOf(listFor(now, c.input));
+                given.insert(given.end(), today.begin(), today.end());
+            }
+            std::string out = layout;
+            for (const char *input : alone)
+            {
+                std::string list;
+                const auto today = keysOf(listFor(now, input));
+                for (const std::string &key : today)
+                    if (!has(taken, key))
+                        list = joined(list, key);
+                if (list.empty() && !today.empty()) // (all of them the player's elsewhere: one of the old ones that is free)
+                    for (const std::string &key : keysOf(listFor(kFirstDefault, input)))
+                        if (list.empty() && !has(taken, key) && !has(given, key))
+                            list = key;
+                out += ";" + std::string(input) + "=" + list;
+            }
+            return out;
+        }
+
         void saveControls()
         {
             const std::string layout = ps2_host_input::keyBindings();
             {
                 std::ofstream out(controlsFile(), std::ios::binary | std::ios::trunc);
-                out << layout << "\n";
+                out << layout << "\n" << kLayoutVersion << "\n";
             }
             makeKeyPrompts();
         }
@@ -1191,7 +1253,14 @@ namespace mod_menu
             g_controlsLoaded = true;
             std::ifstream in(controlsFile(), std::ios::binary);
             std::string layout;
-            if (in && std::getline(in, layout) && !layout.empty())
+            const auto line = [&in](std::string &text)
+            {
+                const bool there = static_cast<bool>(std::getline(in, text));
+                while (!text.empty() && (text.back() == '\r' || text.back() == ' ')) // (edited by hand)
+                    text.pop_back();
+                return there && !text.empty();
+            };
+            if (in && line(layout))
             {
                 // (TODO 224) R3 no longer has B and the right mouse button by default: the right button runs recon mode
                 // itself (camera_mode). A layout saved with the old default gets the new one; a right button the
@@ -1218,8 +1287,17 @@ namespace mod_menu
                                  kept.c_str());
                     layout += ";r3=" + kept;
                 }
+                std::string version;
+                const bool older = !line(version);
+                in.close();
+                if (older)
+                {
+                    ps2_host_input::setKeyBindings(std::string(kFirstDefault) + ";" + layout); // (whole, and each row once)
+                    layout = withNewDefaults(ps2_host_input::keyBindings());
+                    std::fprintf(stderr, "[mod menu] controls.txt: the rows left as they came have the new default keys\n");
+                }
                 ps2_host_input::setKeyBindings(layout);
-                if (kept != r3)
+                if (kept != r3 || older)
                     saveControls();
             }
         }
@@ -1609,9 +1687,9 @@ namespace mod_menu
         };
         const PadRow kPadRows[] = {
             {"l1", "Jump / movement Mini-Con (L1)"}, {"r1", "Fire (R1)"}, {"l2", "Mini-Con ability (L2)"},
-            {"r2", "Mini-Con ability (R2)"}, {"triangle", "Transform (Triangle)"}, {"r3", "Recon (R3)"},
-            {"cross", "Cross (menus: confirm)"}, {"circle", "Circle (menus: back)"}, {"square", "Square"}, {"l3", "L3"},
-            {"start", "Pause (Start)"}, {"select", "SELECT"}, {"up", "D-pad up"}, {"down", "D-pad down"},
+            {"r2", "Mini-Con ability (R2)"}, {"triangle", "Transform (Triangle; menus: back)"}, {"r3", "Recon (R3)"},
+            {"cross", "Action (Cross; menus: confirm)"}, {"circle", "Aiming view (Circle)"}, {"square", "Powerlinx (Square)"}, {"l3", "L3"},
+            {"start", "Pause (Start)"}, {"select", "Answer the HQ (Select)"}, {"up", "D-pad up"}, {"down", "D-pad down"},
             {"left", "D-pad left"}, {"right", "D-pad right"}};
         // The controller buttons, in the layout's order (up .. select), with the raylib button each is.
         const char *const kPadNames[16] = {"up", "down", "left", "right", "cross", "circle", "square", "triangle",
@@ -2062,7 +2140,7 @@ namespace mod_menu
             {"PS2X_MOUSE_SENSITIVITY", "Mouse speed", "How fast the mouse turns the camera."},
             {"PS2X_MOUSE_INVERT_Y", "Invert mouse up / down", "On: moving the mouse up looks down. The game's own Invert Y is for the controller."},
             {"TF_MENU_MOUSE", "Mouse in menus", "Point and click in the game's menus."},
-            {"TF_RIGHT_AIM", "Right-click aim", "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, and you can walk, jump and shoot as always. The first person is still there on Circle (C on the keyboard)."},
+            {"TF_RIGHT_AIM", "Right-click aim", "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, and you can walk, jump and shoot as always; the first person goes to the middle button (the wheel pressed), and in it the right one zooms."},
             {"TF_AIM_ZOOM", "Third-person zoom", "How much the third-person aim enlarges what you point at. The mouse turns the view more slowly by as much."},
             {"PS2X_SONYPAD_RUMBLE", "Vibration", "Controller vibration strength."},
             {"PS2X_SONYPAD_LIGHTBAR", "Light bar", "The DualSense or DualShock 4 light colour. Your Autobot's: Optimus red, Hot Shot yellow, Red Alert blue."},
@@ -3563,6 +3641,8 @@ namespace mod_menu
                         }
                         if (!has)
                             continue;
+                        if (others.empty())
+                            others = apex_keys::spare(c.input, layout);
                         if (others.empty())
                             say::coloured(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s: only on %s - it has no key while Apex movement is on (Controls > Keys)",
                                                menu_text::t(c.label), name.c_str());

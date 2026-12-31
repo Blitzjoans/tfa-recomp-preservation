@@ -1186,7 +1186,7 @@ window's own work with the CRT filter from 6.7 ms to 2.7.
 
 `TF_SOFT_PARTICLES` (F1 > Graphics > Effects > Soft particles). On the console every flat effect ends in a straight line where it goes into a
 wall, the ground or the water. The original port softened the game's particles only, by a fixed depth; edition 0.25 has one setting for all of
-them, and each fades over a length in keeping with its own size. On by default in the PS2 mode too: `0` there is as on the console.
+them, and each fades over a length in keeping with its own size. `0`, the PS2 mode's, is as on the console.
 
 What the effects are made of, and how each knows its size (`softOf` in `nr_frame.cpp`; the vertex shader puts it in `boxz`):
 
