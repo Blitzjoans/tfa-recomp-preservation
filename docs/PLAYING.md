@@ -282,8 +282,9 @@ Volume, from Off to full.
   1.5 seconds of turbo and three times the damage to what you run into.
 - **Mini-Con teams and the Powerlinx:** three Mini-Cons of one team make it use less health (10% green, 20% blue, 30% red, 40% purple, 50%
   gold), in both. They make it last longer; they do not add damage.
-- **Powerlinx damage** (with Improved): how much more damage your shots and blows do while it lasts, +20% unless you change it. The
-  original adds none.
+- **Powerlinx damage** (with Improved): how much more damage your shots and blows do while it lasts: +20% unless you change it, up to
+  +50%. The original adds none.
+- The **PS2 mode** always has the original: both rows are greyed out there.
 
 ### Saves
 

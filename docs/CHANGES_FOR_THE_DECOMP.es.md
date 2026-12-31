@@ -298,7 +298,7 @@ al conectarla, sin reiniciar. Se puede dejar el escalado a SteamOS. La Steam Mac
 
 ### G4. Powerlinx mejorado 🟡
 **No es del original**: es una opción, apagada de serie. Gasta un 15 % menos, devuelve toda la salud gastada hasta la que había al enlazar, y los ataques
-del jugador hacen más daño mientras dura (+20 %, ajustable). Si te transformas con él puesto, el coche embiste: 1,5 s de turbo y el triple de daño al
+del jugador hacen más daño mientras dura (+20 %, ajustable hasta el 50 %; nunca en el modo PS2). Si te transformas con él puesto, el coche embiste: 1,5 s de turbo y el triple de daño al
 chocar.
 
 - **Del juego:** la actualización por imagen es `0x34FFE0` (ficha del jugador en `0x716FB0`: enlace en `+0x2`, salud en `+0x4`, gasto por devolver en

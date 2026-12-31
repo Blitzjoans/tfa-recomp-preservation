@@ -299,7 +299,7 @@ without a restart. The upscaling can be left to SteamOS. The Steam Machine has a
 
 ### G4. Improved Powerlinx 🟡
 **Not in the original**: an option, off by default. It uses 15% less, gives back all the health it used up to what there was when linking, and the
-player's hits do more damage while it lasts (+20%, adjustable). Transforming with the link on makes the car charge: 1.5 s of turbo and three times the
+player's hits do more damage while it lasts (+20%, adjustable up to 50%; never in the PS2 mode). Transforming with the link on makes the car charge: 1.5 s of turbo and three times the
 ramming damage.
 
 - **About the game:** its per-frame update is `0x34FFE0` (the player's record at `0x716FB0`: the link at `+0x2`, the health at `+0x4`, what is owed back
