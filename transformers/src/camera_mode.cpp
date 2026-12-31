@@ -50,6 +50,7 @@
 #include "camera_mode.h"
 #include "photo_mode.h" // (TODO 355: noteViewTurn)
 #include "port.h"
+#include "static_aim.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -83,7 +84,7 @@ namespace camera_mode
         // taThirdPersonCameraScriptThree's own update (script; the frame's time in f12): the camera's place (+0x10), the point it
         // looks at (+0x20) and the field of view (+0x04, degrees), all worked out again at each call. The manager mixes the scripts
         // afterwards, by their weights, and holds the camera off the walls.
-        constexpr uint32_t kThirdPersonUpdate = 0x002D0B50u, kScriptFov = 0x04u, kScriptEye = 0x10u, kScriptTarget = 0x20u;
+        constexpr uint32_t kThirdPersonUpdate = 0x002D0B50u, kScriptFov = 0x04u, kScriptEye = 0x10u, kScriptTarget = 0x20u, kScriptLooksAt = 0x50u;
 
         PS2Runtime::RecompiledFunction g_switch = nullptr, g_update = nullptr, g_setState = nullptr, g_thirdPerson = nullptr;
         // The transformer's states (taTransformer::SetState 0x28D000: actor, state id; the states'
@@ -263,18 +264,132 @@ namespace camera_mode
         std::atomic<float> g_zoomShift[3]{}; // (the shoulder's move in the world this frame)
         float g_zoomAmount = 0.0f;
         constexpr float kZoomSeconds = 0.22f;
+        constexpr uint32_t kStateLook = 9u; // (the player's state in the game's aiming view)
         // Units of the world (a robot is about 7 tall): the shoulder's place beside and just under the camera's usual centre, and how far
         // behind it the camera stands, as a share of its usual distance.
         constexpr float kZoomRight = 2.5f, kZoomUp = -0.3f, kZoomBehind = 0.6f, kZoomLeast = 6.0f, kZoomMost = 11.0f;
 
-        void zoomStep(const uint8_t *rdram, uint32_t manager)
+        // The crosshair stays on what it was on while the camera goes to the shoulder and back: a line from another place along
+        // the same heading passes beside it, the more so the nearer it is. So the camera control's own heading and pitch turn
+        // with the move, by just as much as keeps the line on that point. It is a turn added to the player's own, which goes on
+        // meanwhile, and only the camera's move is made up for: a robot that walks or falls carries his aim along as ever.
+        // Zoomed, or not, nothing is held: only the way between the two. (g_keep: that way, from its first frame.)
+        struct Keep
+        {
+            bool on = false, in = false;
+            float point[3] = {}, centre[3] = {};    // (and where the pivot was then)
+            float yaw = 0.0f, pitch = 0.0f;         // (the control's as left last)
+            float restYaw = 0.0f, restPitch = 0.0f; // (the player's own: the control's with no zoom)
+        } g_keep;
+        float g_zoomBehind = 10.5f, g_zoomLooksAhead = 100.0f; // (from the script's last update: how far the camera is, zoomed, and looks)
+        constexpr float kKeepNearest = 6.0f; // (nearer than this the point is taken as this far: no spin on the spot)
+
+        void shoulderShift(float yaw, float pitch, float shift[3])
+        {
+            const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+            const float right[3] = {sy, -cy, 0.0f}, up[3] = {cy * sp, sy * sp, cp};
+            for (int i = 0; i < 3; ++i)
+                shift[i] = right[i] * kZoomRight + up[i] * kZoomUp;
+        }
+
+        // What the control turns by to keep the point under the crosshair, the camera `a` of the way to the shoulder.
+        bool keepingTurn(const float point[3], float a, float yaw, float pitch, float &moreYaw, float &morePitch)
+        {
+            static_aim::Shoulder s;
+            s.right = kZoomRight;
+            s.up = kZoomUp;
+            s.behind = g_zoomBehind;
+            s.looksAhead = g_zoomLooksAhead;
+            float restYaw = yaw, restPitch = pitch, y = yaw, p = pitch;
+            if (!static_aim::aimAt(point, s, restYaw, restPitch))
+                return false;
+            s.way = a;
+            if (!static_aim::aimAt(point, s, y, p))
+                return false;
+            moreYaw = std::remainder(y - restYaw, 6.28318531f);
+            morePitch = p - restPitch;
+            return std::fabs(moreYaw) < 1.0f && std::fabs(morePitch) < 1.0f;
+        }
+
+        // After a step of the zoom, `before` to `now` of the way (eased).
+        void keepAim(uint8_t *rdram, float before, float now, bool in)
+        {
+            const uint32_t actor = g_zoomActor.load(std::memory_order_relaxed);
+            const uint32_t context = actor >= 0x00100000u && actor < PS2_RAM_SIZE - 0x100u ? word(rdram, actor + kActorContext) : 0u;
+            static const bool off = std::getenv("TF_ZOOM_KEEP") && *std::getenv("TF_ZOOM_KEEP") == '0'; // (tests: as before)
+            if (off || before == now || context < 0x00100000u || context >= PS2_RAM_SIZE - 0x200u || word(rdram, context) != actor ||
+                word(rdram, actor + 0xF8u) == kStateLook || g_cutscene.load(std::memory_order_relaxed))
+            {
+                g_keep.on = false;
+                return;
+            }
+            const float yaw = readFloat(rdram, context + kControlYaw), pitch = readFloat(rdram, context + kControlPitch);
+            float moreYaw = 0.0f, morePitch = 0.0f;
+            if (!g_keep.on || g_keep.in != in)
+            {
+                const Keep last = g_keep;
+                g_keep = Keep{};
+                float centre[3];
+                if (!static_aim::cameraPivot(centre) || !static_aim::aimPoint(g_keep.point))
+                    return;
+                // (Out again with neither a turn nor a step since: back on the very point it came from - from the shoulder the
+                // crosshair may have caught on something nearer.)
+                const float moved = std::fabs(centre[0] - last.centre[0]) + std::fabs(centre[1] - last.centre[1]) + std::fabs(centre[2] - last.centre[2]);
+                if (!in && last.in && moved < 0.5f && std::fabs(std::remainder(yaw - last.yaw, 6.28318531f)) + std::fabs(pitch - last.pitch) < 0.002f)
+                    std::copy(last.point, last.point + 3, g_keep.point);
+                std::copy(centre, centre + 3, g_keep.centre);
+                const float d[3] = {g_keep.point[0] - centre[0], g_keep.point[1] - centre[1], g_keep.point[2] - centre[2]};
+                const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                if (!std::isfinite(far) || far < 0.5f)
+                    return;
+                if (far < kKeepNearest)
+                    for (int i = 0; i < 3; ++i)
+                        g_keep.point[i] = centre[i] + d[i] * (kKeepNearest / far);
+                if (!keepingTurn(g_keep.point, before, yaw, pitch, moreYaw, morePitch))
+                    return;
+                g_keep.on = true;
+                g_keep.in = in;
+                g_keep.restYaw = yaw - moreYaw;
+                g_keep.restPitch = pitch - morePitch;
+            }
+            else
+            {
+                g_keep.restYaw += std::remainder(yaw - g_keep.yaw, 6.28318531f);
+                g_keep.restPitch += pitch - g_keep.pitch;
+            }
+            if (!keepingTurn(g_keep.point, now, yaw, pitch, moreYaw, morePitch))
+            {
+                g_keep.on = false;
+                return;
+            }
+            g_keep.yaw = std::remainder(g_keep.restYaw + moreYaw, 6.28318531f);
+            g_keep.pitch = std::clamp(g_keep.restPitch + morePitch, -1.4f, 1.4f);
+            setFloat(rdram, context + kControlYaw, g_keep.yaw);
+            setFloat(rdram, context + kControlPitch, g_keep.pitch);
+            static const bool log = std::getenv("TF_ZOOM_LOG") != nullptr;
+            if (log)
+                std::fprintf(stderr, "[zoom] kept on %.2f %.2f %.2f, %.2f of the way: yaw %.3f -> %.3f pitch %.3f -> %.3f (turned by %.3f %.3f)\n", g_keep.point[0], g_keep.point[1],
+                             g_keep.point[2], now, yaw * 57.29578f, g_keep.yaw * 57.29578f, pitch * 57.29578f, g_keep.pitch * 57.29578f, moreYaw * 57.29578f,
+                             morePitch * 57.29578f);
+        }
+
+        void zoomStep(uint8_t *rdram, uint32_t manager)
         {
             const bool third = vtableAt(rdram, manager, word(rdram, manager + kCurrent)) == kThirdPersonVtable;
             const int rate = tf::port::levelRate();
             const float step = 1.0f / (static_cast<float>(rate > 0 ? rate : 30) * kZoomSeconds);
             const bool in = third && g_zoomWanted.load(std::memory_order_relaxed) && !g_cutscene.load(std::memory_order_relaxed);
+            const float before = g_zoomEased.load(std::memory_order_relaxed);
             g_zoomAmount = std::clamp(g_zoomAmount + (in ? step : -step), 0.0f, 1.0f);
-            g_zoomEased.store(g_zoomAmount * g_zoomAmount * (3.0f - 2.0f * g_zoomAmount), std::memory_order_relaxed);
+            const float now = g_zoomAmount * g_zoomAmount * (3.0f - 2.0f * g_zoomAmount);
+            g_zoomEased.store(now, std::memory_order_relaxed);
+            if (third)
+                keepAim(rdram, before, now, in);
+            else
+                g_keep.on = false;
+            static const bool log = std::getenv("TF_ZOOM_LOG") != nullptr;
+            if (float at[3]; log && static_aim::aimPoint(at))
+                std::fprintf(stderr, "[zoom] %.3f of the way, the crosshair on %.2f %.2f %.2f\n", now, at[0], at[1], at[2]);
         }
 
         void thirdPersonFn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -283,6 +398,15 @@ namespace camera_mode
             g_thirdPerson(rdram, ctx, runtime);
             const auto rest = []() { for (auto &v : g_zoomShift) v.store(0.0f, std::memory_order_relaxed); };
             const float a = g_zoomEased.load(std::memory_order_relaxed);
+            const auto between = [&](uint32_t from, uint32_t to)
+            {
+                float d[3];
+                for (uint32_t i = 0; i < 3u; ++i)
+                    d[i] = readFloat(rdram, script + to + 4u * i) - readFloat(rdram, script + from + 4u * i);
+                return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            };
+            if (const float away = between(kScriptEye, kScriptTarget), ahead = between(kScriptTarget, kScriptLooksAt); std::isfinite(away + ahead) && ahead > 5.0f)
+                g_zoomBehind = std::clamp(away * kZoomBehind, kZoomLeast, kZoomMost), g_zoomLooksAhead = ahead;
             const uint32_t actor = g_zoomActor.load(std::memory_order_relaxed);
             const uint32_t context = actor >= 0x00100000u && actor < PS2_RAM_SIZE - 0x100u ? word(rdram, actor + kActorContext) : 0u;
             if (a <= 0.0f || context < 0x00100000u || context >= PS2_RAM_SIZE - 0x200u || word(rdram, context) != actor)
@@ -296,13 +420,14 @@ namespace camera_mode
             if (!std::isfinite(pitch + yaw + fov + away))
                 return rest();
             const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch); // (a positive pitch looks down)
-            const float ahead[3] = {cy * cp, sy * cp, -sp}, right[3] = {sy, -cy, 0.0f}, up[3] = {cy * sp, sy * sp, cp};
-            const float behind = std::clamp(away * kZoomBehind, kZoomLeast, kZoomMost);
+            const float ahead[3] = {cy * cp, sy * cp, -sp};
+            float shift[3];
+            shoulderShift(yaw, pitch, shift);
+            const float behind = g_zoomBehind;
             for (uint32_t i = 0; i < 3u; ++i)
             {
-                const float shift = right[i] * kZoomRight + up[i] * kZoomUp;
-                g_zoomShift[i].store(shift * a, std::memory_order_relaxed);
-                const float centre = target[i] + shift;
+                g_zoomShift[i].store(shift[i] * a, std::memory_order_relaxed);
+                const float centre = target[i] + shift[i];
                 setFloat(rdram, script + kScriptEye + 4u * i, eye[i] + (centre - ahead[i] * behind - eye[i]) * a);
                 setFloat(rdram, script + kScriptTarget + 4u * i, target[i] + (centre - target[i]) * a);
             }
@@ -389,7 +514,7 @@ namespace camera_mode
         // request of 6, 4 the first-person script kept at full weight with a fade-out that never ends.
         constexpr uint32_t kRequestSlot4Type = 0x90u + 4u * 4u, kRequestSlot4Blend = 0xA4u + 4u * 4u;
         constexpr uint32_t kRequestTypes = 0x90u, kRequestOn = 0xF8u;
-        constexpr uint32_t kLookCamera = 6u, kWalkCamera = 5u, kCarCamera = 21u, kStateLook = 9u;
+        constexpr uint32_t kLookCamera = 6u, kWalkCamera = 5u, kCarCamera = 21u;
         constexpr uint32_t kStateToCar = 13u, kStateCar = 8u, kStateToRobot = 12u;
         constexpr uint32_t kInUse = 0x78u, kFading = 0x79u, kJustOn = 0x7Au, kFadeTime = 0x68u, kFadeElapsed = 0x6Cu, kFadeTarget = 0x74u;
 
@@ -976,6 +1101,8 @@ namespace camera_mode
         // TF_RIGHT_AIM / F1 Controls "Right-click aim".
         std::atomic<int> g_rightAim{0};
         bool g_zoomToggled = false;
+        uint16_t g_scriptedZoom = 0u; // (tests: TF_INPUT's R3, kept from the game as a controller's is)
+        std::atomic<bool> g_padZooms{false};
         bool g_holdEntered = false; // (the hold took the player into the aiming view)
         int g_holdWait = 0;         // frames before the hold's next press (the press, then the button seen up)
         int g_zoomWant = -1;        // the zoom level the wheel asks for (-1: none)
@@ -1071,6 +1198,7 @@ namespace camera_mode
         }
     }
 
+    bool zoomByClicks() { return g_rightAim.load(std::memory_order_relaxed) == 2; }
     bool reconOnMiddle() { return g_rightAim.load(std::memory_order_relaxed) >= 2 && !ps2_host_input::mouseButtonBound(2); }
 
     uint16_t reconButtons()
@@ -1080,6 +1208,15 @@ namespace camera_mode
             return 0u;
         g_reconFrames.store(left - 1, std::memory_order_relaxed);
         return g_reconButton.load(std::memory_order_relaxed);
+    }
+
+    uint16_t withoutZoomButton(uint16_t scripted)
+    {
+        // (as the engine does with a controller's: a press that begins while the zoom is R3's, until it is let go)
+        static uint16_t was = 0u;
+        g_scriptedZoom = static_cast<uint16_t>(scripted & kR3 & (g_scriptedZoom | (g_padZooms.load(std::memory_order_relaxed) && !(was & kR3) ? kR3 : 0u)));
+        was = scripted;
+        return static_cast<uint16_t>(scripted & ~g_scriptedZoom);
     }
 
     void frame(uint8_t *rdram, bool inLevel)
@@ -1175,11 +1312,20 @@ namespace camera_mode
             else if (!g_middlePending && state == kLookState && word(rdram, look + kLookPhase) != 3u)
                 reconPress(kL3, "leave recon mode (L3)");
         }
-        if (rightAim >= 2 && !apexAds && actor && state != kLookState && !inVehicle() && !g_firstPerson.load(std::memory_order_relaxed) &&
-            !ps2_host_input::mouseButtonBound(1))
+        // With a controller the zoom is R3's (the right stick pressed), which on foot does nothing in the game unless its own "Recon
+        // on R3 button" is on: kept from it meanwhile (patch 1023), Circle being the first person's as ever - where R3 is the game's.
+        const bool zoomHere = rightAim >= 2 && !apexAds && actor && state != kLookState && !inVehicle() && !g_firstPerson.load(std::memory_order_relaxed);
+        const bool padHere = zoomHere && !paused && !g_cutscene.load(std::memory_order_relaxed);
+        g_padZooms.store(padHere, std::memory_order_relaxed);
+        ps2_host_input::withholdPadButtons(padHere ? kR3 : 0u);
+        static bool padWas = false;
+        const bool padDown = ((ps2_host_input::withheldPadButtons() | g_scriptedZoom) & kR3) != 0u, padPress = padDown && !padWas;
+        padWas = padDown;
+        if (zoomHere)
         {
-            const bool held = ps2_host_input::mouseButtonHeld(1) || testHeld(inLevel);
-            if (!paused && clicks % 2 != 0)
+            const bool mouseZooms = !ps2_host_input::mouseButtonBound(1);
+            const bool held = padDown || (mouseZooms && ps2_host_input::mouseButtonHeld(1)) || testHeld(inLevel);
+            if (!paused && ((mouseZooms ? clicks : 0) + (padPress ? 1 : 0)) % 2 != 0)
                 g_zoomToggled = !g_zoomToggled;
             const bool in = paused ? g_zoomWanted.load(std::memory_order_relaxed) : rightAim == 3 ? held : g_zoomToggled;
             if (g_reconTrace && in != g_zoomWanted.load(std::memory_order_relaxed))
@@ -1360,11 +1506,11 @@ namespace camera_mode
         ps2_settings::Setting s;
         s.key = "TF_RIGHT_AIM";
         s.section = "Mouse";
-        s.label = "Right-click aim";
+        s.label = "Aim (right click / R3)";
         s.help = "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - "
                  "or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, "
-                 "and you can walk, jump and shoot as always; the first person goes to the middle button (the wheel pressed), and in it the "
-                 "right one zooms.";
+                 "and you can walk, jump and shoot as always, on a controller too, with R3 (the right stick pressed). The first person is "
+                 "then on the middle button (the wheel pressed), where the right one zooms, and on Circle on a controller, as ever.";
         s.choices = {{"0", "First person, click"}, {"1", "First person, hold"}, {"2", "Third person, click"}, {"3", "Third person, hold"}};
         s.defaultValue = "0";
         s.apply = [](const std::string &value)
@@ -1377,7 +1523,7 @@ namespace camera_mode
         z.key = "TF_AIM_ZOOM";
         z.section = "Mouse";
         z.label = "Third-person zoom";
-        z.help = "How much the third-person aim enlarges what you point at. The mouse turns the view more slowly by as much.";
+        z.help = "How much the third-person aim enlarges what you point at. The view turns more slowly by as much.";
         z.choices = {{"125", "1.25x"}, {"150", "1.5x"}, {"200", "2x"}, {"250", "2.5x"}};
         z.defaultValue = "150";
         z.apply = [powerOf](const std::string &value)
@@ -1386,7 +1532,7 @@ namespace camera_mode
             return true;
         };
         z.available = []() { return g_rightAim.load(std::memory_order_relaxed) >= 2; };
-        z.unavailableHelp = "Choose the third person in Right-click aim first.";
+        z.unavailableHelp = "Choose the third person in Aim (right click / R3) first.";
         ps2_settings::add(z);
         // (TODO 300 a) the steady first-person eye
         if (const char *env = std::getenv("TF_FP_STEADY_EYE"); env && *env)

@@ -28,6 +28,7 @@
 #include "pad_speaker.h"
 #include "small_crosshair.h"
 #include "boss_cheat.h"
+#include "powerlinx.h"
 #include "distance_meter.h"
 #include "port_ext.h"
 #include "dev_tree.h"
@@ -2140,8 +2141,8 @@ namespace mod_menu
             {"PS2X_MOUSE_SENSITIVITY", "Mouse speed", "How fast the mouse turns the camera."},
             {"PS2X_MOUSE_INVERT_Y", "Invert mouse up / down", "On: moving the mouse up looks down. The game's own Invert Y is for the controller."},
             {"TF_MENU_MOUSE", "Mouse in menus", "Point and click in the game's menus."},
-            {"TF_RIGHT_AIM", "Right-click aim", "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, and you can walk, jump and shoot as always; the first person goes to the middle button (the wheel pressed), and in it the right one zooms."},
-            {"TF_AIM_ZOOM", "Third-person zoom", "How much the third-person aim enlarges what you point at. The mouse turns the view more slowly by as much."},
+            {"TF_RIGHT_AIM", "Aim (right click / R3)", "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, and you can walk, jump and shoot as always, on a controller too, with R3 (the right stick pressed). The first person is then on the middle button (the wheel pressed), where the right one zooms, and on Circle on a controller, as ever."},
+            {"TF_AIM_ZOOM", "Third-person zoom", "How much the third-person aim enlarges what you point at. The view turns more slowly by as much."},
             {"PS2X_SONYPAD_RUMBLE", "Vibration", "Controller vibration strength."},
             {"PS2X_SONYPAD_LIGHTBAR", "Light bar", "The DualSense or DualShock 4 light colour. Your Autobot's: Optimus red, Hot Shot yellow, Red Alert blue."},
             {"TF_LIGHTBAR_ALERTS", "Light bar warnings", "The light blinks blue and red when your health is low, and blinks your Autobot's colour when he is destroyed."},
@@ -2170,6 +2171,8 @@ namespace mod_menu
                 "own films for it. The game's speed is the same. The game's own 50 / 60 Hz screen changes this too."},
             {"TF_MENU_EXTRAS", "Main menu extras", "PS2 mode only. On: the main menu has the extra rows too, Making of and Manual (when they are installed) and Quit "
                 "Game. Off: only the four rows of the PS2 game. At once."},
+            {"TF_POWERLINX", "Powerlinx", "Original: it uses up your health as on the console, and only half of that comes back. Improved: it uses 15% less, all of it comes back up to the health you had when you linked, and you hit harder while it lasts. What enemies take does not come back."},
+            {"TF_POWERLINX_DAMAGE", "Powerlinx damage", "How much more damage your hits do while you are linked, with the improved Powerlinx. The original adds none: it only slows down everything around you."},
             {"TF_OBJECTIVE_GUIDE", "Objective guide", "An arrow at the bottom of the screen to the level's next story place, with its name and distance."},
             {"PS2X_THREAD_PLACEMENT", "CPU thread placement", "Auto: the busiest threads each get a core, the ones that share work on cores that share a cache. Can steady the frame rate on 6+ core CPUs, Ryzen especially. Off: Windows decides. Takes a restart."},
         };
@@ -2774,7 +2777,7 @@ namespace mod_menu
             "PS2X_STICK_LEFT_DEADZONE", "PS2X_STICK_RIGHT_DEADZONE",
             "PS2X_STICK_RESPONSE", "PS2X_STICK_VEHICLE_MODE", "PS2X_STICK_LEFT_LIFT", "PS2X_STICK_LEFT_SENSITIVITY",
             "PS2X_STICK_RIGHT_LIFT", "PS2X_STICK_VEHICLE_LIFT", "PS2X_STICK_VEHICLE_RESPONSE",
-            "TF_CAR_KEYS", "PS2X_AUDIO", "PS2X_AUDIO_VOLUME", "TF_CFG_showHUD", "TF_START_SCREENS", "TF_PAL_RATE", "TF_MENU_EXTRAS", "TF_MENU_FADE_SPEED", "TF_SCOPE_SENSITIVITY", "TF_OBJECTIVE_GUIDE",
+            "TF_CAR_KEYS", "PS2X_AUDIO", "PS2X_AUDIO_VOLUME", "TF_CFG_showHUD", "TF_START_SCREENS", "TF_PAL_RATE", "TF_MENU_EXTRAS", "TF_MENU_FADE_SPEED", "TF_SCOPE_SENSITIVITY", "TF_POWERLINX", "TF_POWERLINX_DAMAGE", "TF_OBJECTIVE_GUIDE",
             "TF_ENEMY_WAVES", "TF_PLAY_RECORDING", "TF_UPDATE_CHECK",
             // (Kept in settings.ini only, never a row: the HD texture pack's folder and the HD set's - the Graphics
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
@@ -3548,6 +3551,8 @@ namespace mod_menu
             keyRow("TF_CROSSHAIR_DOT");
             keyRow("TF_MENU_FADE_SPEED"); // (TODO 386: Menu speed, menu_fade_speed.h)
             keyRow("TF_SCOPE_SENSITIVITY"); // (TODO 396: Scope sensitivity, view_turn.h)
+            keyRow("TF_POWERLINX"); // (powerlinx.h)
+            keyRow("TF_POWERLINX_DAMAGE");
             keyRow("TF_OBJECTIVE_GUIDE"); // (TODO 315: objective_guide.h)
             if (advanced("game-more"))
             {
@@ -4687,6 +4692,7 @@ namespace mod_menu
         menu_mouse::addSettings(); // Controls: the mouse in the pause menu (menu_mouse.h)
         camera_mode::addSettings(); // Controls: right-click aim, Click / Hold (camera_mode.h, TODO 292 H)
         distance_meter::addSettings(); // Mods & cheats: the prototype's distance meter (distance_meter.h)
+        powerlinx::addSettings(); // Gameplay: the Powerlinx's cost, what comes back and its hits (powerlinx.h)
         boss_cheat::addSettings(); // Mods & cheats: one-hit kills on bosses (boss_cheat.h, TODO 199)
         speedrun_timer::addSettings(); // Display, On screen: the speedrun timer (speedrun_timer.h)
         objective_guide::addSettings(); // Gameplay: the objective guide (objective_guide.h, TODO 315)

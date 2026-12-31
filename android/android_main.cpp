@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "camera_mode.h"
 #include "film_player.h"
 #include "mod_menu.h"
 #include "phone.h"
@@ -322,12 +323,12 @@ int androidScreenRate(int limit)
 }
 
 // For the touch controls (android/java/.../GameActivity.java): 1 the window is there, 2 the F1 menu or the setup
-// screen is open, 4 the setup screen or the making of (no menu to open there: every touch is theirs).
+// screen is open, 4 the setup screen or the making of (no menu to open there: every touch is theirs), 8 R3 zooms by clicks.
 extern "C" JNIEXPORT jint JNICALL Java_org_tfarmada_recomp_GameActivity_nativeState(JNIEnv *, jclass)
 {
     if (!ps2_platform::sdlWindow())
         return 0;
-    return 1 | (setup_screen::isOpen() || film_player::isOpen() ? 6 : mod_menu::isOpen() ? 2 : 0);
+    return 1 | (setup_screen::isOpen() || film_player::isOpen() ? 6 : mod_menu::isOpen() ? 2 : 0) | (camera_mode::zoomByClicks() ? 8 : 0);
 }
 
 extern "C" __attribute__((visibility("default"))) int SDL_main(int, char *[])

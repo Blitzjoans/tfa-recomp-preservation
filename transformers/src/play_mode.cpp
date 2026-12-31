@@ -127,7 +127,7 @@ namespace play_mode
                   {"TF_REVISIT_MUSIC", "0"},
                   {"TF_MUSIC_STEPS", "0"},
                   {"TF_NATIVE_SOUND_LOOPS", "0"}}},
-                {"The cheats, as the console has them", {{"TF_ONEHIT_BOSSES", "1"}, {"TF_PLANET_GRAVITY_ANYWHERE", "1"}}},
+                {"The cheats and the Powerlinx, as the console has them", {{"TF_ONEHIT_BOSSES", "1"}, {"TF_PLANET_GRAVITY_ANYWHERE", "1"}, {"TF_POWERLINX", "0"}}},
                 {"Nothing over the network", {{"TF_UPDATE_CHECK", "0"}, {"TF_DISCORD", "0"}}},
                 };
                 if (phone::on())

@@ -7,7 +7,7 @@ Everything this fork adds to or changes in
 version made from the decompilation. Each change has a code (A1, C2...) so that it can be talked about.
 
 - **Starting point:** the original's commit `93e53aa` (version 1.0.9, 23 December 2026).
-- **Up to:** this fork's edition 0.26, 31 December 2026.
+- **Up to:** this fork's edition 0.27, 31 December 2026.
 - **Tried with** the European disc (SLES-52388) on a Windows PC (Direct3D 12 and Vulkan), a Steam Deck and one Android phone. Nobody has
   tried it with the American disc.
 - **The native decomp:** on 31 December 2026 it has no public code or downloads. What is said here about how each change would fit comes from
@@ -194,8 +194,11 @@ field, with a click in and a click out or while it is held. The game knows nothi
 - The crosshair's line starts at the pivot `0x2D1330` gives; moved by the same amount, the crosshair and the shots agree.
 - The mouse turns more slowly by as much as the zoom enlarges.
 - With it, the game's first person (recon mode) goes to the wheel's click, and in it the right button zooms (0.26).
+- The crosshair stays on the same point going in and out (0.27). With the camera at the shoulder its line began elsewhere along the same heading and
+  passed beside it, the more so the nearer it was; now the heading and the pitch turn with the camera for those 0.22 s, to keep passing through it.
+- On a controller it is R3, which on foot does nothing but with the game's own "Recon on R3" (0.27, patch `1023`). The stick turns more slowly too.
 
-**Where:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Settings:** `TF_RIGHT_AIM` 2 and 3, `TF_AIM_ZOOM`. **Edition:** 0.25.
+**Where:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Settings:** `TF_RIGHT_AIM` 2 and 3, `TF_AIM_ZOOM`. **Edition:** 0.25 to 0.27.
 **In the decomp:** a few lines at the end of that function.
 
 ## D. Speed
@@ -294,6 +297,19 @@ without a restart. The upscaling can be left to SteamOS. The Steam Machine has a
 ### G3. The limit follows the screen 🔵
 *Match the screen*, looked at every second in case it changes. **Where:** `src/screen_rate.cpp`. **Commit:** `5a11dc7`.
 
+### G4. Improved Powerlinx 🟡
+**Not in the original**: an option, off by default. It uses 15% less, gives back all the health it used up to what there was when linking, and the
+player's hits do more damage while it lasts (+20%, adjustable).
+
+- **About the game:** its per-frame update is `0x34FFE0` (the player's record at `0x716FB0`: the link at `+0x2`, the health at `+0x4`, what is owed back
+  at `+0xA8`). The numbers are in each Autobot's record in the MetaGame data: `SidekickDrainRate` 10 (`+0x220`), `SidekickDrainRateHurt` 3.3
+  (`+0x224`), `SidekickEnergyRetentionLevel` 0.5 (`+0x22C`) and `SidekickEnergyRecoverRatePerSecond` 3 (`+0x230`).
+- While it lasts the world runs at 45% and the player does not; the cost is counted in that time, so it is 4.5 in a real second. There is no damage
+  multiplier: slow time is its only advantage.
+- The damage is raised in `taCreatureBase::TakeDamage` (`0x2A6300`; the drop ship has its own, `0x3E29A0`) for the length of the call.
+
+**Where:** `src/powerlinx.cpp`. **Settings:** `TF_POWERLINX`, `TF_POWERLINX_DAMAGE`. **Edition:** 0.27. **In the decomp:** three numbers and a condition.
+
 ## H. Sound and films
 
 - **H1. Volume up to 200%** 🔵 with a limiter that sees the peaks 2 ms ahead and does not cut them flat. `ps2_limiter.h`, patch `1018`. `0cf8941`
@@ -366,6 +382,7 @@ Most make sense with the recompilation alone. The ones that matter elsewhere are
 | `1019` | The recompiled code's headers (J1) | ⚪ |
 | `1020`, `1021` | Finger, mouse and keyboard on a phone (I3) | 🔵 |
 | `1022` | The keys' layout (F9) | 🔵 |
+| `1023` | A controller button the port answers (C9) | 🔵 |
 
 ## Before proposing it to the authors
 

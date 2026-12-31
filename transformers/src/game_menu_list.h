@@ -86,6 +86,8 @@ namespace game_menu_list
         {Page::Mouse, "TF_MENU_MOUSE", "Mouse in Menus", kNone, nullptr},
         {Page::Mouse, "TF_RIGHT_AIM", "Right-Click Aim", kNone, nullptr},
         {Page::F1Only, "TF_AIM_ZOOM", "Third-person zoom", kNone, nullptr},
+        {Page::F1Only, "TF_POWERLINX", "Powerlinx", kNone, nullptr},               // the Gameplay page is full
+        {Page::F1Only, "TF_POWERLINX_DAMAGE", "Powerlinx damage", kNone, nullptr}, // (the same)
         {Page::Mouse, "TF_CAR_KEYS", "Drive with Keys", kNone, nullptr},
         {Page::Mouse, "TF_SCOPE_SENSITIVITY", "Scope Speed", kNotInPause | kNotInStart, nullptr}, // (TODO 364: the page is full in the pause and Start menus: the HQ's only)
         // Gameplay

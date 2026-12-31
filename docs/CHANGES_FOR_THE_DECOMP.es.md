@@ -7,7 +7,7 @@ Inventario de todo lo que este fork añade o cambia sobre
 versión hecha desde la decompilación. Cada cambio tiene un código (A1, C2...) para poder hablar de él.
 
 - **Punto de partida:** el commit `93e53aa` del original (versión 1.0.9, 23 de diciembre de 2026).
-- **Hasta aquí:** la edición 0.26 del fork, 31 de diciembre de 2026.
+- **Hasta aquí:** la edición 0.27 del fork, 31 de diciembre de 2026.
 - **Probado con** el disco europeo (SLES-52388) en un PC con Windows (Direct3D 12 y Vulkan), una Steam Deck y un móvil Android. Con el
   disco americano nadie lo ha probado.
 - **La decomp nativa:** a 31 de diciembre de 2026 no tiene código ni descargas públicas. Lo que se dice aquí de cómo encajaría cada cambio
@@ -192,8 +192,11 @@ de visión, con un clic para entrar y otro para salir o mientras se mantiene. El
 - La línea de la mira sale del pivote que da `0x2D1330`; movido lo mismo, la mira y los disparos coinciden.
 - El ratón gira más despacio en la misma medida en que el zoom agranda.
 - Con él, la primera persona del juego (la vista de reconocimiento) pasa al clic de la rueda, y dentro el derecho hace zoom (0.26).
+- La mira se queda en el mismo punto al entrar y al salir (0.27). Con la cámara en el hombro la línea salía de otro sitio con el mismo rumbo y pasaba
+  de largo, más cuanto más cerca; ahora el rumbo y la inclinación giran con la cámara durante esos 0,22 s para seguir pasando por él.
+- Con el mando es R3, que a pie no hace nada salvo con la opción «Recon con R3» del juego (0.27, parche `1023`). El stick también gira más despacio.
 
-**Dónde:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Ajustes:** `TF_RIGHT_AIM` 2 y 3, `TF_AIM_ZOOM`. **Edición:** 0.25.
+**Dónde:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Ajustes:** `TF_RIGHT_AIM` 2 y 3, `TF_AIM_ZOOM`. **Edición:** 0.25 a 0.27.
 **En la decomp:** unas líneas al final de esa función.
 
 ## D. Rendimiento
@@ -293,6 +296,19 @@ al conectarla, sin reiniciar. Se puede dejar el escalado a SteamOS. La Steam Mac
 ### G3. El límite sigue a la pantalla 🔵
 «Igual que la pantalla», mirada cada segundo por si cambia. **Dónde:** `src/screen_rate.cpp`. **Commit:** `5a11dc7`.
 
+### G4. Powerlinx mejorado 🟡
+**No es del original**: es una opción, apagada de serie. Gasta un 15 % menos, devuelve toda la salud gastada hasta la que había al enlazar, y los ataques
+del jugador hacen más daño mientras dura (+20 %, ajustable).
+
+- **Del juego:** la actualización por imagen es `0x34FFE0` (ficha del jugador en `0x716FB0`: enlace en `+0x2`, salud en `+0x4`, gasto por devolver en
+  `+0xA8`). Los números están en la ficha de cada Autobot de los datos MetaGame: `SidekickDrainRate` 10 (`+0x220`), `SidekickDrainRateHurt` 3,3
+  (`+0x224`), `SidekickEnergyRetentionLevel` 0,5 (`+0x22C`) y `SidekickEnergyRecoverRatePerSecond` 3 (`+0x230`).
+- Mientras dura, el mundo va al 45 % y el jugador no; el gasto se cuenta con ese tiempo, así que son 4,5 por segundo de los de verdad. No hay ningún
+  multiplicador de daño: la única ventaja es el tiempo lento.
+- El daño se sube en `taCreatureBase::TakeDamage` (`0x2A6300`; la nave de desembarco tiene el suyo, `0x3E29A0`) solo durante la llamada.
+
+**Dónde:** `src/powerlinx.cpp`. **Ajustes:** `TF_POWERLINX`, `TF_POWERLINX_DAMAGE`. **Edición:** 0.27. **En la decomp:** tres números y una condición.
+
 ## H. Sonido y vídeo
 
 - **H1. Volumen hasta el 200 %** 🔵 con un limitador que ve los picos 2 ms antes, en vez de recortarlos. `ps2_limiter.h`, parche `1018`. `0cf8941`
@@ -363,6 +379,7 @@ La mayoría solo tiene sentido con la recompilación. Los que importan fuera est
 | `1019` | Cabeceras del código recompilado (J1) | ⚪ |
 | `1020`, `1021` | Dedo, ratón y teclado en el móvil (I3) | 🔵 |
 | `1022` | El reparto de teclas (F9) | 🔵 |
+| `1023` | Un botón del mando que contesta el port (C9) | 🔵 |
 
 ## Antes de proponérselo a los autores
 

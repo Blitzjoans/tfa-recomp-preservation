@@ -1,0 +1,60 @@
+Buttons the port answers in the game's place
+
+ps2_host_input::withholdPadButtons keeps a press that begins while its button is asked for from the game until it is let go, and
+withheldPadButtons says which of those are down: whatever presses them, a controller, a key or a finger. The third-person zoom takes
+R3 with it on foot, and gives it back in the game's own aiming view.
+
+diff --git a/ps2xRuntime/include/runtime/ps2_host_input.h b/ps2xRuntime/include/runtime/ps2_host_input.h
+--- a/ps2xRuntime/include/runtime/ps2_host_input.h
++++ b/ps2xRuntime/include/runtime/ps2_host_input.h
+@@ -175,6 +175,12 @@ namespace ps2_host_input
+     // else 0 or 1), for game code that drives with them (a vehicle's throttle and brake): false
+     // while no gamepad is connected or the game takes no input.
+     bool gamepadTriggers(float &l2, float &r2);
++    // (patch 1023) Buttons the port answers itself for now, in the game's place (the pad word's bits: select 1, L3 2, R3 4,
++    // start 8, ...), whatever presses them - a controller, a key, a finger: a press that begins while its button is in the
++    // mask is kept from the game until it is let go, and withheldPadButtons says which of those are down, as of the last pad
++    // read. A press the game already has stays its. 0: none (the default). Any thread.
++    void withholdPadButtons(uint16_t mask);
++    uint16_t withheldPadButtons();
+ }
+ 
+ #endif
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -188,6 +188,7 @@ namespace
+     std::atomic<bool> g_keyboardPrompts{true};
+     std::atomic<float> g_gamepadL2{0.0f}, g_gamepadR2{0.0f}; // (ps2_host_input::gamepadTriggers)
+     std::atomic<bool> g_gamepadLive{false};
++    std::atomic<uint16_t> g_withhold{0u}, g_withheld{0u}; // (patch 1023: withholdPadButtons)
+ 
+     // Travel not yet taken by game code that maps the mouse itself (takeMouseTravel).
+     std::atomic<bool> g_mouseMappedByGame{false};
+@@ -713,6 +714,9 @@ namespace ps2_host_input
+     void setKeyboardPrompts(bool on) { g_keyboardPrompts.store(on, std::memory_order_relaxed); }
+     bool keyboardPrompts() { return g_keyboardPrompts.load(std::memory_order_relaxed); }
+ 
++    void withholdPadButtons(uint16_t mask) { g_withhold.store(mask, std::memory_order_relaxed); }
++    uint16_t withheldPadButtons() { return g_withheld.load(std::memory_order_relaxed); }
++
+     bool gamepadTriggers(float &l2, float &r2)
+     {
+         l2 = g_gamepadL2.load(std::memory_order_relaxed);
+@@ -1306,6 +1310,16 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         }
+     }
+ 
++    // (patch 1023) The buttons the port answers itself: a press that began while asked for, until it is let go.
++    {
++        static uint16_t was = 0u, kept = 0u;
++        const uint16_t down = static_cast<uint16_t>(~btns);
++        kept = static_cast<uint16_t>((kept & down) | (down & ~was & g_withhold.load(std::memory_order_relaxed)));
++        was = down;
++        g_withheld.store(kept, std::memory_order_relaxed);
++        btns = static_cast<uint16_t>(btns | kept);
++    }
++
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
+     data[4] = axisByte(rx);

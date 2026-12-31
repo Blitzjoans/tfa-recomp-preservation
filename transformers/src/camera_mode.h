@@ -26,8 +26,12 @@ namespace camera_mode
     uint16_t padButtons();
     // (TODO 224) The right mouse button's recon mode: the pad button a click presses (in, zoom, out), once a rendered frame.
     uint16_t reconButtons();
+    // (tests) The script's buttons without the one the third-person zoom has now, as a controller's R3 is kept from the game.
+    uint16_t withoutZoomButton(uint16_t scripted);
     // The first person is the middle mouse button's (Right-click aim: Third person, and nothing else bound to that button).
     bool reconOnMiddle();
+    // The third-person zoom goes in with one press and out with another (else: while its button is held).
+    bool zoomByClicks();
     void setAim(bool on);
     bool aim();
     // The current camera's transform (overrides.cpp, the listener update's 0x1AFD40 call): the free look's (TODO 190).

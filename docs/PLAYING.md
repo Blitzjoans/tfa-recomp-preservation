@@ -107,6 +107,7 @@ Xbox-style controllers.
 | Transform; menus: back | Triangle | Y |
 | Mini-Con abilities | L2, R2 | LT, RT |
 | Aiming view (toggle) | R3 or Circle | Right stick click or B |
+| Third-person zoom, when chosen (below) | R3 | Right stick click |
 | Action; menus: confirm | Cross | A |
 | Powerlinx | Square | X |
 | Pause | Options (Start) | Menu |
@@ -146,13 +147,15 @@ Change any key in **F1 > Controls**: click **Change** and press the new key, or 
 **F1 > Controls > Drive with movement keys** lets W and S drive the car. These are the keys since edition 0.26; if you had changed some
 before, yours stay and the rest are the new ones.
 
-**F1 > Controls > Right-click aim** says what the right mouse button does on foot:
+**F1 > Controls > Aim (right click / R3)** says what the right mouse button does on foot, and R3 on a controller:
 
 - **First person, click** (the default): the game's own aiming view. A click each for in, zoom, zoom, out.
 - **First person, hold:** the same while you hold the button. The mouse wheel changes the zoom.
 - **Third person, click** and **Third person, hold:** the camera comes over the robot's shoulder and enlarges what you point at (**Third-person
-  zoom**, 1.25x to 2.5x). You walk, jump and shoot as always. The first person goes to the middle button (the wheel pressed): a click in,
-  a click out, and in it the right button zooms.
+  zoom**, 1.25x to 2.5x). You walk, jump and shoot as always, and the crosshair stays on what it was on. The first person goes to the
+  middle button (the wheel pressed): a click in, a click out, and in it the right button zooms. **On a controller** the zoom is R3 (the
+  right stick pressed: RS on Xbox, R3 on the Steam Deck, the right stick's click on a Switch pad) and the first person stays on Circle (B),
+  where R3 zooms as in the game. The two **first person** choices leave a controller exactly as the game has it.
 
 ### Function keys
 
@@ -271,6 +274,12 @@ Volume, from Off to full.
 
 - **Camera:** third person, first person, or first person with the game's aiming view on foot.
 - **Photo mode** (also F8).
+- **Powerlinx, Original** (the default): as on the console. While it lasts, everything but your Autobot runs at 45% of its speed; it uses up
+  4.5 health a second (1.5 below 30% of the health), and once off, half of that comes back, at 1.5 a second.
+- **Powerlinx, Improved:** it uses 15% less (3.8 and 1.3 a second), and all of it comes back, at 3 a second, up to the health you had when
+  you linked. Link again before it is all back, and the health you have then is the new top. What enemies take does not come back.
+- **Powerlinx damage** (with Improved): how much more damage your shots and blows do while it lasts, +20% unless you change it. The
+  original adds none.
 
 ### Saves
 

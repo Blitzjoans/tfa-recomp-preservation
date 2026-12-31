@@ -11,6 +11,7 @@
 #include "discord_presence.h"
 #include "dualsense.h"
 #include "boss_cheat.h"
+#include "powerlinx.h"
 #include "distance_meter.h"
 #include "hd_movies.h"
 #include "making_of.h"
@@ -1784,7 +1785,7 @@ namespace
         }
         uint8_t sticks = 0u;
         uint8_t stickPercent = 100u;
-        uint16_t pressed = static_cast<uint16_t>(fmvSkipButtons() | scriptedButtons(tick, sticks, stickPercent) |
+        uint16_t pressed = static_cast<uint16_t>(fmvSkipButtons() | camera_mode::withoutZoomButton(scriptedButtons(tick, sticks, stickPercent)) |
                                                  mod_menu::padButtons(tick) | // (a cheat code the mod menu enters)
                                                  camera_mode::padButtons() | // (first person: into the aiming view)
                                                  camera_mode::reconButtons()); // (TODO 228: the right mouse button's recon mode)
@@ -2328,7 +2329,30 @@ namespace
             else
                 stiffness = nullptr;
         }
+        // The third-person zoom slows the stick's turn as much as the mouse's: the game's own scale of it, the aiming view's
+        // zoom (the state's +0x20, 1 on foot), for the call.
+        const float shoulderZoom = camera_mode::lookState() ? 1.0f : camera_mode::zoomFov();
+        uint8_t *turnScale = shoulderZoom < 0.999f && getRegU32(ctx, 4) >= 0x00100000u ? getMemPtr(rdram, getRegU32(ctx, 4) + 0x20u) : nullptr;
+        float savedScale = 0.0f, zoomedScale = 0.0f;
+        if (turnScale)
+        {
+            std::memcpy(&savedScale, turnScale, sizeof(savedScale));
+            if (savedScale > 0.05f && savedScale < 1.001f)
+            {
+                zoomedScale = savedScale * shoulderZoom;
+                std::memcpy(turnScale, &zoomedScale, sizeof(zoomedScale));
+            }
+            else
+                turnScale = nullptr;
+        }
         g_cameraTurn(rdram, ctx, runtime);
+        if (turnScale)
+        {
+            float now = 0.0f;
+            std::memcpy(&now, turnScale, sizeof(now));
+            if (now == zoomedScale)
+                std::memcpy(turnScale, &savedScale, sizeof(savedScale));
+        }
         if (stiffness)
         {
             float now = 0.0f;
@@ -12116,6 +12140,7 @@ namespace
         iop_boot::install(runtime);     // the game boots without the IOP (USA disc default; TF_IOP_BOOT=1: the IOP's; iop_boot.cpp; after the two above)
         distance_meter::install(runtime); // the distance meter (distance_meter.cpp)
         boss_cheat::install(runtime); // one-hit kills leave the bosses' fights to play out (boss_cheat.h, TODO 199)
+        powerlinx::install(runtime);  // the Powerlinx's cost, what comes back of it and its hits (powerlinx.h)
         start_screens::install(runtime);  // boot straight to the main menu (start_screens.h, TODO 110)
         pc_settings_row::install(runtime); // the PC settings as pages in the game's Options menus (pc_settings_row.h)
         camera_mode::install(runtime);    // first / third person (camera_mode.cpp)

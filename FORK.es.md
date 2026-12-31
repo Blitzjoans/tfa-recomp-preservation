@@ -87,8 +87,11 @@ Cada cosa tiene su propia fila en F1.
   Steam y no están en este repositorio.
 - La mira del juego ya no tiembla con el ratón, y la cruz pequeña tiene separación y punto ajustables.
 - **Zoom en tercera persona** con el botón derecho del ratón (opcional): la cámara se pone sobre el hombro del robot, con un clic para
-  entrar y otro para salir o mientras lo mantienes, y puedes andar, saltar y disparar como siempre. La primera persona del juego pasa al
-  clic de la rueda. F1 > Controles > *Apuntar con clic derecho*.
+  entrar y otro para salir o mientras lo mantienes, y puedes andar, saltar y disparar como siempre. La mira sigue puesta en lo mismo. La
+  primera persona del juego pasa al clic de la rueda. Con mando, el zoom es R3 y la primera persona sigue en Círculo. F1 > Controles >
+  *Apuntar*.
+- **Powerlinx mejorado** (opcional, apagado de serie): gasta un 15 % menos de salud, la devuelve toda hasta donde estabas y tus golpes
+  hacen un 20 % más de daño mientras dura, o lo que elijas. F1 > Partida > *Powerlinx*.
 - **Una tecla para cada cosa** en el teclado, como en los juegos de disparos de ahora: Mayús transforma, F activa, Q y E son los Mini-Cons.
 - F1 se maneja con el mando y con el dedo. Su página de gráficos empieza por el nivel, marca lo que has cambiado y lo devuelve.
 - Todos los menús que añadió el port, también *Quit Game*, en inglés, francés, español, alemán e italiano.

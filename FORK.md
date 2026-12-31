@@ -88,8 +88,10 @@ Each of these has its own row in F1.
   are not in this repository.
 - The game's own crosshair no longer shakes with the mouse, and the small cross has an adjustable gap and dot.
 - **Third-person zoom** with the right mouse button (an option): the camera comes over the robot's shoulder, with a click in and a
-  click out or while the button is held, and you walk, jump and shoot as always. The game's first person goes to the wheel's click.
-  F1 > Controls > *Right-click aim*.
+  click out or while the button is held, and you walk, jump and shoot as always. The crosshair stays on what it was on. The game's first
+  person goes to the wheel's click. On a controller the zoom is R3, and the first person stays on Circle. F1 > Controls > *Aim*.
+- **Improved Powerlinx** (an option, off by default): it uses 15% less health, gives all of it back up to where you were, and your hits
+  do 20% more damage while it lasts, or as much as you choose. F1 > Gameplay > *Powerlinx*.
 - **One key for each thing** on the keyboard, as in today's shooters: Shift transforms, F acts, Q and E are the Mini-Cons.
 - F1 works with a pad and with a finger, begins its Graphics page with the preset, marks what differs from it and puts it back.
 - Every menu the port added, *Quit Game* too, in English, French, Spanish, German and Italian.

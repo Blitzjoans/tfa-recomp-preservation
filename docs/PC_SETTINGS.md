@@ -51,7 +51,7 @@ restart notice (below), so there **Show FPS** (Display) and **Glow** (Graphics) 
 | Audio (Start menu) | Volume (`PS2X_AUDIO` + `PS2X_AUDIO_VOLUME`: Off, then F1's steps), Sound Mode (the game's own option) |
 | Controls > Gamepad | Invert Y Axis, Look Spring, R3 Recon (the game's own options), Vibration (`PS2X_SONYPAD_RUMBLE`: Off to Full, and the DualSense's trigger strength, `TF_TRIGGER_STRENGTH`, goes with it; haptic triggers stay on, `TF_ADAPTIVE_TRIGGERS` is for F1; it also sets the game's own Vibration option, off for Off and on for any strength, live, and a short buzz tells the player it has come on) |
 | Controls > Sticks | Left / Right Dead Zone (`PS2X_STICK_LEFT_DEADZONE`, `..._RIGHT_...`), Stick Response (`PS2X_STICK_RESPONSE`), Car Steering (`PS2X_STICK_VEHICLE_MODE`) |
-| Controls > Mouse | Mouse in Game (`TF_MOUSE`), Mouse Speed (`PS2X_MOUSE_SENSITIVITY`), Invert Mouse (`PS2X_MOUSE_INVERT_Y`), Mouse in Menus (`TF_MENU_MOUSE`), Right-Click Aim (`TF_RIGHT_AIM`), Drive with Keys (`TF_CAR_KEYS`) |
+| Controls > Mouse | Mouse in Game (`TF_MOUSE`), Mouse Speed (`PS2X_MOUSE_SENSITIVITY`), Invert Mouse (`PS2X_MOUSE_INVERT_Y`), Mouse in Menus (`TF_MENU_MOUSE`), Right-Click Aim (`TF_RIGHT_AIM`: R3 too, in third person), Drive with Keys (`TF_CAR_KEYS`) |
 | Gameplay | HUD (`TF_CFG_showHUD`), Sharp Text (`TF_CRISP_TEXT`), Button Prompts (`TF_BUTTON_SYMBOLS` + `TF_KEY_PROMPTS` + `TF_PAD_PROMPTS`, as F1's), Crosshair (`TF_SMALL_CROSSHAIR`), Start-up (`TF_START_SCREENS`: `menu`, `all` or, on the European disc, `nohz`; in F1 it is on the Display page, under the game's mode), Objective Guide (`TF_OBJECTIVE_GUIDE`) |
 | Other (Start menu) | Check for Updates (`TF_UPDATE_CHECK`), Screen Position (the game's own) |
 

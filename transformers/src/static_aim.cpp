@@ -204,6 +204,11 @@ namespace static_aim
             bool valid = false;
         } g_lastPivot;
 
+        // The point the crosshair is on, as of the same call (aimPoint).
+        V3 g_lastPoint;
+        // The still crosshair's line as it was last measured with no zoom over the shoulder (aimAt).
+        Offset g_rest;
+
         bool logOn()
         {
             static const bool on = std::getenv("TF_AIM_LOG") && *std::getenv("TF_AIM_LOG") == '1';
@@ -442,6 +447,9 @@ namespace static_aim
                 g_lastPivot.at = g_call.centre; // (what the camera turns about, zoomed or not)
                 g_lastPivot.when = std::chrono::steady_clock::now();
                 g_lastPivot.valid = true;
+                g_lastPoint = readV3(rdram, context + kTarget);
+                if (float shift[3]; active && g_offset.valid && g_offset.camValid && !camera_mode::zoomShift(shift))
+                    g_rest = g_offset;
             }
             if (!active)
             {
@@ -471,11 +479,11 @@ namespace static_aim
                 {
                     last = now;
                     const V3 t = readV3(rdram, context + kTarget);
-                    std::fprintf(stderr, "[aim] eye from the pivot: ahead %.2f right %.2f up %.2f (%s), the crosshair %.3f up (%s); the line %s; point %.1f %.1f %.1f at %.1f; the camera at least %.3f along the aim\n",
+                    std::fprintf(stderr, "[aim] eye from the pivot: ahead %.2f right %.2f up %.2f (%s), the crosshair %.3f up (%s); the line %s; point %.1f %.1f %.1f at %.1f; the camera at least %.3f along the aim, its ahead %.4f %.4f %.4f\n",
                                  g_offset.ahead, g_offset.right, g_offset.up, g_offset.valid ? "known" : "not known", g_offset.share,
                                  g_offset.shareKnown ? "learnt" : "not yet",
                                  g_call.lineDone ? "from the eye's line" : g_call.farDone ? "in-between on the eye's line" : "the game's", t.x, t.y, t.z,
-                                 fword(rdram, context + kRange), g_offset.leastAhead);
+                                 fword(rdram, context + kRange), g_offset.leastAhead, g_offset.camAhead.x, g_offset.camAhead.y, g_offset.camAhead.z);
                     g_offset.leastAhead = 2.0f;
                 }
             }
@@ -501,6 +509,56 @@ namespace static_aim
         point[1] = g_lastPivot.at.y;
         point[2] = g_lastPivot.at.z;
         return true;
+    }
+
+    bool aimPoint(float point[3])
+    {
+        if (float at[3]; !cameraPivot(at) || !finite(g_lastPoint))
+            return false;
+        point[0] = g_lastPoint.x;
+        point[1] = g_lastPoint.y;
+        point[2] = g_lastPoint.z;
+        return true;
+    }
+
+    bool aimAt(const float point[3], const Shoulder &shoulder, float &yaw, float &pitch)
+    {
+        float at[3];
+        if (!cameraPivot(at))
+            return false;
+        const V3 pivot{at[0], at[1], at[2]}, wanted{point[0], point[1], point[2]};
+        const auto turnTo = [](V3 d, float &y, float &p) { y = std::atan2(d.y, d.x), p = -std::atan2(d.z, std::hypot(d.x, d.y)); };
+        const bool still = stillOn() && g_rest.valid && g_rest.camValid;
+        for (int i = 0; i < 8; ++i)
+        {
+            const float cp = std::cos(pitch);
+            V3 f, r, u;
+            if (!frameOf(V3{std::cos(yaw) * cp, std::sin(yaw) * cp, -std::sin(pitch)}, f, r, u))
+                return false;
+            const V3 over = r * shoulder.right + u * shoulder.up;
+            // the game's own crosshair: along the aim, from the pivot (moved as far as the zoom is)
+            V3 from = pivot + over * shoulder.way, dir = f;
+            if (still)
+            {
+                // the still one: the camera's own line, from its eye - on its way from its rest to behind the shoulder - to the
+                // point it looks at, well ahead of the pivot, which the zoom leaves where it is
+                const V3 rest = pivot + f * g_rest.ahead + r * g_rest.right + u * g_rest.up;
+                const V3 &ca = g_rest.camAhead, &cu = g_rest.camUp;
+                const V3 look = pivot + (f * ca.x + r * ca.y + u * ca.z) * shoulder.looksAhead;
+                from = rest + (pivot + over - f * shoulder.behind - rest) * shoulder.way;
+                dir = look - from;
+                const float n = length(dir);
+                if (!(n > 1.0f))
+                    return false;
+                dir = dir * (1.0f / n) + (f * cu.x + r * cu.y + u * cu.z) * (g_rest.share * g_rest.tanUp);
+            }
+            float y0, p0, y1, p1;
+            turnTo(dir, y0, p0);
+            turnTo(wanted - from, y1, p1);
+            yaw += std::remainder(y1 - y0, 6.28318531f);
+            pitch += p1 - p0;
+        }
+        return std::isfinite(yaw + pitch);
     }
 
     void install(PS2Runtime &runtime)

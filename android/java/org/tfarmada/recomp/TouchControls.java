@@ -49,7 +49,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG), mLine = new Paint(Paint.ANTI_ALIAS_FLAG), mText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final InputManager mInput;
     private final Control mMenu;
-    private boolean mPad, mReady, mMenuOpen, mSetup;
+    private boolean mPad, mReady, mMenuOpen, mSetup, mTapR3; // (mTapR3: R3 is the zoom's, a tap in and a tap out)
     private boolean mDeskThere, mDesk; // (a keyboard or a mouse connected; the player's now)
 
     public TouchControls(Context context) {
@@ -148,6 +148,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         public void run() {
             int state = GameActivity.nativeState();
             boolean ready = (state & 1) != 0, menu = (state & 2) != 0, setup = (state & 4) != 0;
+            mTapR3 = (state & 8) != 0;
             if (ready != mReady || menu != mMenuOpen || setup != mSetup) {
                 mReady = ready;
                 mSetup = setup;
@@ -298,7 +299,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 TouchJoystick.menuKey();
                 return true;
             }
-            if (c.toggle) {
+            if (c.toggle && !c.held && mTapR3 && c.key == KeyEvent.KEYCODE_BUTTON_THUMBR) {
+                c.pointer = id;
+                press(c, true);
+            } else if (c.toggle) {
                 press(c, !c.held);
             } else {
                 c.pointer = id;
