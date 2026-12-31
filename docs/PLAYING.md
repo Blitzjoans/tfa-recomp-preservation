@@ -284,7 +284,7 @@ Volume, from Off to full.
   gold), in both. They make it last longer; they do not add damage.
 - **Powerlinx damage** (with Improved): how much more damage your shots and blows do while it lasts: +20% unless you change it, up to
   +50%. The original adds none.
-- The **PS2 mode** always has the original: both rows are greyed out there.
+- The **PS2 mode** starts with the original; its own F1 page can change it, and the PC mode keeps its own choice.
 
 ### Saves
 

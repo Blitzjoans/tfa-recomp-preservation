@@ -25,14 +25,13 @@
 // Transforming into the car with the link on breaks it as ever, and leaves a charge: the car's own boost for a second and a
 // half from when the player first accelerates (within two seconds), and three times the damage the game's car does to what it
 // runs into (17 at a touch, 50 at the most; the light Decepticon has 50 health).
-// The PS2 mode has none of this.
+// The PS2 mode starts without any of this, as the console (play_mode.cpp's table); its F1 can turn it on.
 // TF_POWERLINX_TRACE=1: the link's beginning and end, the charge's, the car's speed, and every hit raised (or, off, seen).
 //
 // Decomp equivalent: taPlayerData's Update (0x34FFE0), taCreatureBase::TakeDamage (0x2A6300), the Transformer's link button
 // (0x28D0F0) and taTransformerStateCar's Update (0x46F0D0).
 
 #include "powerlinx.h"
-#include "play_mode.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -251,8 +250,6 @@ namespace powerlinx
         }
 
         float moreOf(const std::string &value) { return std::clamp(static_cast<float>(std::atof(value.c_str())) / 100.0f, 0.0f, kMostDamage); }
-        // (the PS2 mode has the console's, whatever its file says)
-        void turn(bool on) { g_on.store(on && !play_mode::ps2()); }
     }
 
     void install(PS2Runtime &runtime)
@@ -272,7 +269,7 @@ namespace powerlinx
     void addSettings()
     {
         if (const char *env = std::getenv("TF_POWERLINX"); env && *env)
-            turn(*env != '0');
+            g_on.store(*env != '0');
         if (const char *env = std::getenv("TF_POWERLINX_DAMAGE"); env && *env)
             g_moreDamage.store(moreOf(env));
         ps2_settings::Setting s;
@@ -286,12 +283,9 @@ namespace powerlinx
         s.defaultValue = "0";
         s.apply = [](const std::string &value)
         {
-            turn(value == "1");
+            g_on.store(value == "1");
             return true;
         };
-        s.current = []() { return std::string(g_on.load(std::memory_order_relaxed) ? "1" : "0"); };
-        s.available = []() { return !play_mode::ps2(); };
-        s.unavailableHelp = "The PS2 mode always has the console's Powerlinx, with nothing added.";
         ps2_settings::add(s);
         ps2_settings::Setting d;
         d.key = "TF_POWERLINX_DAMAGE";
@@ -306,9 +300,9 @@ namespace powerlinx
             g_moreDamage.store(moreOf(value));
             return true;
         };
-        d.current = []() { return std::to_string(play_mode::ps2() ? 0l : std::lround(g_moreDamage.load(std::memory_order_relaxed) * 100.0f)); };
-        d.available = s.available() ? std::function<bool()>([]() { return g_on.load(std::memory_order_relaxed); }) : s.available;
-        d.unavailableHelp = s.available() ? "Choose Improved in Powerlinx first." : s.unavailableHelp;
+        d.current = []() { return std::to_string(std::lround(g_moreDamage.load(std::memory_order_relaxed) * 100.0f)); };
+        d.available = []() { return g_on.load(std::memory_order_relaxed); };
+        d.unavailableHelp = "Choose Improved in Powerlinx first.";
         ps2_settings::add(d);
     }
 }

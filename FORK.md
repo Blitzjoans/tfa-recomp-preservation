@@ -92,7 +92,7 @@ Each of these has its own row in F1.
   person goes to the wheel's click. On a controller the zoom is R3, and the first person stays on Circle. F1 > Controls > *Aim*.
 - **Improved Powerlinx** (an option, off by default): it uses 15% less health, gives all of it back up to where you were, and your hits
   do 20% more damage while it lasts (from 0 to 50%, as you choose). Transform while linked and the car charges: 1.5 seconds of turbo and three
-  times the ramming damage. Never in the PS2 mode. F1 > Gameplay > *Powerlinx*.
+  times the ramming damage. Off in the PS2 mode unless you turn it on there. F1 > Gameplay > *Powerlinx*.
 - **One key for each thing** on the keyboard, as in today's shooters: Shift transforms, F acts, Q and E are the Mini-Cons.
 - F1 works with a pad and with a finger, begins its Graphics page with the preset, marks what differs from it and puts it back.
 - Every menu the port added, *Quit Game* too, in English, French, Spanish, German and Italian.

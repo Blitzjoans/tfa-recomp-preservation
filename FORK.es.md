@@ -92,7 +92,7 @@ Cada cosa tiene su propia fila en F1.
   *Apuntar*.
 - **Powerlinx mejorado** (opcional, apagado de serie): gasta un 15 % menos de salud, la devuelve toda hasta donde estabas y tus golpes
   hacen un 20 % más de daño mientras dura (del 0 al 50 %, a tu gusto). Si te transformas con él puesto, el coche embiste: 1,5 segundos de turbo y el
-  triple de daño al chocar. En el modo PS2, nunca. F1 > Partida > *Powerlinx*.
+  triple de daño al chocar. En el modo PS2 viene apagado, y se puede activar. F1 > Partida > *Powerlinx*.
 - **Una tecla para cada cosa** en el teclado, como en los juegos de disparos de ahora: Mayús transforma, F activa, Q y E son los Mini-Cons.
 - F1 se maneja con el mando y con el dedo. Su página de gráficos empieza por el nivel, marca lo que has cambiado y lo devuelve.
 - Todos los menús que añadió el port, también *Quit Game*, en inglés, francés, español, alemán e italiano.
