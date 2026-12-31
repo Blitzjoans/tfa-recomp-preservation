@@ -133,7 +133,7 @@ plays the same way, with no click needed: its touch controls go away, and a fing
 | Transform | T, F or V |
 | Mini-Con ability (L2) | Left Shift or Z |
 | Mini-Con ability (R2) | E, Left Ctrl or Right Shift |
-| Aiming view (toggle) | Right mouse button, or B |
+| Aiming view (toggle) | Right mouse button, or C |
 | Confirm (Cross) | X |
 | Back (Circle) | C or Backspace |
 | Square | R |
