@@ -144,6 +144,13 @@ plays the same way, with no click needed: its touch controls go away, and a fing
 Change any key in **F1 > Controls**: click **Change** and press the new key, or **Add** to keep the old one too.
 **F1 > Controls > Drive with movement keys** lets W and S drive the car.
 
+**F1 > Controls > Right-click aim** says what the right mouse button does on foot:
+
+- **First person, click** (the default): the game's own aiming view. A click each for in, zoom, zoom, out.
+- **First person, hold:** the same while you hold the button. The mouse wheel changes the zoom.
+- **Third person, click** and **Third person, hold:** the camera comes over the robot's shoulder and enlarges what you point at (**Third-person
+  zoom**, 1.25x to 2.5x). You walk, jump and shoot as always. The first person stays on Circle (C).
+
 ### Function keys
 
 | Key | What it does |
@@ -198,8 +205,10 @@ Your choices are saved in `settings.ini` in the folder you installed into.
 | Preset | Low, Medium, High or Ultra (and PS2 in the PS2 mode): one choice for the settings below. It stays chosen when you change one of them: the row says how many differ, each of them is marked **Changed**, and **Reset N changed settings to ...** puts them back. |
 | Render scale | How many of the window's pixels the picture is drawn with, on both axes. *PS2 original*: the console's own size, 512 x 448 (512 lines in the European 50 Hz picture), whatever the screen; a wider picture than 4:3 gets more pixels across, of the same shape. In the PS2 mode, *Auto* starts at that size and only goes down. |
 | Horizontal resolution | Full, 75%, 67% or 50% of the window's width, every line kept: sharper than a render scale that saves as much. It does not add to a render scale already below it. |
-| Soft particles | Smoke columns and spray fade out where they meet a wall or the ground: Off, or how far from it they begin to. |
-| Soft shots and explosions | The same for the smoke, flashes and light of a fight. |
+| Soft particles | Spray, mist, smoke, shots, flashes and explosions fade out where they meet a wall, the ground or the water: Off (cut in a straight line, as on the PS2), or how far from it they begin to. |
+| CRT filter | The picture as a television of the time showed it: a TV by AV cable, a TV by SCART, a studio monitor or a computer monitor. Strength and curved glass have their own rows. |
+| CRT dot size | How large the screen's coloured dots are. Automatic: the tube's own, and twice that on a phone, whose pixels are too small for them. Fine to Very large: one to four times the tube's own. |
+| CRT lines | Thin: one for each of the console's 448. Thick: half as many, twice as thick. |
 | Internal buffers | Exact: the scene drawn at exactly the size you see, about a fifth less work for built-in graphics at a 100% render scale. Larger: the next whole multiple of the console's. |
 | Renderer | Native (the new Direct3D 12 renderer, faster and sharper) or Emulated (the PS2's look). |
 | Draw distance | How far you see detail. Under Advanced: scenery, forest, far trees, grass and ground detail separately. |

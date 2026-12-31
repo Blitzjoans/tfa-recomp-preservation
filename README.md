@@ -202,7 +202,7 @@ goes down.
 
 ### CRT filter
 
-Four screens of the time, with adjustable strength and curved glass:
+Four screens of the time, with adjustable strength, dot size, line thickness and curved glass:
 
 ![The four CRT screens up close](docs/images/fork-crt-en.jpg)
 

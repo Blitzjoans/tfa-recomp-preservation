@@ -2062,7 +2062,8 @@ namespace mod_menu
             {"PS2X_MOUSE_SENSITIVITY", "Mouse speed", "How fast the mouse turns the camera."},
             {"PS2X_MOUSE_INVERT_Y", "Invert mouse up / down", "On: moving the mouse up looks down. The game's own Invert Y is for the controller."},
             {"TF_MENU_MOUSE", "Mouse in menus", "Point and click in the game's menus."},
-            {"TF_RIGHT_AIM", "Right-click aim", "Click: a click each for aim, zoom, zoom, out. Hold: aim while held, the wheel zooms (unless the wheel is bound in Keys)."},
+            {"TF_RIGHT_AIM", "Right-click aim", "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, and you can walk, jump and shoot as always. The first person is still there on Circle (C on the keyboard)."},
+            {"TF_AIM_ZOOM", "Third-person zoom", "How much the third-person aim enlarges what you point at. The mouse turns the view more slowly by as much."},
             {"PS2X_SONYPAD_RUMBLE", "Vibration", "Controller vibration strength."},
             {"PS2X_SONYPAD_LIGHTBAR", "Light bar", "The DualSense or DualShock 4 light colour. Your Autobot's: Optimus red, Hot Shot yellow, Red Alert blue."},
             {"TF_LIGHTBAR_ALERTS", "Light bar warnings", "The light blinks blue and red when your health is low, and blinks your Autobot's colour when he is destroyed."},
@@ -2343,7 +2344,6 @@ namespace mod_menu
                 o.pairs.push_back({"TF_EXACT_SCALE", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_TREE_DITHER", low ? "0" : "1", {}});
                 o.pairs.push_back({"TF_LOD_DITHER", low ? "1" : "2", {low ? "2" : "1"}}); // (either way is the preset's: the player's taste)
-                o.pairs.push_back({"TF_SOFT_SHOTS", low ? "0" : "1", {}});
                 o.pairs.push_back({"TF_OCCLUSION_CULL", low ? "1" : "0", {}});
                 o.pairs.push_back({"TF_SMALL_OBJECTS", low ? "2" : "1", {}});
                 o.pairs.push_back({"TF_CULL_MARGIN", low ? "1" : "1.15", {}});
@@ -2402,7 +2402,7 @@ namespace mod_menu
                     port("TF_NATIVE_BLOOM_STRENGTH", "1.5"), port("TF_FOG_STRENGTH", "1"), port("TF_MOTION_TRAILS", "smooth"),
                     port("TF_SOFT_PARTICLES", "20000"), port("TF_NATIVE_TONEMAP", "0"), port("TF_NATIVE_TONE_STRENGTH", "0.6"),
                     port("TF_NATIVE_CLARITY", "0"), port("TF_NATIVE_CLARITY_STRENGTH", "0.5"), port("TF_NATIVE_SOFT_SUN", "0"),
-                    port("TF_CRT", "0"), port("TF_CRT_STRENGTH", "100"), port("TF_CRT_CURVE", "1"),
+                    port("TF_CRT", "0"), port("TF_CRT_STRENGTH", "100"), port("TF_CRT_SIZE", "auto"), port("TF_CRT_LINES", "thin"), port("TF_CRT_CURVE", "1"),
                     port("TF_IMAGE_BLUR", "off"), port("TF_TRANSFORM_BLUR", "soft")};
             }();
             return list;
@@ -2692,7 +2692,7 @@ namespace mod_menu
             "TF_TERRAIN_DETAIL", "TF_FOREST_ADAPTIVE", "TF_FOREST_FULL_DETAIL", "TF_ENEMY_DETAIL", "TF_NATIVE_AA", "PS2X_GPU_AA", "PS2X_GPU_MSAA",
             "TF_TREE_DITHER", "TF_LOD_DITHER", "TF_FOREST_TRUNK_PICTURES", "TF_TRUNK_SOFT", "TF_FOREST_TRUNK_LEAVES", // (TODO 376 / 398)
             "TF_NATIVE_SSAA", "TF_NATIVE_QUALITY", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES", "PS2X_TEXTURE_PACK", "PS2X_GPU_ANISOTROPY", "TF_HIRES",
-            "TF_MOUSE", "PS2X_MOUSE_SENSITIVITY", "TF_MENU_MOUSE", "TF_RIGHT_AIM", "TF_FP_STEADY_EYE", "PS2X_SONYPAD_RUMBLE", "PS2X_SONYPAD_LIGHTBAR", "TF_LIGHTBAR_ALERTS", "TF_ADAPTIVE_TRIGGERS", "TF_TRIGGER_STRENGTH", "TF_PAD_SPEAKER", "TF_PAD_SPEAKER_VOLUME", "TF_PAD_SPEAKER_DELAY", "PS2X_GAMEPAD_BACKEND",
+            "TF_MOUSE", "PS2X_MOUSE_SENSITIVITY", "TF_MENU_MOUSE", "TF_RIGHT_AIM", "TF_AIM_ZOOM", "TF_FP_STEADY_EYE", "PS2X_SONYPAD_RUMBLE", "PS2X_SONYPAD_LIGHTBAR", "TF_LIGHTBAR_ALERTS", "TF_ADAPTIVE_TRIGGERS", "TF_TRIGGER_STRENGTH", "TF_PAD_SPEAKER", "TF_PAD_SPEAKER_VOLUME", "TF_PAD_SPEAKER_DELAY", "PS2X_GAMEPAD_BACKEND",
             "PS2X_STICK_LEFT_DEADZONE", "PS2X_STICK_RIGHT_DEADZONE",
             "PS2X_STICK_RESPONSE", "PS2X_STICK_VEHICLE_MODE", "PS2X_STICK_LEFT_LIFT", "PS2X_STICK_LEFT_SENSITIVITY",
             "PS2X_STICK_RIGHT_LIFT", "PS2X_STICK_VEHICLE_LIFT", "PS2X_STICK_VEHICLE_RESPONSE",
@@ -2702,7 +2702,7 @@ namespace mod_menu
             // page's pack button and the setup set them; without these "Show all settings" listed them as raw rows.)
             "TF_HD_PACK", "TF_HIRES_DIR", "TF_GFX_PRESET", // (the preset in use: presetRow)
             "TF_DECK_UPSCALE", "TF_NATIVE_RENDER_SCALE", "TF_NATIVE_SCALE_X", "TF_NATIVE_UPSCALER", "TF_NATIVE_UPSCALE_LINES", "TF_NATIVE_SHARPEN", "TF_EXACT_SCALE",
-            "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE", "TF_IMAGE_BLUR", "TF_TRANSFORM_BLUR", "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
+            "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_SIZE", "TF_CRT_LINES", "TF_CRT_CURVE", "TF_IMAGE_BLUR", "TF_TRANSFORM_BLUR", "TF_NEAR_TREES", "TF_NATIVE_BLOOM_STRENGTH", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
             "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN",
             "PS2X_THREAD_PLACEMENT",
             // (TODO 300: the Apex movement page's own rows - the rest of its section under "Show all settings")
@@ -3063,6 +3063,8 @@ namespace mod_menu
             if (g_list || nr::crt::on())
             {
                 keyRow("TF_CRT_STRENGTH");
+                keyRow("TF_CRT_SIZE");
+                keyRow("TF_CRT_LINES");
                 keyRow("TF_CRT_CURVE");
             }
             pageHeading("Distance and detail");
@@ -3297,8 +3299,7 @@ namespace mod_menu
             keyRow("TF_FOG_STRENGTH"); // (TODO 399: Distance haze - a main row, the user 2026-11-16: not advanced)
             keyRow("TF_IMAGE_BLUR");
             keyRow("TF_TRANSFORM_BLUR");
-            keyRow("TF_SOFT_PARTICLES"); // (the two that end an effect softly where it meets the scenery: rows of their own, not advanced)
-            keyRow("TF_SOFT_SHOTS");
+            keyRow("TF_SOFT_PARTICLES"); // (every effect that ends softly where it meets the scenery: a main row, not advanced)
             if (advanced("graphics-effects"))
             {
                 keyRow("TF_NATIVE_BLOOM_STRENGTH");
@@ -3351,7 +3352,8 @@ namespace mod_menu
             keyRow("PS2X_MOUSE_SENSITIVITY");
             keyRow("PS2X_MOUSE_INVERT_Y"); // (TODO 287: the mouse's own, not the save's Invert Y)
             keyRow("TF_MENU_MOUSE");
-            keyRow("TF_RIGHT_AIM"); // (TODO 292 H: right-click aim, Click / Hold)
+            keyRow("TF_RIGHT_AIM"); // (TODO 292 H: right-click aim: the first or the third person, Click / Hold)
+            keyRow("TF_AIM_ZOOM");
             // (TODO 343: the still crosshair is the Apex mod's - no row of its own)
             settingRows(Page::Controls, "Mouse");
             pageHeading("Controller");

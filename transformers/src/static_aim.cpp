@@ -172,7 +172,7 @@ namespace static_aim
             uint32_t context = 0u;
             bool far = false;        // the in-between call: no line test from the pivot
             bool havePivot = false, haveAim = false;
-            V3 pivot, aim;
+            V3 pivot, aim, centre; // (centre: the pivot as the game has it, pivot: with the zoom over the shoulder)
             bool farDone = false;    // the in-between point put on the line
             bool lineDone = false;   // the line test moved
         } g_call;
@@ -317,8 +317,15 @@ namespace static_aim
             g_pivot(rdram, ctx, runtime);
             if (take)
             {
-                g_call.pivot = readAny(rdram, out);
+                g_call.pivot = g_call.centre = readAny(rdram, out);
                 g_call.havePivot = finite(g_call.pivot);
+                // (The zoom in third person looks over the shoulder: the crosshair's line from there, so that it is the camera's own.)
+                float shift[3];
+                if (g_call.havePivot && camera_mode::zoomShift(shift))
+                {
+                    g_call.pivot = g_call.pivot + V3{shift[0], shift[1], shift[2]};
+                    writeAny(rdram, out, g_call.pivot);
+                }
             }
         }
 
@@ -432,13 +439,19 @@ namespace static_aim
             notePin(rdram, context, active);
             if (g_call.havePivot)
             {
-                g_lastPivot.at = g_call.pivot;
+                g_lastPivot.at = g_call.centre; // (what the camera turns about, zoomed or not)
                 g_lastPivot.when = std::chrono::steady_clock::now();
                 g_lastPivot.valid = true;
             }
             if (!active)
             {
                 g_offset.prevValid = false;
+                if (static int told = 0; logOn() && g_call.havePivot && told++ % 15 == 0)
+                {
+                    const V3 t = readV3(rdram, context + kTarget);
+                    std::fprintf(stderr, "[aim] the game's own: from %.1f %.1f %.1f, point %.1f %.1f %.1f at %.1f\n", g_call.pivot.x, g_call.pivot.y, g_call.pivot.z, t.x, t.y, t.z,
+                                 fword(rdram, context + kRange));
+                }
                 return;
             }
             if (g_call.havePivot && g_call.haveAim)

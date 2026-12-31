@@ -4,6 +4,7 @@
 
 #include "nr_backend.h"
 #include "nr_frame.h"
+#include "phone.h"
 
 #include "runtime/ps2_platform.h" // (no OpenGL under SDL3)
 
@@ -123,7 +124,7 @@ uniform vec4 k[16];
             if (!sized(g_pictures[p], sizeOf(static_cast<Pass>(p), ow, oh, lines)))
                 return false;
         Constants c[kPasses];
-        constants(src, width, height, ow, oh, lines, true, c);
+        constants(src, width, height, ow, oh, lines, true, phone::on(), share, c);
         // (each pass is drawn as a whole picture: the shaders do their own reading, from the place across and down alone)
         const auto pass = [&](int p, Texture2D from, const Rectangle &to)
         {

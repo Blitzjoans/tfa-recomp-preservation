@@ -32,7 +32,7 @@ namespace nr
         float x = 0.0f, y = 0.0f, z = 0.0f;
         uint32_t colour = 0xFFFFFFFFu; // RGBA8, 128 per channel = the PS2's 1.0 (as the GS reads it)
         float u = 0.0f, v = 0.0f;
-        float nx = 0.0f, ny = 0.0f, nz = 0.0f; // the normal (batch type 4: lit meshes)
+        float nx = 0.0f, ny = 0.0f, nz = 0.0f; // the normal (batch type 4: lit meshes); a particle's (Mesh::particle): nx, its size over its distance
         float size = 0.0f;                     // a sprite's (batch type 1: the position's w)
     };
 

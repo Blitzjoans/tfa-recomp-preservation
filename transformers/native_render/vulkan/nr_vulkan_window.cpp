@@ -2175,7 +2175,7 @@ namespace nr::vk::window
         // (the same picture with the same settings: the one drawn last is still there)
         const bool same = u.valid && u.movie == movie && u.value == value;
         nr::crt::Constants c[nr::crt::kPasses];
-        nr::crt::constants(src, width, height, outWidth, outHeight, lines, false, c);
+        nr::crt::constants(src, width, height, outWidth, outHeight, lines, false, onPhone(), nr::frame::windowShare(), c);
         u.valid = same && std::memcmp(c, u.c, sizeof(c)) == 0;
         std::memcpy(u.c, c, sizeof(c));
         u.movie = movie;

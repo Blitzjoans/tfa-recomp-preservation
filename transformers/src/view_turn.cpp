@@ -499,7 +499,7 @@ namespace view_turn
         }
     }
 
-    float aimSensitivity() { return camera_mode::lookState() ? g_scopeSens.load(std::memory_order_relaxed) : 1.0f; }
+    float aimSensitivity() { return camera_mode::lookState() ? g_scopeSens.load(std::memory_order_relaxed) : camera_mode::zoomFov(); }
 
     void addSettings()
     {

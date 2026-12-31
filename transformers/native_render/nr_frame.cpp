@@ -2323,42 +2323,43 @@ namespace nr::frame
     }
 
 
-    // The soft particles for an effect's sprites - quads the game builds as it draws, facing the camera, blended,
-    // not written to the depth: the smoke and the flash of a shot. Where a wall goes through such a quad it ends in a
-    // straight cut (on the PS2 too, in its softer picture). How far to bring it nearer the eye, in Z24 units: a quarter of
-    // its size. What the wall is in front of fades out over as much, so all that was seen stays as it was and the cut is
-    // gone. 0: not such a sprite - a quad lying on something (a mark, a ring, a shadow) has its corners at different depths.
-    // The glows VU1's sprite routine makes (a microcode primitive's: an explosion's light, a muzzle's) the same way, their
-    // size on the screen from the routine's own numbers (nr_d3d.cpp's vertex shader); added light only: the others of that
-    // routine are flat trees and shadows.
-    float spriteForward(const Draw &draw, const Pass &pass)
+    // The soft particles (F1): how a draw fades where a surface goes through it. Without it a quad a wall goes through ends in a
+    // straight cut (on the PS2 too, in its softer picture).
+    struct Soft
+    {
+        bool on = false;
+        float forward = 0.0f; // that much nearer the eye, in Z24 units: what the wall is in front of fades out over as much, so all that
+                              // was seen stays as it was and the cut is gone
+        float range = 0.0f;   // the shader's fogx.z (the blend's sign apart) and fogx.y
+        float per = 0.0f;
+    };
+    uint64_t g_softTick = 0u; // (softLook's)
+
+    // Cs * alpha + Cd: light added to the picture.
+    bool addsLight(const Pass &pass) { return (pass.alpha & 0xCFu) == 0x48u; }
+
+    // The sprites VU1's routine makes (a microcode primitive's: the light of an explosion, a muzzle's, the ground mist of
+    // Antarctica): each a quarter of its smaller side nearer, by the vertex shader, which has their sizes. The others of that
+    // routine are flat trees and shadows. The result: the share of its distance a sprite's pixel of size is worth; 0, not one.
+    float spriteShare(const Draw &draw, const Pass &pass)
+    {
+        if (draw.shader.count != 1u || !draw.shader.blockOf(Routine::Sprites) || (!addsLight(pass) && !(draw.shader.address[0] == 0x2740u && (pass.alpha & 0xFFu) == 0x44u)))
+            return 0.0f;
+        const float *m = pass.matrix;
+        // (the picture's pixels a unit at distance 1: the matrix's x without the screen's middle, which it carries too)
+        const float middle = draw.originX + draw.width * 0.5f;
+        const float px[3] = {m[0] - middle * m[3], m[4] - middle * m[7], m[8] - middle * m[11]};
+        const float unit = std::sqrt(px[0] * px[0] + px[1] * px[1] + px[2] * px[2]);
+        return unit > 0.0f ? 0.25f / unit : 0.0f;
+    }
+
+    // An effect's quads - built by the game as it draws, facing the camera: the smoke and the flash of a shot. How far to bring
+    // them nearer the eye: a quarter of their size. 0: not such quads - one lying on something (a mark, a ring, a shadow) has its
+    // corners at different depths.
+    float quadForward(const Draw &draw, const Pass &pass)
     {
         const std::vector<Vertex> &vs = draw.mesh->vertices;
-        if (draw.mesh->primitive && draw.mesh->sprites)
-        {
-            const Qword *b = draw.shader.count == 1u ? draw.shader.blockOf(Routine::Sprites) : nullptr;
-            if (!b || draw.shader.first[0] + 19u > draw.shader.data.size() || !((pass.prim >> 6) & 1u) || (pass.alpha & 0xFFu) != 0x48u || vs.empty() || vs.size() > 256u)
-                return 0.0f;
-            const float *m = pass.matrix;
-            // (the picture's pixels a unit at distance 1: the matrix's x without the screen's middle, which it carries too)
-            const float middle = draw.originX + draw.width * 0.5f;
-            const float px[3] = {m[0] - middle * m[3], m[4] - middle * m[7], m[8] - middle * m[11]};
-            const float unit = std::sqrt(px[0] * px[0] + px[1] * px[1] + px[2] * px[2]);
-            float least = 1e30f;
-            for (size_t i = 0; i < vs.size() && unit > 0.0f; i += 4u)
-            {
-                const Vertex &v = vs[i];
-                const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
-                if (!(w > 1.0f))
-                    continue; // (behind the eye: not drawn)
-                const float side = v.size * (b[15].v[0] + b[18].v[0]) / unit;
-                const float z = (m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14]) / w;
-                const float share = std::min(0.25f * side / w, 0.25f);
-                least = std::min(least, z * share / (1.0f - share));
-            }
-            return least >= 1.0f && least < 1e30f ? least : 0.0f;
-        }
-        if (!draw.mesh->effect || draw.mesh->immediate || !((pass.prim >> 6) & 1u) || vs.empty() || vs.size() % 4u != 0u || vs.size() > 256u)
+        if (vs.size() % 4u != 0u || vs.size() > 256u)
             return 0.0f;
         const float *m = pass.matrix;
         float least = 1e30f;
@@ -2382,8 +2383,112 @@ namespace nr::frame
         return least >= 1.0f ? least : 0.0f;
     }
 
+    // The eye's place in the world of a draw's matrix: where its x, y and w are all nothing.
+    bool eyeOf(const float *m, float eye[3])
+    {
+        const float r[3][4] = {{m[0], m[4], m[8], -m[12]}, {m[1], m[5], m[9], -m[13]}, {m[3], m[7], m[11], -m[15]}};
+        const auto det = [&r](int a, int b, int c)
+        {
+            return static_cast<double>(r[0][a]) * (static_cast<double>(r[1][b]) * r[2][c] - static_cast<double>(r[1][c]) * r[2][b]) -
+                   static_cast<double>(r[0][b]) * (static_cast<double>(r[1][a]) * r[2][c] - static_cast<double>(r[1][c]) * r[2][a]) +
+                   static_cast<double>(r[0][c]) * (static_cast<double>(r[1][a]) * r[2][b] - static_cast<double>(r[1][b]) * r[2][a]);
+        };
+        const double all = det(0, 1, 2);
+        if (!(std::abs(all) > 1e-12))
+            return false;
+        eye[0] = static_cast<float>(det(3, 1, 2) / all), eye[1] = static_cast<float>(det(0, 3, 2) / all), eye[2] = static_cast<float>(det(0, 1, 3) / all);
+        return true;
+    }
+
+    // An effect's ribbons - long strips of light turned to the camera about their own length: a shot's tracer, a beam, a trail.
+    // Their width in the world; 0: not one (in a ring or a mark on the ground the two edges are not equally far from the eye, or it
+    // is as wide as long).
+    float ribbonWidth(const Draw &draw, const Pass &pass)
+    {
+        const std::vector<Vertex> &vs = draw.mesh->vertices;
+        const size_t strip = draw.mesh->type & 0x7FFFu;
+        if (!addsLight(pass) || strip < 4u || strip % 2u != 0u || vs.size() % strip != 0u || vs.size() > 512u)
+            return 0.0f;
+        const float *m = pass.matrix;
+        float eye[3];
+        if (!eyeOf(m, eye))
+            return 0.0f;
+        const auto apart = [](const float *a, const float *b)
+        { return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); };
+        float widest = 0.0f;
+        for (size_t i = 0; i < vs.size(); i += strip)
+        {
+            float width = 0.0f, length = 0.0f, last[3] = {};
+            for (size_t k = i; k < i + strip; k += 2u)
+            {
+                const Vertex &a = vs[k], &b = vs[k + 1u];
+                const float pa[3] = {a.x, a.y, a.z}, pb[3] = {b.x, b.y, b.z}, mid[3] = {(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
+                const float across = apart(pa, pb);
+                if (std::abs(apart(pa, eye) - apart(pb, eye)) > 0.12f * across + 0.01f)
+                    return 0.0f;
+                width = std::max(width, across);
+                if (k > i)
+                    length += apart(mid, last);
+                std::copy(mid, mid + 3, last);
+            }
+            if (length < 1.5f * width)
+                return 0.0f;
+            widest = std::max(widest, width);
+        }
+        return widest;
+    }
+
+    Soft softOf(const Draw &draw, const Pass &pass)
+    {
+        const float size = softParticles() / 40000.0f; // (Small 0.2, Medium 0.5, Large 1 of the particle's own)
+        const Mesh &mesh = *draw.mesh;
+        if (mesh.particle)
+            return {true, 0.0f, size, 0.0f};
+        if (!((pass.prim >> 6) & 1u) || mesh.vertices.empty())
+            return {};
+        if (mesh.primitive && mesh.sprites)
+        {
+            const float share = spriteShare(draw, pass);
+            return share > 0.0f ? Soft{true, 0.0f, 1.0f, share * std::min(size * 2.0f, 1.6f)} : Soft{};
+        }
+        if (!mesh.effect || mesh.immediate)
+            return {};
+        if (const float forward = quadForward(draw, pass) * std::min(size * 2.0f, 2.0f); forward > 0.0f)
+            return {true, forward, forward, 0.0f};
+        if (const float width = ribbonWidth(draw, pass); width > 0.0f)
+            return {true, 0.0f, size, width};
+        return {};
+    }
+
+    // Whether a draw is of the kind a surface cuts: blended, tested against the depth and not written to it.
+    bool softCuts(const Draw &draw, const Pass &pass)
+    {
+        return draw.mesh && ((pass.prim >> 6) & 1u) != 0u && ((pass.test >> 16) & 1u) != 0u && ((pass.test >> 17) & 3u) != 1u && ((pass.zbuf >> 32) & 1u) != 0u;
+    }
+
+    // TF_SOFT_TRACE=1 (a test aid): each kind of draw a surface may cut, once, and whether it fades there.
+    void softLook(const Draw &draw, const Pass &pass, bool may, bool soft)
+    {
+        static const bool on = std::getenv("TF_SOFT_TRACE") != nullptr;
+        if (!on || !softCuts(draw, pass))
+            return;
+        const Mesh &m = *draw.mesh;
+        char line[320];
+        int n = std::snprintf(line, sizeof(line), "%s%s%s%s%s%s%s%s type %u prim %x tex %08x routines", m.immediate ? " immediate" : "", m.particle ? " particle" : "", m.primitive ? " primitive" : "",
+                              m.sprites ? " sprites" : "", m.effect ? " effect" : "", m.devicePrimitive ? " device" : "", m.ocean ? " ocean" : "", may ? "" : " (not eligible)", m.type, pass.prim,
+                              draw.texture ? draw.texture->source : 0u);
+        for (uint32_t k = 0; k < draw.shader.count && n < 280; ++k)
+            n += std::snprintf(line + n, sizeof(line) - n, " %04x/%u", draw.shader.address[k], static_cast<unsigned>(draw.shader.routine[k]));
+        static std::unordered_map<std::string, int> seen;
+        const std::string key = std::string(soft ? "fades" : "CUT") + line;
+        if (seen.size() < 4000u && seen[key]++ == 0)
+            std::fprintf(stderr, "[soft] %s | alpha %llx, %zu vertices, mesh %08x, tick %llu\n", key.c_str(), static_cast<unsigned long long>(pass.alpha), m.vertices.size(), m.source,
+                         static_cast<unsigned long long>(g_softTick));
+    }
+
     void render(const Frame &input, const std::string &shotPath)
     {
+        g_softTick = input.tick;
         taaUp::frameStart(); // (TODO 299: no jitter until this frame's dispatch has run)
         if (taa::upscalerOn())
         {
@@ -4664,12 +4769,12 @@ namespace nr::frame
                 }
                 // (TODO 351 b) Soft particles: a particle draw that tests the depth and does not write it reads the scene's depth in its
                 // shader like the fog's pass does (the read-only view), and fades near the surface behind it.
-                // An effect's sprite (the smoke and the flash of a shot on a wall, an explosion's light) as well, off in Low: spriteForward.
+                // The other effects as well (the smoke, the flash and the tracer of a shot, an explosion's light, the ground mist): softOf.
                 const bool mayBeSoft = softParticles() > 0.0f && !fog && !tg.main && tgDepth && draw.mesh &&
                                        ((pass.test >> 16) & 1u) != 0u && ((pass.zbuf >> 32) & 1u) != 0u;
-                const float forward = mayBeSoft && softShots() && !draw.mesh->particle ? spriteForward(draw, pass) * std::min(softParticles() / 20000.0f, 2.0f) : 0.0f;
-                const bool soft = mayBeSoft && (draw.mesh->particle || forward > 0.0f);
-                const float softRange = forward > 0.0f ? forward : softParticles();
+                const Soft softly = mayBeSoft ? softOf(draw, pass) : Soft{};
+                const bool soft = softly.on;
+                softLook(draw, pass, mayBeSoft, soft);
                 // (A draw after one of those that does not write the depth either leaves it as it is, read-only: put back and forth for
                 // every other sprite, each change ended the pass - a dozen and more a frame, each one the whole picture loaded and
                 // stored again on a phone's tiled GPU.)
@@ -4932,6 +5037,9 @@ namespace nr::frame
                     static const bool flatAlt = std::getenv("TF_NATIVE_FLATPS") != nullptr;
                     c.down[1] = flatAlt && (g_profWindow & 1u) ? 1.0f : 0.0f;
                 }
+                static const bool softShow = std::getenv("TF_SOFT_SHOW") != nullptr; // (a test aid: soft draws green, what still ends in a cut magenta)
+                if (softShow && !fog && !tg.main && draw.mesh && (soft || softCuts(draw, pass)))
+                    c.standIn[0] = soft ? 0.0f : 1.0f, c.standIn[1] = soft ? 0.6f : 0.0f, c.standIn[2] = soft ? 0.0f : 1.0f, c.standIn[3] = 2.0f + 1.0f;
                 if (standIn && t && !source && !fog && !topSource && !selfSlot)
                 {
                     std::memcpy(c.standIn, standInColour, sizeof(c.standIn));
@@ -5280,19 +5388,21 @@ namespace nr::frame
                 }
                 // (The sprite's depth, z / w, that much nearer the eye, in the pictures between as well.)
                 float nearB[16], nearM[16];
-                if (forward > 0.0f)
+                if (softly.forward > 0.0f)
                 {
                     std::memcpy(nearB, pass.matrixB, sizeof(nearB));
                     std::memcpy(nearM, pass.matrixM, sizeof(nearM));
                     for (float *rows : {c.rows, nearB, nearM})
                         for (int i = 0; i < 4; ++i)
-                            rows[4 * i + 2] += forward * rows[4 * i + 3];
+                            rows[4 * i + 2] += softly.forward * rows[4 * i + 3];
                 }
                 c.fogx[0] = treeFog ? 1.0f : 0.0f;
                 {
-                    // (TODO 351 b: the fade range in Z24 units; negative = an additive blend, whose colour fades too)
+                    // (TODO 351 b: the fade; negative = an additive blend, whose colour fades too)
                     const bool addBlend = blend.enabled && blend.dst == gfx::Blend::One;
-                    c.fogx[2] = soft ? (addBlend ? -softRange : softRange) : 0.0f;
+                    c.fogx[2] = soft ? (addBlend ? -softly.range : softly.range) : 0.0f;
+                    if (soft && !treeFog)
+                        c.fogx[1] = softly.per;
                 }
                 dev.bindTextures(selfSlot ? selfSlot : source ? sourceSlot : t ? t->id : 0u,
                                  fog ? fogPalette->id : destSlot ? destSlot : topSource ? topPalette->id : treeFog ? treeFogPalette->id : gfx::kKeepTexture,
@@ -5331,7 +5441,7 @@ namespace nr::frame
                         haveFirst = true;
                         return true;
                     };
-                    if (!entry(c.rows, forward > 0.0f ? nearB : pass.matrixB, forward > 0.0f ? nearM : pass.matrixM, c.p[0]))
+                    if (!entry(c.rows, softly.forward > 0.0f ? nearB : pass.matrixB, softly.forward > 0.0f ? nearM : pass.matrixM, c.p[0]))
                     {
                         ++g_ringFull;
                         break;

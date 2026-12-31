@@ -51,6 +51,11 @@ namespace camera_mode
     bool adsHeld();
     void setAds(float amount, float zoom, float right, float down);
     float adsFovFactor();
+    // The zoom in third person (Right-click aim: Third person): the field of view's factor now (1: not zoomed), which the mouse's
+    // speed takes too; and how far the camera's centre has moved to the shoulder (false: not at all) - the crosshair's line starts
+    // there with it (static_aim.cpp). The game's thread.
+    float zoomFov();
+    bool zoomShift(float shift[3]);
     // (TODO 300, the Apex page) setApexFov: the mod's field of view in first person on foot, degrees horizontal at 16:9 (0: the
     // game's); fieldOfView(game): what the view's field becomes (photo_mode's FOV hook) - that, then aim down sights' zoom.
     // apexFovActive: it is in force now (ultrawide leaves its Field of view factor out then). setAdsToggle: aim down sights

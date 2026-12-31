@@ -3327,6 +3327,20 @@ namespace nr
                 for (uint32_t i = 0; i < mesh->indices.size(); ++i)
                     mesh->indices[i] = i;
             }
+            if (t_particleKick)
+            {
+                // (Soft particles) Each triangle's size over its distance, for a fade as long as the particle is large: the side of
+                // the square with its area, in the picture's pixels (a field's lines are two of the picture's), over a distance of
+                // about as many pixels as the game's 55 degrees have.
+                constexpr float kFocal = 400.0f;
+                std::vector<Vertex> &v = mesh->vertices;
+                for (size_t k = 0; k + 2u < mesh->indices.size(); k += 3u)
+                {
+                    Vertex &a = v[mesh->indices[k]], &b = v[mesh->indices[k + 1u]], &c = v[mesh->indices[k + 2u]];
+                    const float twice = std::abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 2.0f;
+                    a.nx = b.nx = c.nx = std::clamp(std::sqrt(twice) / kFocal, 0.002f, 1.0f);
+                }
+            }
             Draw d;
             d.mesh = mesh;
             const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -6088,6 +6102,17 @@ namespace nr
         size_t nw = 0;
         static thread_local std::vector<std::pair<uint32_t, uint32_t>> positions;
         uint32_t readingBefore = 0;
+        // (nr_particles.cpp) Whose the primitives are that the GIF still holds: they come out at the next register that changes, or at the
+        // end of the stretch, so the last of a particle pipeline's come out under the list's packets, or under a state written natively
+        // before them - particles all the same.
+        bool heldParticles = false;
+        const auto held = [&]() { return g_gif.open && !g_gif.current.vertices.empty(); };
+        const auto heldOut = [&](const gif::Primitives &p) {
+            t_particleKick = heldParticles;
+            addImmediate(g_rdram, p);
+            t_particleKick = false;
+        };
+        const auto listOut = [&](const gif::Primitives &p) { heldOut(p), heldParticles = false; };
         auto applyNative = [&](uint32_t upToAt, uint32_t beforeDraw) {
             gif::t_offList = true; // (TF_NATIVE_TEX0LOG)
             struct OffList { ~OffList() { gif::t_offList = false; } } offList;
@@ -6103,12 +6128,12 @@ namespace nr
                     // (a state block applied natively: its GIF packet, from guest memory as the list's REF of it was read)
                     const uint32_t block = static_cast<uint32_t>(w.value), qwords = static_cast<uint32_t>(w.value >> 32);
                     if (const uint8_t *at = getConstMemPtr(g_rdram, block); at && qwords && qwords <= 65u)
-                        gif::run(g_gif, reinterpret_cast<const uint32_t *>(at), qwords, [&](const gif::Primitives &p) { addImmediate(g_rdram, p); });
+                        gif::run(g_gif, reinterpret_cast<const uint32_t *>(at), qwords, listOut);
                     continue;
                 }
                 const uint32_t packet[8] = {0x00008001u, 0x10000000u, 0x0000000Eu, 0u, static_cast<uint32_t>(w.value),
                                             static_cast<uint32_t>(w.value >> 32), w.reg, 0u}; // (a tag: NLOOP 1, EOP, one A+D)
-                gif::run(g_gif, packet, 2u, [&](const gif::Primitives &p) { addImmediate(g_rdram, p); });
+                gif::run(g_gif, packet, 2u, listOut);
             }
         };
         // (where the words from `w` stand in the list: the tag of the list's own level they come under)
@@ -6339,7 +6364,8 @@ namespace nr
                 auto toGif = [&](const uint32_t *w, size_t qwords) {
                     if (nw < frame.nativeRegs.size())
                         applyNative(listAt(w), readingBefore);
-                    gif::run(g_gif, w, qwords, [&](const gif::Primitives &p) { addImmediate(g_rdram, p); });
+                    heldParticles = heldParticles && held();
+                    gif::run(g_gif, w, qwords, listOut);
                 };
                 // (TF_NATIVE_PARTICLEDRAWLOG=<n>: the first n draws made of the particle programs' packets, with their state)
                 static int particleDrawLog = std::getenv("TF_NATIVE_PARTICLEDRAWLOG") ? std::atoi(std::getenv("TF_NATIVE_PARTICLEDRAWLOG")) : 0;
@@ -6357,6 +6383,7 @@ namespace nr
                                      t_kickWord ? listAt(t_kickWord) : 0u, qwords, static_cast<unsigned long long>(g_gif.writes));
                     gif::t_offList = true; // (TF_NATIVE_TEX0LOG: the particle pipelines' own packets)
                     struct OffList { ~OffList() { gif::t_offList = false; } } offList;
+                    heldParticles = heldParticles || !held();
                     gif::run(g_gif, w, qwords, [&](const gif::Primitives &p) {
                         if (particleDrawLog > 0 && !p.vertices.empty() && frame.tick >= particleDrawFrom)
                         {
@@ -6371,15 +6398,13 @@ namespace nr
                                          static_cast<unsigned long long>(p.alpha), static_cast<unsigned long long>(p.tex0), static_cast<unsigned long long>(p.xyoffset),
                                          static_cast<unsigned long long>(p.scissor), p.vertices[0].colour, aMax);
                         }
-                        t_particleKick = true;
-                        addImmediate(g_rdram, p);
-                        t_particleKick = false;
+                        heldOut(p), heldParticles = true;
                     });
                     if (noListMode() != 0) // (N5.1: their register writes are the renderer's own - in the call state too)
                         gif::run(g_callGif, w, qwords, [](const gif::Primitives &) {});
                 };
                 replayListRunning(words.data(), words.size(), toGif, fromParticles);
-                gif::flush(g_gif, [&](const gif::Primitives &p) { addImmediate(g_rdram, p); });
+                gif::flush(g_gif, listOut);
                 return;
             }
             vif::skim(words.data(), words.size(), [&](const uint32_t *w, size_t qwords) {
@@ -7156,15 +7181,17 @@ namespace nr
             s.unavailableHelp = "Turn it on first (the row above).";
             ps2_settings::add(s);
         }
-        // (TODO 351 b) Soft particles: smoke, spray and glows fade out where they meet the water, ground or rocks behind them.
+        // (TODO 351 b) Soft particles: smoke, spray, mist, glows, shots and explosions fade out where they meet the water, ground or
+        // rocks behind them.
         {
             ps2_settings::Setting s;
             s.key = "TF_SOFT_PARTICLES";
             s.section = "Graphics";
             s.label = "Soft particles (native renderer)";
             s.order = 58;
-            s.help = "Native renderer: the waterfall's spray, smoke and glows fade out smoothly where they meet the water, ground or rocks "
-                     "behind them, instead of ending in a straight cut. Off is the console's own look. Bigger fades over a longer stretch.";
+            s.help = "Native renderer: spray, mist, smoke, shots, flashes and explosions fade out smoothly where they meet the water, the "
+                     "ground or a wall, instead of ending in a straight cut. It goes by the size of each one. Off is the console's own look. "
+                     "Bigger fades over a longer stretch.";
             s.choices = {{"0", "Off (the console's look)"}, {"8000", "Small"}, {"20000", "Medium"}, {"40000", "Large"}};
             s.defaultValue = "20000"; // Medium by default (the user, 2026-11-17)
             s.apply = [](const std::string &value) {
@@ -7176,25 +7203,6 @@ namespace nr
                 return ps2_settings::choice("TF_RENDERER") == "native" || (on && *on && *on != '0');
             };
             s.unavailableHelp = "Only for the native renderer (Display: Renderer).";
-            ps2_settings::add(s);
-        }
-        // The smoke, the flash and the light of a shot or an explosion softened too (frame::softShots).
-        {
-            ps2_settings::Setting s;
-            s.key = "TF_SOFT_SHOTS";
-            s.section = "Graphics";
-            s.label = "Soft shots and explosions (native renderer)";
-            s.order = 58;
-            s.help = "Native renderer: the smoke, the flashes and the light of shots and explosions where they meet a wall or the ground. "
-                     "Original: cut in a straight line, as on the console. Soft: they fade out there. Off in the Low preset.";
-            s.choices = {{"0", "Original"}, {"1", "Soft"}};
-            s.defaultValue = "1"; // (the user, 2026-12-29)
-            s.apply = [](const std::string &value) {
-                frame::setSoftShots(value == "1");
-                return true;
-            };
-            s.available = []() { return ps2_settings::choice("TF_SOFT_PARTICLES") != "0"; };
-            s.unavailableHelp = "Turn it on first (the row above).";
             ps2_settings::add(s);
         }
         // (TODO 399) The distance haze (the game's depth fog) strength: the F1 slider, live. 100% = the console's; terrain and trees alike.
@@ -7526,7 +7534,8 @@ namespace nr
             ps2_settings::add(s);
         }
         // The CRT filter (TF_CRT, live, off by default; nr_crt.h): the picture as a TV of the console's day showed it, in place of
-        // the upscaler. TF_CRT_STRENGTH and TF_CRT_CURVE: how much of it shows, and the glass.
+        // the upscaler. TF_CRT_STRENGTH, TF_CRT_SIZE, TF_CRT_LINES and TF_CRT_CURVE: how much of it shows, the size of its dots and its
+        // lines, and the glass.
         {
             const auto native = []() {
                 const char *on = std::getenv("TF_NATIVE_RENDER");
@@ -7567,6 +7576,40 @@ namespace nr
             power.available = on;
             power.unavailableHelp = "Choose a CRT filter first.";
             ps2_settings::add(power);
+
+            ps2_settings::Setting dots;
+            dots.key = "TF_CRT_SIZE";
+            dots.section = "Graphics";
+            dots.label = "CRT dot size";
+            dots.order = 57;
+            dots.help = "How large the coloured dots of the tube are. Automatic: by your screen, larger on a phone, where the real ones "
+                        "would be too small to see. Fine: as many as the tube had.";
+            dots.choices = {{"auto", "Automatic"}, {"1", "Fine"}, {"2", "Medium"}, {"3", "Large"}, {"4", "Very large"}};
+            dots.defaultValue = "auto";
+            dots.apply = [](const std::string &value) {
+                crt::setDots(value.c_str());
+                return true;
+            };
+            dots.available = on;
+            dots.unavailableHelp = "Choose a CRT filter first.";
+            ps2_settings::add(dots);
+
+            ps2_settings::Setting lines;
+            lines.key = "TF_CRT_LINES";
+            lines.section = "Graphics";
+            lines.label = "CRT lines";
+            lines.order = 57;
+            lines.help = "Thin: one for each line of the console's picture. Thick: half as many, twice as thick, so that they show from "
+                         "afar or on a small screen, as with the consoles before it.";
+            lines.choices = {{"thin", "Thin (the console's)"}, {"thick", "Thick"}};
+            lines.defaultValue = "thin";
+            lines.apply = [](const std::string &value) {
+                crt::setThick(value == "thick");
+                return true;
+            };
+            lines.available = on;
+            lines.unavailableHelp = "Choose a CRT filter first.";
+            ps2_settings::add(lines);
 
             ps2_settings::Setting glass;
             glass.key = "TF_CRT_CURVE";

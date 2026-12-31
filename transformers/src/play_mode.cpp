@@ -56,6 +56,7 @@ namespace play_mode
         // a gamepad have the console's buttons as before.)
         constexpr Value kPhoneDesk[] = {{"TF_KEY_PROMPTS", "1"}, {"TF_MOUSE", "1"}, {"TF_MENU_MOUSE", "1"}, {"TF_CAR_KEYS", "1"}};
         constexpr const char *kPhoneDeskDone = "TF_PHONE_DESK_DONE"; // (a file made before 0.24 had them off: phoneDesk)
+        constexpr const char *kSoft = "20000", *kSoftDone = "TF_PS2_SOFT_DONE"; // (the same, before 0.25: softParticles)
 
         const std::vector<Part> &ps2Values()
         {
@@ -83,8 +84,7 @@ namespace play_mode
                   {"TF_HIRES", "0"},
                   {"TF_NATIVE_AA", "0"},
                   {"PS2X_GPU_MSAA", "0"},
-                  {"TF_SOFT_PARTICLES", "0"},
-                  {"TF_SOFT_SHOTS", "0"},
+                  {"TF_SOFT_PARTICLES", kSoft}, // (not as on the console: asked for here too; Off is)
                   {"TF_MOTION_TRAILS", "original"},
                   {"TF_IMAGE_BLUR", "original"},
                   {"TF_TRANSFORM_BLUR", "off"},
@@ -168,8 +168,8 @@ namespace play_mode
             "TF_GRASS_DISTANCE", "TF_TERRAIN_DETAIL", "TF_ENEMY_DETAIL", "TF_SHARP_TEXTURES", "TF_SMOOTH_TEXTURES",
             "TF_OCCLUSION_CULL", "TF_SMALL_OBJECTS", "TF_CULL_MARGIN", "TF_FPS_CAP", "TF_FRAME_RATE", "TF_FPS_LOCK",
             "TF_FRAME_PACING", "TF_NATIVE_BLOOM", "TF_NATIVE_BLOOM_STRENGTH", "TF_NATIVE_TONEMAP", "TF_NATIVE_TONE_STRENGTH",
-            "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES", "TF_SOFT_SHOTS",
-            "TF_IMAGE_BLUR", "TF_TRANSFORM_BLUR", "TF_FOG_STRENGTH", "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_CURVE"};
+            "TF_NATIVE_CLARITY", "TF_NATIVE_CLARITY_STRENGTH", "TF_NATIVE_SOFT_SUN", "TF_MOTION_TRAILS", "TF_SOFT_PARTICLES",
+            "TF_IMAGE_BLUR", "TF_TRANSFORM_BLUR", "TF_FOG_STRENGTH", "TF_CRT", "TF_CRT_STRENGTH", "TF_CRT_SIZE", "TF_CRT_LINES", "TF_CRT_CURVE"};
 
         // The Steam Machine mode's graphics: F1's High preset (mod_menu.cpp's presets(): what is not here is the port's own
         // value). With a 4K screen, or when it is not known, kMachine4K too.
@@ -309,6 +309,8 @@ namespace play_mode
                     for (const Value &v : part.values)
                         lines.push_back(std::string(v.key) + "=" + v.value);
                 }
+            if (ps2)
+                lines.push_back(std::string(kSoftDone) + "=1");
             if (ps2 && phone::on())
                 lines.push_back(std::string(kPhoneDeskDone) + "=1");
             if (machine)
@@ -380,6 +382,20 @@ namespace play_mode
             lines.push_back(std::string(kPhoneDeskDone) + "=1");
             if (writeLines(file, lines))
                 std::fprintf(stderr, "[play mode] %s: a keyboard and a mouse connected to the phone are used in this mode too\n", file.string().c_str());
+        }
+
+        // A PS2 mode file from before 0.25: the soft particles on, once.
+        void softParticles(const fs::path &file)
+        {
+            std::vector<std::string> lines = readLines(file);
+            if (std::any_of(lines.begin(), lines.end(), [](const std::string &l) { return keyOf(l) == kSoftDone; }))
+                return;
+            for (std::string &line : lines)
+                if (keyOf(line) == "TF_SOFT_PARTICLES")
+                    line = std::string("TF_SOFT_PARTICLES=") + kSoft;
+            lines.push_back(std::string(kSoftDone) + "=1");
+            if (writeLines(file, lines))
+                std::fprintf(stderr, "[play mode] %s: soft particles in this mode too\n", file.string().c_str());
         }
 
         // `mode`'s file set back to its first values, the one there kept as <file>.bak-restaurar.
@@ -494,8 +510,12 @@ namespace play_mode
             }
             std::fprintf(stderr, "[play mode] %s made: the %s mode's first values\n", file.string().c_str(), nameOf(g_mode));
         }
-        else if (g_mode == Mode::Ps2 && phone::on())
-            phoneDesk(file);
+        else if (g_mode == Mode::Ps2)
+        {
+            softParticles(file);
+            if (phone::on())
+                phoneDesk(file);
+        }
         if (g_mode != Mode::Pc)
             setVariable(kFileVariable, file.string());
         std::fprintf(stderr, "[play mode] %s\n", nameOf(g_mode));

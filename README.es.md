@@ -202,7 +202,7 @@ automática parte de ahí y solo baja.
 
 ### Filtro CRT
 
-Cuatro pantallas de la época, con intensidad y cristal curvo ajustables:
+Cuatro pantallas de la época, con intensidad, tamaño de los puntos, grosor de las líneas y cristal curvo ajustables:
 
 ![Las cuatro pantallas CRT de cerca](docs/images/fork-crt-es.jpg)
 

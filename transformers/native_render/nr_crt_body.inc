@@ -10,7 +10,8 @@ R"CRT(
 // k[5]  the mask (0 stripes, 1 slots, 2 dots); its pitch and a slot's height in pixels; the light left between phosphors
 // k[6]  the glow in the glass; the curve across and down; the corners' radius (a share of the height)
 // k[7]..k[15]  the signal's filter, sample 0 to 8 from the middle: the picture's weight, the colour's; k[7].z the edges'
-//              shade; k[7].w one over the screen's gamma; k[8].z how much of the fine detail the tuner takes for colour
+//              shade; k[7].w one over the screen's gamma; k[8].z how much of the fine detail the tuner takes for colour;
+//              k[8].w thick lines: half as many
 float3 pic(float2 uv)
 {
     return SAMPLE0(float2(uv.x, k[1].z > 0.5 ? 1.0 - uv.y : uv.y)).rgb;
@@ -146,15 +147,20 @@ float4 crtScreen(float2 uv)
     float glass = saturate(0.5 - past);
     float2 t = q * 0.5 + 0.5;
     // The beam draws a line at a time, wider where it is brighter; its light is the same whatever its width.
-    float at = t.y * k[2].w - 0.5;
+    // (Thick lines: half as many, each over two of the picture's, which shows through them as fine as it is.)
+    float many = k[2].w * (1.0 - 0.5 * k[8].w), pixel = k[4].z * (1.0 - 0.5 * k[8].w);
+    float at = t.y * many - 0.5;
     float first = floor(at);
     at -= first;
     float3 light = float3(0.0, 0.0, 0.0);
+    float3 whole = lightOf(pic(t));
     for (int i = -1; i <= 2; ++i)
     {
-        float3 c = lightOf(pic(float2(t.x, (first + float(i) + 0.5) / k[2].w)));
+        float3 c = whole;
+        if (k[8].w < 0.5)
+            c = lightOf(pic(float2(t.x, (first + float(i) + 0.5) / k[2].w)));
         float3 w = lerp(k[4].xxx, k[4].yyy, sqrt(c));
-        float3 v = 2.0 * (w * w + k[4].z * k[4].z);
+        float3 v = 2.0 * (w * w + pixel * pixel);
         float away = at - float(i);
         light += c * exp(-away * away / v) / sqrt(3.14159265 * v);
     }

@@ -85,6 +85,7 @@ namespace game_menu_list
         {Page::Mouse, "PS2X_MOUSE_INVERT_Y", "Invert Mouse", kNone, nullptr},
         {Page::Mouse, "TF_MENU_MOUSE", "Mouse in Menus", kNone, nullptr},
         {Page::Mouse, "TF_RIGHT_AIM", "Right-Click Aim", kNone, nullptr},
+        {Page::F1Only, "TF_AIM_ZOOM", "Third-person zoom", kNone, nullptr},
         {Page::Mouse, "TF_CAR_KEYS", "Drive with Keys", kNone, nullptr},
         {Page::Mouse, "TF_SCOPE_SENSITIVITY", "Scope Speed", kNotInPause | kNotInStart, nullptr}, // (TODO 364: the page is full in the pause and Start menus: the HQ's only)
         // Gameplay
@@ -110,7 +111,6 @@ namespace game_menu_list
         {Page::F1Only, "TF_CROSSHAIR_DOT", "Crosshair dot", kNone, nullptr},               // (the same)
         {Page::F1Only, "TF_FOG_STRENGTH", "Distance haze", kNone, nullptr},                // the Graphics pages are full (preset members)
         {Page::F1Only, "TF_SOFT_PARTICLES", "Soft particles", kNone, nullptr},             // (the same)
-        {Page::F1Only, "TF_SOFT_SHOTS", "Soft shots", kNone, nullptr},                     // (the same)
         {Page::F1Only, "TF_TREE_DITHER", "Tree change", kNone, nullptr},                   // the tree rows follow "Trees" (above)
         {Page::F1Only, "TF_LOD_DITHER", "Scenery change", kNone, nullptr},                 // (the same, for the level's own pieces)
         {Page::F1Only, "TF_FOREST_TRUNK_PICTURES", "Trunk-only trees: picture to 3D", kNone, nullptr}, // the tree rows follow "Trees" (above)
@@ -123,6 +123,8 @@ namespace game_menu_list
         {Page::F1Only, "TF_EXACT_SCALE", "Internal buffers", kNone, nullptr},
         {Page::F1Only, "TF_CRT", "CRT filter", kNone, nullptr},
         {Page::F1Only, "TF_CRT_STRENGTH", "CRT filter strength", kNone, nullptr},
+        {Page::F1Only, "TF_CRT_SIZE", "CRT dot size", kNone, nullptr},
+        {Page::F1Only, "TF_CRT_LINES", "CRT lines", kNone, nullptr},
         {Page::F1Only, "TF_CRT_CURVE", "CRT glass", kNone, nullptr},
         {Page::F1Only, "TF_IMAGE_BLUR", "Motion blur", kNone, nullptr},
         {Page::F1Only, "TF_TRANSFORM_BLUR", "Blur when transforming", kNone, nullptr},

@@ -7,7 +7,7 @@ Inventario de todo lo que este fork añade o cambia sobre
 versión hecha desde la decompilación. Cada cambio tiene un código (A1, C2...) para poder hablar de él.
 
 - **Punto de partida:** el commit `93e53aa` del original (versión 1.0.9, 23 de diciembre de 2026).
-- **Hasta aquí:** la edición 0.24 del fork, 31 de diciembre de 2026.
+- **Hasta aquí:** la edición 0.25 del fork, 31 de diciembre de 2026.
 - **Probado con** el disco europeo (SLES-52388) en un PC con Windows (Direct3D 12 y Vulkan), una Steam Deck y un móvil Android. Con el
   disco americano nadie lo ha probado.
 - **La decomp nativa:** a 31 de diciembre de 2026 no tiene código ni descargas públicas. Lo que se dice aquí de cómo encajaría cada cambio
@@ -149,11 +149,18 @@ El original funde la imagen plana con el árbol entero y luego baja su transpare
 de solo tronco y en los que se crean tarde (32 por fotograma como mucho). Los píxeles escriben su profundidad, para que el agua de detrás no los tape.
 **Dónde:** `src/overrides.cpp` (`treeDitherFrame`), `nr/nr_frame.cpp` (`ditherTree`). **Ajuste:** `TF_TREE_DITHER`. **Commits:** `41be2c1`, `802dc46`.
 
-### C4. Disparos y explosiones suaves 🟢
-El humo, el destello y la luz de un combate se cortaban en línea recta contra las paredes (en la PS2 también). Ahora se desvanecen. Las
-partículas del juego ya las suavizaba el original (`TF_SOFT_PARTICLES`); estos son otros: cuadros que crea el juego y un sprite de VU1 (rutina
-`0x22A0`, `ALPHA 0x48`). Lo que está pegado a una superficie (marcas, sombras, anillos) no se toca.
-**Dónde:** `nr/nr_frame.cpp` (`spriteForward`). **Ajuste:** `TF_SOFT_SHOTS`. **Commit:** `0cf8941`.
+### C4. Todos los efectos se difuminan donde tocan algo 🟢
+El agua pulverizada, la niebla, el humo, los disparos, los destellos y las explosiones se cortaban en línea recta contra una pared, el suelo o el
+agua (en la PS2 también). El original solo suavizaba las partículas del juego (`TF_SOFT_PARTICLES`), con una profundidad fija, y el último lote de
+cada grupo seguía cortado. Ahora un solo ajuste vale para todo, y cada efecto se difumina en proporción a su tamaño y a la distancia.
+
+- **Del juego:** hay cuatro clases. Los paquetes de las partículas, los sprites de VU1 (rutinas `0x2740` y `0x22A0`), los cuadros que miran a la
+  cámara y los que van a lo largo de un disparo. Lo que está pegado a una superficie (marcas, sombras, anillos, segundas capas del terreno) no se toca.
+- **La trampa:** el GIF retiene las últimas primitivas de un grupo hasta que cambia el estado, y salían como si fueran de la lista de dibujo.
+
+**Dónde:** `nr/nr_frame.cpp` (`softOf`), `nr/nr_capture.cpp` (`heldParticles`), el shader de `nr/nr_d3d.cpp`. **Ajuste:** `TF_SOFT_PARTICLES`.
+**Commits:** `0cf8941`, edición 0.25. **Explicado en** [RENDERER.md](RENDERER.md). **En la decomp:** igual, si usa `nr_core`; la trampa no existe
+si dibuja sus partículas sin pasar por el GIF.
 
 ### C5. Desenfoque al transformarse 🟡
 **No es del original**: es un añadido opcional. Una mezcla de un quinto de segundo cuando el robot se cambia por el vehículo, que en el juego
@@ -171,9 +178,22 @@ saltaba hasta 9 líneas, porque el juego apunta desde el hombro y no desde la c�
 ### C8. Filtro CRT 🔵
 Tele con cable AV, tele con euroconector, monitor de estudio y monitor de ordenador, con intensidad y cristal curvo o plano. Escrito desde cero
 a partir de cómo funciona un tubo: señal PAL de 922 muestras por línea, filtro de cada cable, brillo del cristal, haz y máscara. Son cinco
-pasadas, y los menús del port quedan sin filtrar.
+pasadas, y los menús del port quedan sin filtrar. La máscara mantiene un tamaño visible en un móvil, donde la pantalla agranda la imagen de la
+ventana (0.25), y hay ajustes para el tamaño de los puntos y las líneas.
 **Dónde:** `nr/nr_crt.h`, `nr_crt.cpp`, `nr_crt_body.inc` (el mismo texto para OpenGL y Vulkan). **Ajustes:** `TF_CRT*`. **Commit:** `9e6ec12`.
 **En la decomp:** haría falta el envoltorio de Direct3D 12 si presenta por ahí.
+
+### C9. Zoom en tercera persona 🟡
+**No es del original**: es un añadido opcional. El botón derecho del ratón pone la cámara sobre el hombro derecho del robot, más cerca y con menos campo
+de visión, con un clic para entrar y otro para salir o mientras se mantiene. El juego no se entera: el robot anda, salta, dispara y se transforma igual.
+
+- **Del juego:** `taThirdPersonCameraScriptThree::update` (`0x2D0B50`) calcula la cámara de nuevo cada vez: campo de visión en `+0x04`, su sitio en
+  `+0x10` y el punto al que mira en `+0x20`. Si se cambia justo después, la mezcla de cámaras y el choque con las paredes van más tarde y lo respetan.
+- La línea de la mira sale del pivote que da `0x2D1330`; movido lo mismo, la mira y los disparos coinciden.
+- El ratón gira más despacio en la misma medida en que el zoom agranda.
+
+**Dónde:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Ajustes:** `TF_RIGHT_AIM` 2 y 3, `TF_AIM_ZOOM`. **Edición:** 0.25.
+**En la decomp:** unas líneas al final de esa función.
 
 ## D. Rendimiento
 
@@ -280,8 +300,8 @@ funciones de [android/README.md](../android/README.md). **Probado en un solo mó
 
 - **I1. La app** 🔵: SDL3, sin Gradle, con `android/build_apk.py`. La ventana se rehace al salir o plegar el móvil. Parche `1009`. `4482c57`, `a699725`
 - **I2. Controles táctiles** 🔵 con los botones del mando de PS2; se quitan al conectar un mando. `TouchControls.java`, `TouchJoystick.java`. `737d6a8`
-- **I3. Teclado y ratón** 🔵 como en el PC. El movimiento va directo a SDL para no perder nada. En la 0.24 funciona también en el modo PS2 y en los
-  menús del juego; **sin confirmar todavía en un móvil de verdad**. `Desk.java`, parches `1020` y `1021`. `4fd24fa`
+- **I3. Teclado y ratón** 🔵 como en el PC. El movimiento va directo a SDL para no perder nada. Desde la 0.24 funciona también en el modo PS2 y en los
+  menús del juego, confirmado en el móvil. `Desk.java`, parches `1020` y `1021`. `4fd24fa`
 - **I4. Calor** 🔵: mira el margen térmico y baja el tamaño antes de que el móvil se frene. `src/phone.cpp`, `src/dynamic_scale.cpp`. `58156ee`
 - **I5. Vídeos dentro de un nivel**, dibujados por la ventana. `src/hd_movies.cpp`. `802dc46`
 - **I6. El registro** se puede compartir tras un fallo. `StartActivity.java`. `175ad70`

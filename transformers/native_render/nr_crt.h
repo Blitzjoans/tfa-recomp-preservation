@@ -1,4 +1,4 @@
-// nr_crt.h - the CRT filter (F1 > Graphics > CRT filter: TF_CRT, TF_CRT_STRENGTH, TF_CRT_CURVE): the game's picture as a TV of
+// nr_crt.h - the CRT filter (F1 > Graphics > CRT filter: TF_CRT, TF_CRT_STRENGTH, TF_CRT_SIZE, TF_CRT_LINES, TF_CRT_CURVE): the game's picture as a TV of
 // the console's day showed it. The game draws exactly as without it; the filter is the window's last step, in place of the
 // upscaler, and the menus of the port, the frame counter and the like are drawn over it, unfiltered.
 //
@@ -64,7 +64,7 @@ namespace nr::crt
     }
 
     // ---- the settings (live, any thread) ----
-    inline std::atomic<int> g_look{-1}, g_strength{-1}, g_curved{-1}, g_lines{448};
+    inline std::atomic<int> g_look{-1}, g_strength{-1}, g_curved{-1}, g_lines{448}, g_dots{-1}, g_thick{-1};
     inline int look()
     {
         int v = g_look.load(std::memory_order_relaxed);
@@ -104,6 +104,45 @@ namespace nr::crt
         return v != 0;
     }
     inline void setCurved(bool on) { g_curved.store(on ? 1 : 0, std::memory_order_relaxed); }
+    // How large the phosphors are, times the tube's own: 1 to 4. 0, automatic: the tube's own, but never so few pixels that they do not
+    // show - and twice as large on a phone, whose pixels are half as far apart as a monitor's and whose window's images the screen
+    // enlarges (nr_frame.h's windowShare), which washes a pattern of three of them out.
+    inline int dotsOf(const char *word) { return word && *word >= '1' && *word <= '4' ? *word - '0' : 0; }
+    inline int dots()
+    {
+        int v = g_dots.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            int expected = -1;
+            g_dots.compare_exchange_strong(expected, dotsOf(std::getenv("TF_CRT_SIZE")));
+            v = g_dots.load(std::memory_order_relaxed);
+        }
+        return v;
+    }
+    inline void setDots(const char *word) { g_dots.store(dotsOf(word), std::memory_order_relaxed); }
+    // The beam's lines: the console's 448, or drawn half as many and twice as thick, as a TV showed the consoles before it (the
+    // picture keeps its own 448).
+    inline bool thick()
+    {
+        int v = g_thick.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            const char *e = std::getenv("TF_CRT_LINES");
+            int expected = -1;
+            g_thick.compare_exchange_strong(expected, e && std::strcmp(e, "thick") == 0 ? 1 : 0);
+            v = g_thick.load(std::memory_order_relaxed);
+        }
+        return v != 0;
+    }
+    inline void setThick(bool on) { g_thick.store(on ? 1 : 0, std::memory_order_relaxed); }
+    // The pixels a set of three phosphors takes across. `phone`: a phone's screen; `share`: how much of it its images have.
+    inline float pitchOf(int outWidth, float sets, int dots, bool phone, float share)
+    {
+        const float own = static_cast<float>(outWidth) / sets;
+        if (dots > 0)
+            return std::max(2.0f, std::round(own * static_cast<float>(dots)));
+        return std::max(phone ? std::ceil(3.0f / std::max(share, 0.1f)) : 3.0f, std::round(own * (phone ? 2.0f : 1.0f)));
+    }
     // The lines the console's picture has (overrides.cpp: 512 in the European disc's 50 Hz mode).
     inline void setLines(int lines) { g_lines.store(std::clamp(lines, 224, 576), std::memory_order_relaxed); }
     inline int consoleLines() { return g_lines.load(std::memory_order_relaxed); }
@@ -195,8 +234,9 @@ namespace nr::crt
     // outHeight pixels. (The colour carrier starts every picture alike. The console's turned over from one to the next, and a
     // tube's glow and the eye mixed them; on a flat screen at 30 pictures a second that is a flicker.)
     // `bottomUp`: the passes' own pictures have their rows bottom up (OpenGL).
+    // `phone`, `share`: pitchOf.
     inline void constants(const float src[4], int texWidth, int texHeight, int outWidth, int outHeight, int lines, bool bottomUp,
-                          Constants out[kPasses])
+                          bool phone, float share, Constants out[kPasses])
     {
         const Style &s = kStyles[look()];
         const float power = static_cast<float>(strength()) / 100.0f;
@@ -206,8 +246,8 @@ namespace nr::crt
         kernel(s.lightMHz, s.crisp, s.composite, false, light);
         kernel(s.colourMHz, 0.0, s.composite, true, colour);
         const auto reads = [](float cell) { return static_cast<float>(std::clamp(static_cast<int>(std::ceil(cell * 0.5f - 0.05f)), 1, 4)); };
-        // (a mask as fine as the tube's, but in whole pixels of this screen: at least two a set)
-        const float pitch = std::max(2.0f, std::round(static_cast<float>(outWidth) / s.sets));
+        // (the mask in whole pixels of this screen)
+        const float pitch = pitchOf(outWidth, s.sets, dots(), phone, share);
         const float tall = s.mask == 2 ? std::max(2.0f, std::round(pitch * 0.866f)) : std::max(4.0f, 2.0f * std::round(pitch * 0.75f));
         const auto thin = [&](float beam) { return beam + (0.75f - std::min(beam, 0.75f)) * (1.0f - power); };
         for (int p = 0; p < kPasses; ++p)
@@ -234,6 +274,7 @@ namespace nr::crt
             c.k[7][2] = s.shade * power * curve;
             c.k[7][3] = 1.0f / 2.2f;
             c.k[8][2] = s.mistakes;
+            c.k[8][3] = thick() ? 1.0f : 0.0f;
         }
     }
 

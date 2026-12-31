@@ -80,7 +80,12 @@ namespace camera_mode
         constexpr uint32_t kScripts = 0x18u, kCurrent = 0x8Cu, kSlots = 28u;
         constexpr float kBlend = 0.3f;
 
-        PS2Runtime::RecompiledFunction g_switch = nullptr, g_update = nullptr, g_setState = nullptr;
+        // taThirdPersonCameraScriptThree's own update (script; the frame's time in f12): the camera's place (+0x10), the point it
+        // looks at (+0x20) and the field of view (+0x04, degrees), all worked out again at each call. The manager mixes the scripts
+        // afterwards, by their weights, and holds the camera off the walls.
+        constexpr uint32_t kThirdPersonUpdate = 0x002D0B50u, kScriptFov = 0x04u, kScriptEye = 0x10u, kScriptTarget = 0x20u;
+
+        PS2Runtime::RecompiledFunction g_switch = nullptr, g_update = nullptr, g_setState = nullptr, g_thirdPerson = nullptr;
         // The transformer's states (taTransformer::SetState 0x28D000: actor, state id; the states'
         // objects at actor +0x80 + 4 x id, each with its vptr at +0x18): the state the player is in.
         constexpr uint32_t kSetState = 0x0028D000u, kStates = 0x80u, kStateVptr = 0x18u;
@@ -246,6 +251,67 @@ namespace camera_mode
         // melee's veto (setAdsVeto) keeps the aim out until the button is let go.
         std::atomic<bool> g_rclickMelee{false}, g_adsPress{false}, g_adsVeto{false};
         std::atomic<float> g_adsAmount{0.0f}, g_adsZoom{1.0f}, g_adsRight{0.0f}, g_adsDown{0.0f};
+
+        // The zoom in third person (TF_RIGHT_AIM 2 and 3: over the shoulder, as a third-person shooter's): the right button brings
+        // the camera nearer and to the robot's right, looks along the aim itself - so the crosshair lies at the middle, near or
+        // far, its line taken from the same shoulder (static_aim's pivot) - and narrows the field. The game knows nothing of it:
+        // the robot walks, runs, jumps and shoots as ever. `wanted`: the button (frame()); `amount`: the ease, 0 to 1, by the
+        // game's own frames (update()).
+        std::atomic<bool> g_zoomWanted{false};
+        std::atomic<uint32_t> g_zoomActor{0u}; // (the player, from frame())
+        std::atomic<float> g_zoomPower{1.5f}, g_zoomEased{0.0f};
+        std::atomic<float> g_zoomShift[3]{}; // (the shoulder's move in the world this frame)
+        float g_zoomAmount = 0.0f;
+        constexpr float kZoomSeconds = 0.22f;
+        // Units of the world (a robot is about 7 tall): the shoulder's place beside and just under the camera's usual centre, and how far
+        // behind it the camera stands, as a share of its usual distance.
+        constexpr float kZoomRight = 2.5f, kZoomUp = -0.3f, kZoomBehind = 0.6f, kZoomLeast = 6.0f, kZoomMost = 11.0f;
+
+        void zoomStep(const uint8_t *rdram, uint32_t manager)
+        {
+            const bool third = vtableAt(rdram, manager, word(rdram, manager + kCurrent)) == kThirdPersonVtable;
+            const int rate = tf::port::levelRate();
+            const float step = 1.0f / (static_cast<float>(rate > 0 ? rate : 30) * kZoomSeconds);
+            const bool in = third && g_zoomWanted.load(std::memory_order_relaxed) && !g_cutscene.load(std::memory_order_relaxed);
+            g_zoomAmount = std::clamp(g_zoomAmount + (in ? step : -step), 0.0f, 1.0f);
+            g_zoomEased.store(g_zoomAmount * g_zoomAmount * (3.0f - 2.0f * g_zoomAmount), std::memory_order_relaxed);
+        }
+
+        void thirdPersonFn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t script = getRegU32(ctx, 4);
+            g_thirdPerson(rdram, ctx, runtime);
+            const auto rest = []() { for (auto &v : g_zoomShift) v.store(0.0f, std::memory_order_relaxed); };
+            const float a = g_zoomEased.load(std::memory_order_relaxed);
+            const uint32_t actor = g_zoomActor.load(std::memory_order_relaxed);
+            const uint32_t context = actor >= 0x00100000u && actor < PS2_RAM_SIZE - 0x100u ? word(rdram, actor + kActorContext) : 0u;
+            if (a <= 0.0f || context < 0x00100000u || context >= PS2_RAM_SIZE - 0x200u || word(rdram, context) != actor)
+                return rest();
+            const float pitch = readFloat(rdram, context + kControlPitch), yaw = readFloat(rdram, context + kControlYaw), fov = readFloat(rdram, script + kScriptFov);
+            float eye[3], target[3];
+            for (uint32_t i = 0; i < 3u; ++i)
+                eye[i] = readFloat(rdram, script + kScriptEye + 4u * i), target[i] = readFloat(rdram, script + kScriptTarget + 4u * i);
+            const float d[3] = {eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]};
+            const float away = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (!std::isfinite(pitch + yaw + fov + away))
+                return rest();
+            const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch); // (a positive pitch looks down)
+            const float ahead[3] = {cy * cp, sy * cp, -sp}, right[3] = {sy, -cy, 0.0f}, up[3] = {cy * sp, sy * sp, cp};
+            const float behind = std::clamp(away * kZoomBehind, kZoomLeast, kZoomMost);
+            for (uint32_t i = 0; i < 3u; ++i)
+            {
+                const float shift = right[i] * kZoomRight + up[i] * kZoomUp;
+                g_zoomShift[i].store(shift * a, std::memory_order_relaxed);
+                const float centre = target[i] + shift;
+                setFloat(rdram, script + kScriptEye + 4u * i, eye[i] + (centre - ahead[i] * behind - eye[i]) * a);
+                setFloat(rdram, script + kScriptTarget + 4u * i, target[i] + (centre - target[i]) * a);
+            }
+            setFloat(rdram, script + kScriptFov, fov * zoomFov());
+            static const bool log = std::getenv("TF_ZOOM_LOG") != nullptr;
+            if (static int told = 0; log && told++ % 10 == 0)
+                std::fprintf(stderr, "[zoom] %.2f: field %.1f -> %.1f, eye %.2f from the centre, now %.2f; yaw %.1f pitch %.1f\n", a, fov, fov * zoomFov(), away, away + (behind - away) * a,
+                             yaw * 57.29578f, pitch * 57.29578f);
+        }
 
         // (TODO 190) The free look: the first-person view on foot turned to the camera control's angles (the header).
         void freeLook(uint8_t *rdram, uint32_t manager)
@@ -590,6 +656,7 @@ namespace camera_mode
             }
             g_cutscene.store(tf::port::cutscenePlaying(rdram), std::memory_order_relaxed);
             healView(rdram, manager, runtime->eeScheduler().currentVSyncTick());
+            zoomStep(rdram, manager);
             const bool want = firstPersonNow();
             if (want != g_applied)
             {
@@ -801,6 +868,18 @@ namespace camera_mode
             runtime.registerFunction(kSetState, setStateFn);
         if ((g_setType = runtime.lookupFunction(kSetType)) != nullptr)
             runtime.registerFunction(kSetType, setTypeFn);
+        if ((g_thirdPerson = runtime.lookupFunction(kThirdPersonUpdate)) != nullptr)
+            runtime.registerFunction(kThirdPersonUpdate, thirdPersonFn);
+    }
+
+    float zoomFov() { return 1.0f + g_zoomEased.load(std::memory_order_relaxed) * (1.0f / g_zoomPower.load(std::memory_order_relaxed) - 1.0f); }
+    bool zoomShift(float shift[3])
+    {
+        if (g_zoomEased.load(std::memory_order_relaxed) <= 0.0f)
+            return false;
+        for (int i = 0; i < 3; ++i)
+            shift[i] = g_zoomShift[i].load(std::memory_order_relaxed);
+        return true;
     }
 
     bool firstPerson() { return g_firstPerson.load(); }
@@ -891,12 +970,53 @@ namespace camera_mode
 
         // (TODO 292 H) Right-click aim: 0 = Click (the game's recon mode, a click each for in, zoom, zoom, out), 1 = Hold (the
         // aiming view while the button is held, out when it is let go; the wheel steps the zoom while held, unless a
-        // binding has the wheel). TF_RIGHT_AIM / F1 Controls "Right-click aim".
+        // binding has the wheel); 2 and 3 = the zoom in third person, a click in and a click out, or while held (kZoom...).
+        // TF_RIGHT_AIM / F1 Controls "Right-click aim".
         std::atomic<int> g_rightAim{0};
+        bool g_zoomToggled = false;
         bool g_holdEntered = false; // (the hold took the player into the aiming view)
         int g_holdWait = 0;         // frames before the hold's next press (the press, then the button seen up)
         int g_zoomWant = -1;        // the zoom level the wheel asks for (-1: none)
         constexpr int kMaxZoom = 2; // (the levels 0, 1, 2: the state's +0x20 is 1, 0.57, 0.33)
+
+        // TF_HOLD_TEST=<frame>:<frames>,... and TF_WHEEL_TEST=<frame>:<notches>,... (tests: the right button held for that many
+        // level frames, wheel notches injected at a frame - TF_RECON_CLICKS' count). Once a frame.
+        bool testHeld(bool inLevel)
+        {
+            static long levelFrames = 0;
+            static std::vector<std::pair<long, long>> holds;
+            static std::vector<std::pair<long, int>> wheels;
+            static size_t nextWheel = 0;
+            static const bool parsed = [] {
+                for (const char *name : {"TF_HOLD_TEST", "TF_WHEEL_TEST"})
+                    if (const char *e = std::getenv(name))
+                        for (const char *p = e; *p;)
+                        {
+                            char *end = nullptr;
+                            const long a = std::strtol(p, &end, 10);
+                            if (end == p || *end != ':')
+                                break;
+                            const long b = std::strtol(end + 1, &end, 10);
+                            if (name[3] == 'H')
+                                holds.emplace_back(a, b);
+                            else
+                                wheels.emplace_back(a, static_cast<int>(b));
+                            p = *end == ',' ? end + 1 : end;
+                        }
+                return true;
+            }();
+            (void)parsed;
+            bool held = false;
+            if (inLevel)
+            {
+                ++levelFrames;
+                for (const auto &h : holds)
+                    held = held || (levelFrames >= h.first && levelFrames < h.first + h.second);
+                while (nextWheel < wheels.size() && levelFrames >= wheels[nextWheel].first)
+                    ps2_host_input::injectMouseWheel(wheels[nextWheel++].second);
+            }
+            return held;
+        }
 
         uint32_t playerActor(const uint8_t *rdram)
         {
@@ -998,8 +1118,7 @@ namespace camera_mode
         }
         // (TODO 292 H) Hold to aim: in while the right button is held (walking and running too, as the click), out when it is
         // let go; the wheel's notches step the zoom while held (up: closer, down: back), unless the layout binds that wheel
-        // way to a button - a binding always wins. TF_HOLD_TEST=<frame>:<frames>,... and TF_WHEEL_TEST=<frame>:<notches>,...
-        // (tests: the button held for that many level frames, wheel notches injected at a frame - TF_RECON_CLICKS' count).
+        // way to a button - a binding always wins.
         // (TODO 300 (4)) The Apex mod's aim down sights is the game's aiming view held this way too, whatever Right-click aim is
         // set to, while the mod owns the button in first person (setAdsOwner); adsHeld() tells the mod the button is held.
         const bool shoulder = g_adsOwner.load(std::memory_order_relaxed) && !g_firstPerson.load(std::memory_order_relaxed) &&
@@ -1007,41 +1126,32 @@ namespace camera_mode
         const bool apexAds = g_adsOwner.load(std::memory_order_relaxed) && (g_firstPerson.load(std::memory_order_relaxed) || shoulder);
         g_adsHeld.store(false, std::memory_order_relaxed);
         g_adsThird.store(false, std::memory_order_relaxed);
+        // The zoom in third person: on foot and not in recon mode, where the button is the game's as ever (and in the car, and with
+        // the first-person mode on, which has no shoulder to look over).
+        const int rightAim = g_rightAim.load(std::memory_order_relaxed);
+        if (rightAim >= 2 && !apexAds && actor && state != kLookState && !inVehicle() && !g_firstPerson.load(std::memory_order_relaxed) &&
+            !ps2_host_input::mouseButtonBound(1))
+        {
+            const bool held = ps2_host_input::mouseButtonHeld(1) || testHeld(inLevel);
+            // (paused, the button is the menu's: Back. The sound system's own state, as mod_menu.cpp reads it)
+            const uint32_t sound = word(rdram, 0x006CF2A8u);
+            const bool paused = sound != 0u && word(rdram, sound + 0x28u) == 2u;
+            if (!paused && clicks % 2 != 0)
+                g_zoomToggled = !g_zoomToggled;
+            const bool in = paused ? g_zoomWanted.load(std::memory_order_relaxed) : rightAim == 3 ? held : g_zoomToggled;
+            if (g_reconTrace && in != g_zoomWanted.load(std::memory_order_relaxed))
+                std::fprintf(stderr, "[recon] over the shoulder: %s\n", in ? "in" : "out");
+            g_zoomWanted.store(in, std::memory_order_relaxed);
+            g_zoomActor.store(actor, std::memory_order_relaxed);
+            (void)ps2_host_input::takeMouseButtonPresses(ps2_host_input::kMouseWheelUpButton); // (the wheel is not the game's)
+            (void)ps2_host_input::takeMouseButtonPresses(ps2_host_input::kMouseWheelDownButton);
+            return;
+        }
+        g_zoomToggled = false;
+        g_zoomWanted.store(false, std::memory_order_relaxed);
         if ((g_rightAim.load(std::memory_order_relaxed) == 1 || apexAds) && !ps2_host_input::mouseButtonBound(1))
         {
-            static long levelFrames = 0;
-            static std::vector<std::pair<long, long>> holds;
-            static std::vector<std::pair<long, int>> wheels;
-            static size_t nextWheel = 0;
-            static const bool parsed = [] {
-                for (const char *name : {"TF_HOLD_TEST", "TF_WHEEL_TEST"})
-                    if (const char *e = std::getenv(name))
-                        for (const char *p = e; *p;)
-                        {
-                            char *end = nullptr;
-                            const long a = std::strtol(p, &end, 10);
-                            if (end == p || *end != ':')
-                                break;
-                            const long b = std::strtol(end + 1, &end, 10);
-                            if (name[3] == 'H')
-                                holds.emplace_back(a, b);
-                            else
-                                wheels.emplace_back(a, static_cast<int>(b));
-                            p = *end == ',' ? end + 1 : end;
-                        }
-                return true;
-            }();
-            (void)parsed;
-            bool testHeld = false;
-            if (inLevel)
-            {
-                ++levelFrames;
-                for (const auto &h : holds)
-                    testHeld = testHeld || (levelFrames >= h.first && levelFrames < h.first + h.second);
-                while (nextWheel < wheels.size() && levelFrames >= wheels[nextWheel].first)
-                    ps2_host_input::injectMouseWheel(wheels[nextWheel++].second);
-            }
-            bool held = ps2_host_input::mouseButtonHeld(1) || testHeld;
+            bool held = ps2_host_input::mouseButtonHeld(1) || testHeld(inLevel);
             if (apexAds && g_rclickMelee.load(std::memory_order_relaxed))
             {
                 static bool wasDown = false;
@@ -1212,21 +1322,40 @@ namespace camera_mode
     void addSettings()
     {
         if (const char *env = std::getenv("TF_RIGHT_AIM"); env && *env)
-            g_rightAim.store(std::atoi(env) == 1 ? 1 : 0);
+            g_rightAim.store(std::clamp(std::atoi(env), 0, 3));
+        const auto powerOf = [](const std::string &value) { return std::clamp(static_cast<float>(std::atof(value.c_str())) / 100.0f, 1.0f, 3.0f); };
+        if (const char *env = std::getenv("TF_AIM_ZOOM"); env && *env)
+            g_zoomPower.store(powerOf(env));
         ps2_settings::Setting s;
         s.key = "TF_RIGHT_AIM";
         s.section = "Mouse";
         s.label = "Right-click aim";
-        s.help = "Click: the game's way, a click each for in, zoom, zoom, out. Hold: aim while the button is held; the mouse wheel "
-                 "steps the zoom while you hold it, unless you bound the wheel to a button in Keys (a binding always wins).";
-        s.choices = {{"0", "Click"}, {"1", "Hold"}};
+        s.help = "What the right mouse button does on foot. First person: the game's own aiming view, a click each for in, zoom, zoom, out - "
+                 "or only while you hold it, with the mouse wheel for the zoom. Third person: the camera comes nearer, over the shoulder, "
+                 "and you can walk, jump and shoot as always. The first person is still there on Circle (C on the keyboard).";
+        s.choices = {{"0", "First person, click"}, {"1", "First person, hold"}, {"2", "Third person, click"}, {"3", "Third person, hold"}};
         s.defaultValue = "0";
         s.apply = [](const std::string &value)
         {
-            g_rightAim.store(value == "1" ? 1 : 0);
+            g_rightAim.store(std::clamp(std::atoi(value.c_str()), 0, 3));
             return true;
         };
         ps2_settings::add(s);
+        ps2_settings::Setting z;
+        z.key = "TF_AIM_ZOOM";
+        z.section = "Mouse";
+        z.label = "Third-person zoom";
+        z.help = "How much the third-person aim enlarges what you point at. The mouse turns the view more slowly by as much.";
+        z.choices = {{"125", "1.25x"}, {"150", "1.5x"}, {"200", "2x"}, {"250", "2.5x"}};
+        z.defaultValue = "150";
+        z.apply = [powerOf](const std::string &value)
+        {
+            g_zoomPower.store(powerOf(value));
+            return true;
+        };
+        z.available = []() { return g_rightAim.load(std::memory_order_relaxed) >= 2; };
+        z.unavailableHelp = "Choose the third person in Right-click aim first.";
+        ps2_settings::add(z);
         // (TODO 300 a) the steady first-person eye
         if (const char *env = std::getenv("TF_FP_STEADY_EYE"); env && *env)
             g_steadyEye.store(*env != '0');

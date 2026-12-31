@@ -1182,10 +1182,34 @@ window's own work with the CRT filter from 6.7 ms to 2.7.
 `GameActivity.java` reads the display's mode, asks for the mode besides the rate, and asks again while the panel stays elsewhere.
 `[screen]` tells what was asked for and what is there.
 
-## Shots and explosions, softened
+## Effects that fade instead of being cut
 
-`TF_SOFT_SHOTS` (F1 > Graphics > Effects > Soft shots and explosions; off in the Low preset and in the PS2 mode), `spriteForward` in
-`nr_frame.cpp`. The game's own particles were softened already (`TF_SOFT_PARTICLES`: smoke columns, spray), but nothing of a fight
-is one of them: the smoke and the flash of a shot are effects' quads, the light of an explosion is a sprite of VU1's (0x22a0,
-ALPHA 0x48). Both cut a wall in a straight line, as on the console. Softened, such a sprite comes nearer by a quarter of its size
-and fades out over that distance before whatever is behind it. Quads lying on something - marks, rings, shadows - stay as they are.
+`TF_SOFT_PARTICLES` (F1 > Graphics > Effects > Soft particles). On the console every flat effect ends in a straight line where it goes into a
+wall, the ground or the water. The original port softened the game's particles only, by a fixed depth; edition 0.25 has one setting for all of
+them, and each fades over a length in keeping with its own size. On by default in the PS2 mode too: `0` there is as on the console.
+
+What the effects are made of, and how each knows its size (`softOf` in `nr_frame.cpp`; the vertex shader puts it in `boxz`):
+
+| Drawn as | What | Its size |
+|---|---|---|
+| The particle pipelines' own packets | Smoke, spray, sparks | Each triangle's, worked out as it is captured (`addImmediate`, kept in the normal) |
+| VU1's sprites, `0x2740` and `0x22A0` | Mist, light, splashes | The sprite's own corners |
+| Quads the game builds facing the camera | Smoke and flash of a shot | The mesh's |
+| Quads along a shot | Tracers, beams, trails | Their width |
+
+- The fade is a share of the **distance**, not a difference of depth: `(z / scene z - 1) / length`. With the depth's own numbers the same setting was
+  metres near the camera and nothing far from it.
+- The sprite also comes nearer by its fade, so that one standing on the ground does not lose half of itself.
+- The GIF holds a pipeline's last batch until another state comes, and it then came out under the list's packets, or under a register written
+  natively before them. Those batches were not known as particles and stayed cut: the waterfall's straight edges. `heldParticles` keeps whose they are.
+- Left alone, since they lie on something: marks, rings, shadows, the terrain's second layers, trees' pictures.
+
+`TF_SOFT_SHOW=1` paints what fades green and what is still cut magenta. `TF_SOFT_TRACE=1` writes each kind once, with its routine and blend.
+
+## The CRT filter's size
+
+The mask was as wide as the tube's own: 560 sets of three phosphors across the picture, 3 pixels a set at 1656. On a phone the window's images are
+two thirds of the screen's (above), so the screen's own enlarging averaged those three pixels into grey, and the filter could hardly be seen.
+`pitchOf` in `nr_crt.h` takes twice the tube's own on a phone, and never fewer pixels than three of the **screen's**. `TF_CRT_SIZE` (1 to 4) sets
+it by hand; `TF_CRT_LINES=thick` draws half as many beam lines.
+

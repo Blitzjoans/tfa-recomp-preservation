@@ -7,7 +7,7 @@ Everything this fork adds to or changes in
 version made from the decompilation. Each change has a code (A1, C2...) so that it can be talked about.
 
 - **Starting point:** the original's commit `93e53aa` (version 1.0.9, 23 December 2026).
-- **Up to:** this fork's edition 0.24, 31 December 2026.
+- **Up to:** this fork's edition 0.25, 31 December 2026.
 - **Tried with** the European disc (SLES-52388) on a Windows PC (Direct3D 12 and Vulkan), a Steam Deck and one Android phone. Nobody has
   tried it with the American disc.
 - **The native decomp:** on 31 December 2026 it has no public code or downloads. What is said here about how each change would fit comes from
@@ -150,11 +150,18 @@ The original fades the flat picture through the whole tree and then lowers its a
 trunk-only trees and those made late (32 a frame at most). The pixels write their depth, so the water behind does not cover them.
 **Where:** `src/overrides.cpp` (`treeDitherFrame`), `nr/nr_frame.cpp` (`ditherTree`). **Setting:** `TF_TREE_DITHER`. **Commits:** `41be2c1`, `802dc46`.
 
-### C4. Soft shots and explosions 🟢
-A fight's smoke, flash and light ended in a straight cut at a wall (on the PS2 too). Now they fade out. The original softened the game's
-particles already (`TF_SOFT_PARTICLES`); these are others: quads the game builds and one of VU1's sprites (routine `0x22A0`, `ALPHA 0x48`). What
-lies on a surface (marks, shadows, rings) is left alone.
-**Where:** `nr/nr_frame.cpp` (`spriteForward`). **Setting:** `TF_SOFT_SHOTS`. **Commit:** `0cf8941`.
+### C4. Every effect fades where it meets something 🟢
+Spray, mist, smoke, shots, flashes and explosions ended in a straight cut at a wall, the ground or the water (on the PS2 too). The original
+softened only the game's particles (`TF_SOFT_PARTICLES`), by a fixed depth, and the last batch of each group stayed cut. Now one setting
+covers all of them, and each fades over a length in keeping with its own size, as a share of the distance.
+
+- **About the game:** four kinds. The particle pipelines' packets, VU1's sprites (routines `0x2740` and `0x22A0`), quads facing the camera, and
+  quads along a shot. What lies on a surface (marks, shadows, rings, the terrain's second layers) is left alone.
+- **The trap:** the GIF holds a group's last primitives until another state comes, so they came out as if they were the display list's.
+
+**Where:** `nr/nr_frame.cpp` (`softOf`), `nr/nr_capture.cpp` (`heldParticles`), the shader in `nr/nr_d3d.cpp`. **Setting:** `TF_SOFT_PARTICLES`.
+**Commits:** `0cf8941`, edition 0.25. **Explained in** [RENDERER.md](RENDERER.md). **In the decomp:** the same, if it uses `nr_core`; the trap is gone
+if it draws its particles without the GIF.
 
 ### C5. A blur when transforming 🟡
 **Not in the original**: an optional addition. A mix of a fifth of a second as the robot becomes the vehicle, which in the game happens from one
@@ -173,9 +180,22 @@ not change.
 ### C8. CRT filter 🔵
 A TV by AV cable, a TV by SCART, a studio monitor and a computer monitor, with strength and curved or flat glass. Written from scratch from how a
 tube works: a PAL signal of 922 samples a line, each cable's filter, the glow in the glass, the beam and the mask. Five passes; the port's own menus
-are left unfiltered.
+are left unfiltered. The mask keeps a size the eye can see on a phone, where the window's images are enlarged (0.25), and has settings for the dots'
+size and the lines.
 **Where:** `nr/nr_crt.h`, `nr_crt.cpp`, `nr_crt_body.inc` (one text for OpenGL and Vulkan). **Settings:** `TF_CRT*`. **Commit:** `9e6ec12`.
 **In the decomp:** a Direct3D 12 wrapper would be needed if it presents that way.
+
+### C9. Zoom in third person 🟡
+**Not in the original**: an optional addition. The right mouse button brings the camera over the robot's right shoulder, nearer and with a narrower
+field, with a click in and a click out or while it is held. The game knows nothing of it: the robot walks, jumps, shoots and transforms as ever.
+
+- **About the game:** `taThirdPersonCameraScriptThree::update` (`0x2D0B50`) works the camera out again each time: field of view at `+0x04`, its place
+  at `+0x10`, the point it looks at at `+0x20`. Changed right after it, the manager's mix of cameras and the test against walls come later and hold.
+- The crosshair's line starts at the pivot `0x2D1330` gives; moved by the same amount, the crosshair and the shots agree.
+- The mouse turns more slowly by as much as the zoom enlarges.
+
+**Where:** `src/camera_mode.cpp` (`thirdPersonFn`), `src/static_aim.cpp`. **Settings:** `TF_RIGHT_AIM` 2 and 3, `TF_AIM_ZOOM`. **Edition:** 0.25.
+**In the decomp:** a few lines at the end of that function.
 
 ## D. Speed
 
@@ -282,8 +302,8 @@ If the decomp wants a phone port, nearly all of this holds: the Vulkan renderer 
 - **I1. The app** 🔵: SDL3, no Gradle, with `android/build_apk.py`. The window is made again when the app leaves the screen or the phone is folded.
   Patch `1009`. `4482c57`, `a699725`
 - **I2. Touch controls** 🔵 with the PS2 pad's buttons; they go away when a pad is connected. `TouchControls.java`, `TouchJoystick.java`. `737d6a8`
-- **I3. Keyboard and mouse** 🔵 as on the PC. The movement goes straight to SDL so that none is lost. In 0.24 it also works in the PS2 mode and in the
-  game's menus; **not confirmed on a real phone yet**. `Desk.java`, patches `1020` and `1021`. `4fd24fa`
+- **I3. Keyboard and mouse** 🔵 as on the PC. The movement goes straight to SDL so that none is lost. Since 0.24 it also works in the PS2 mode and in the
+  game's menus, confirmed on the phone. `Desk.java`, patches `1020` and `1021`. `4fd24fa`
 - **I4. Heat** 🔵: it looks at the thermal headroom and draws smaller before the phone slows down. `src/phone.cpp`, `src/dynamic_scale.cpp`. `58156ee`
 - **I5. Films inside a level**, drawn by the window. `src/hd_movies.cpp`. `802dc46`
 - **I6. The log** can be shared after a crash. `StartActivity.java`. `175ad70`

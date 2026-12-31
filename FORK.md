@@ -66,9 +66,10 @@ Each of these has its own row in F1.
   choices: *Original*, *Dithered* (light, always solid) and *Morph* (one shape turns into the other).
 - **Trees** go from picture to 3D model pixel by pixel.
 - **Motion blur:** the PS2's own, which the port's renderer did not draw, and an optional short one when you transform.
-- **CRT filter:** a TV by AV cable, a TV by SCART, a studio monitor or a computer monitor, with strength and curved glass.
-- **Soft particles** and **Soft shots and explosions:** smoke and flashes fade where they meet a wall instead of being cut in a
-  straight line. Each has its row in F1 > Graphics > Effects.
+- **CRT filter:** a TV by AV cable, a TV by SCART, a studio monitor or a computer monitor, with strength, curved glass, the size of the
+  dots (by itself larger on a phone, where they were too small to see) and thick lines.
+- **Soft particles:** spray, mist, smoke, shots, flashes and explosions fade where they meet a wall, the ground or the water instead
+  of being cut in a straight line. One row for all of them, in F1 > Graphics > Effects.
 - **FSR** explains itself: which one runs now, which ones your graphics card can use, and a button to turn it on. FSR 1 also works
   under Vulkan.
 
@@ -86,6 +87,8 @@ Each of these has its own row in F1.
 - Button pictures for Nintendo Switch and keyboard. Those of the Steam Deck and current Xbox pads are read from your own Steam, and
   are not in this repository.
 - The game's own crosshair no longer shakes with the mouse, and the small cross has an adjustable gap and dot.
+- **Third-person zoom** with the right mouse button (an option): the camera comes over the robot's shoulder, with a click in and a
+  click out or while the button is held, and you walk, jump and shoot as always. F1 > Controls > *Right-click aim*.
 - F1 works with a pad and with a finger, begins its Graphics page with the preset, marks what differs from it and puts it back.
 - Every menu the port added, *Quit Game* too, in English, French, Spanish, German and Italian.
 - *Invert Y axis* in every mode.
@@ -121,7 +124,8 @@ Written apart, since they may be useful there as well:
 ## What is different without touching anything
 
 Compared with the original's PC mode: trees change by pixels, scenery morphs, shots and explosions are soft (from *Medium* up),
-transforming has a light blur and the crosshair is steady. F1 turns each one off. The PS2 mode has none of them.
+transforming has a light blur and the crosshair is steady. F1 turns each one off. The PS2 mode has only the soft particles;
+*Soft particles: Off* leaves them cut, as on the console.
 
 ## Installing it
 

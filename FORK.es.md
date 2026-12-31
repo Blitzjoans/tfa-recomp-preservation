@@ -66,9 +66,10 @@ Cada cosa tiene su propia fila en F1.
   *Original*, *Con tramado* (ligero y siempre macizo) y *Morph* (una forma se convierte en la otra).
 - **Los árboles** pasan de imagen a modelo 3D píxel a píxel.
 - **Desenfoque de movimiento:** el de la PS2, que el motor del port no dibujaba, y uno breve y opcional al transformarte.
-- **Filtro CRT:** tele con cable AV, tele con euroconector, monitor de estudio o monitor de ordenador, con intensidad y cristal curvo.
-- **Partículas suaves** y **Disparos y explosiones suaves:** el humo y los destellos se difuminan donde tocan una pared en vez de cortarse en
-  línea recta. Cada una tiene su fila en F1 > Gráficos > Efectos.
+- **Filtro CRT:** tele con cable AV, tele con euroconector, monitor de estudio o monitor de ordenador, con intensidad, cristal curvo,
+  tamaño de los puntos (por sí solo más grande en un móvil, donde no llegaban a verse) y líneas gruesas.
+- **Partículas suaves:** el agua pulverizada, la niebla, el humo, los disparos, los destellos y las explosiones se difuminan donde tocan
+  una pared, el suelo o el agua en vez de cortarse en línea recta. Una sola fila para todo, en F1 > Gráficos > Efectos.
 - **El FSR** se explica solo: cuál funciona ahora, cuáles admite tu gráfica y un botón para activarlo. FSR 1 va también en Vulkan.
 
 ## Rendimiento
@@ -85,6 +86,9 @@ Cada cosa tiene su propia fila en F1.
 - Dibujos de los botones de Nintendo Switch y del teclado. Los de la Steam Deck y los mandos actuales de Xbox se leen de tu propio
   Steam y no están en este repositorio.
 - La mira del juego ya no tiembla con el ratón, y la cruz pequeña tiene separación y punto ajustables.
+- **Zoom en tercera persona** con el botón derecho del ratón (opcional): la cámara se pone sobre el hombro del robot, con un clic para
+  entrar y otro para salir o mientras lo mantienes, y puedes andar, saltar y disparar como siempre. F1 > Controles > *Apuntar con clic
+  derecho*.
 - F1 se maneja con el mando y con el dedo. Su página de gráficos empieza por el nivel, marca lo que has cambiado y lo devuelve.
 - Todos los menús que añadió el port, también *Quit Game*, en inglés, francés, español, alemán e italiano.
 - *Invertir eje Y* en todos los modos.
@@ -120,8 +124,8 @@ Van aparte porque allí pueden servir igual:
 ## Qué cambia sin tocar nada
 
 Comparado con el modo PC del original: los árboles cambian por píxeles, el escenario usa el morph, los disparos y explosiones son
-suaves (de *Medio* para arriba), al transformarte hay un desenfoque ligero y la mira va firme. F1 apaga cada cosa. El modo PS2 no
-lleva nada de esto.
+suaves (de *Medio* para arriba), al transformarte hay un desenfoque ligero y la mira va firme. F1 apaga cada cosa. El modo PS2 solo
+lleva las partículas suaves; con *Partículas suaves: No* se cortan, como en la consola.
 
 ## Cómo instalarlo
 

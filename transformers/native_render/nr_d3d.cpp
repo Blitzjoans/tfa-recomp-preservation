@@ -113,7 +113,8 @@ cbuffer Draw : register(b0)
                                    // w: (TODO 299) the scene's 3D for the temporal upscaler - jittered, its motion written
     float4 lightsB[3];             // (N9 stage 3) p[8..10] of 0x21f0 (the lights, the eye in the mesh's space) in the frame before's pose
     float4 clipRowsM[4];           // (TODO 101 a) clipRows halfway between the two poses, along the turn (nr_passes.cpp midPose)
-    float4 fogx;                   // (TODO 399) x: a 3D tree takes the depth fog in its own shader (t1 = the fog's palette); y: the fog's strength, used when w is set
+    float4 fogx;                   // (TODO 399) x: a 3D tree takes the depth fog in its own shader (t1 = the fog's palette); y: the fog's strength, used when w is set;
+                                   // z: soft particles (the pixel shader's end), y then: a sprite's share a pixel of its size, a ribbon's width
     float4 dither;                 // a forest tree changing between its flat picture and its 3D model (3: a level piece's next detail, over the share): x 0 not, 1 the picture (y its share),
                                    // 2 the 3D tree (its strength the vertex's alpha); z where the pattern lies (it moves under FSR 3 / 4); w how far back it is drawn (nr_lodmorph.h)
 };
@@ -344,6 +345,7 @@ VsOut vs(VsIn i)
         o.clipA = float4(k.w - k.x, k.w + k.x, k.w - k.y, k.w + k.y);
         o.clipB = float2(k.w - k.z, k.w + k.z);
     }
+    float softShare = 0.0;
     if (mode.w > 0.5)
     {
         // A sprite (0x22a0): its corner on the screen, the centre less q15 * size * Q or plus
@@ -352,7 +354,9 @@ VsOut vs(VsIn i)
         float2 lo = min(p[21].xy * i.size * q, p[18].zw), hi = min(p[22].xy * i.size * q, p[18].zw);
         float2 corner = clamp(gs, 1000.0, 3000.0) + lerp(-lo, hi, i.uv);
         float2 cn = float2((corner.x - screen.x) * screen.z - 1.0, 1.0 - (corner.y - screen.y) * screen.w);
-        o.pos = w > 0.0 ? float4(cn, min(s.z * q, 1.6e7) * 16.0 * misc.x, 1.0) : float4(0.0, 0.0, -1.0, 1.0);
+        if (fogx.z != 0.0)
+            softShare = min(min(lo.x + hi.x, lo.y + hi.y) * fogx.y, 0.4); // (soft: that share of its distance nearer the eye, by its smaller side)
+        o.pos = w > 0.0 ? float4(cn, min(s.z * q / (1.0 - softShare), 1.6e7) * 16.0 * misc.x, 1.0) : float4(0.0, 0.0, -1.0, 1.0);
     }
     // (TODO 100) A pass drawn again over what an earlier pass laid down - depth-tested GEQUAL, writing no depth: the
     // lightmaps, the characters' shadow receivers - nearer by a share pose.z of its depth. On the GS both passes come
@@ -455,6 +459,14 @@ VsOut vs(VsIn i)
         o.box = float4(b.x > 1.0 ? 1.0 : -1e6, b.x < 0.0 ? 1.0 : -1e6, b.y > 1.0 ? 1.0 : -1e6, b.y < 0.0 ? 1.0 : -1e6);
         o.boxz = b.z < -1.0 ? 1.0 : -1e6;
     }
+    // (Soft particles: how long the fade is, over the distance, for the pixel shader; under 0, so no box. A particle's its size, a
+    // sprite's what it was brought nearer, a ribbon's its width.)
+    if (fogx.z != 0.0 && mode.w > 0.5)
+        o.boxz = -max(softShare / (1.0 - softShare), 1e-6);
+    else if (fogx.z != 0.0 && texScale.z > 0.5)
+        o.boxz = -i.normal.x;
+    else if (fogx.z != 0.0 && fogx.x < 0.5 && fogx.y > 0.0)
+        o.boxz = -min(fogx.y / max(w, 1e-6), 1.0);
     if (cm == 9)
     {
         float4 guard = p[1] * s + p[2] * s.w;
@@ -988,13 +1000,22 @@ float4 psColour(VsOut i)
             discard;
     }
 #endif
-    // (TODO 351 b) Soft particles: fogx.z is the fade range in Z24 units (negative: an additive blend, its colour fades too). The
+    // (TODO 351 b) Soft particles: fogx.z is the fade range, in Z24 units or a particle's sizes (negative: an additive blend, its colour fades too). The
     // particle is in front of the surface behind it by (its depth - the scene's) - 0 where it meets it, so its alpha grows from 0 there.
     float softFade = 1.0;
     if (fogx.z != 0.0)
     {
         const float sceneD = depthTex.Load(int3(i.pos.xy, 0));
-        softFade = saturate((i.pos.z - sceneD) * 268435456.0 / abs(fogx.z));
+        if (i.boxz > -1000.0)
+        {
+            // (The depth goes as one over the distance, so this is how far behind the surface is, over the particle's own distance -
+            // and its size over the same is in boxz. fogx.z: how many of its sizes the fade takes. A fixed stretch of Z24 was a
+            // few hands' breadths near the eye: a large wisp of the waterfall's still ended in a line.)
+            softFade = saturate((i.pos.z / max(sceneD, 1e-9) - 1.0) / max(abs(fogx.z) * -i.boxz, 1e-6));
+            softFade = softFade * softFade * (3.0 - 2.0 * softFade);
+        }
+        else
+            softFade = saturate((i.pos.z - sceneD) * 268435456.0 / abs(fogx.z));
         c.a *= softFade;
     }
     float3 rgb = saturate(c.rgb);
