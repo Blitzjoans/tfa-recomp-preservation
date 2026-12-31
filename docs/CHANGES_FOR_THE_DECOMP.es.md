@@ -298,16 +298,23 @@ al conectarla, sin reiniciar. Se puede dejar el escalado a SteamOS. La Steam Mac
 
 ### G4. Powerlinx mejorado 🟡
 **No es del original**: es una opción, apagada de serie. Gasta un 15 % menos, devuelve toda la salud gastada hasta la que había al enlazar, y los ataques
-del jugador hacen más daño mientras dura (+20 %, ajustable).
+del jugador hacen más daño mientras dura (+20 %, ajustable). Si te transformas con él puesto, el coche embiste: 1,5 s de turbo y el triple de daño al
+chocar.
 
 - **Del juego:** la actualización por imagen es `0x34FFE0` (ficha del jugador en `0x716FB0`: enlace en `+0x2`, salud en `+0x4`, gasto por devolver en
   `+0xA8`). Los números están en la ficha de cada Autobot de los datos MetaGame: `SidekickDrainRate` 10 (`+0x220`), `SidekickDrainRateHurt` 3,3
   (`+0x224`), `SidekickEnergyRetentionLevel` 0,5 (`+0x22C`) y `SidekickEnergyRecoverRatePerSecond` 3 (`+0x230`).
 - Mientras dura, el mundo va al 45 % y el jugador no; el gasto se cuenta con ese tiempo, así que son 4,5 por segundo de los de verdad. No hay ningún
-  multiplicador de daño: la única ventaja es el tiempo lento.
+  multiplicador de daño: la única ventaja es el tiempo lento. Tres Mini-Cons de un equipo quitan del 10 al 50 % del gasto (ficha del equipo,
+  `0x717430 + 16 * equipo`, `+0x8`).
+- **El turbo es del juego, y no hay forma de usarlo:** la actualización de `taTransformerStateCar` (`0x46F0D0`) pide un empujón (`+0x21` de los mandos
+  del coche) mientras acelera un Autobot enlazado, pero la función del botón de enlazar (`0x28D0F0`) suelta el enlace al transformarse. La embestida le
+  enseña el enlace a esa actualización durante 1,5 s desde el primer acelerón; el enlace de verdad se suelta como en el original.
+- **Atropellar** es un golpe de clase 64 (`+0x44` de sus datos), de 50 como mucho; el Decepticon ligero tiene 50 de vida (`+0x28` de la criatura).
 - El daño se sube en `taCreatureBase::TakeDamage` (`0x2A6300`; la nave de desembarco tiene el suyo, `0x3E29A0`) solo durante la llamada.
 
-**Dónde:** `src/powerlinx.cpp`. **Ajustes:** `TF_POWERLINX`, `TF_POWERLINX_DAMAGE`. **Edición:** 0.27. **En la decomp:** tres números y una condición.
+**Dónde:** `src/powerlinx.cpp`. **Ajustes:** `TF_POWERLINX`, `TF_POWERLINX_DAMAGE`. **Edición:** 0.27, la embestida 0.28. **En la decomp:** tres números, una
+condición y un temporizador.
 
 ## H. Sonido y vídeo
 

@@ -2171,7 +2171,7 @@ namespace mod_menu
                 "own films for it. The game's speed is the same. The game's own 50 / 60 Hz screen changes this too."},
             {"TF_MENU_EXTRAS", "Main menu extras", "PS2 mode only. On: the main menu has the extra rows too, Making of and Manual (when they are installed) and Quit "
                 "Game. Off: only the four rows of the PS2 game. At once."},
-            {"TF_POWERLINX", "Powerlinx", "Original: it uses up your health as on the console, and only half of that comes back. Improved: it uses 15% less, all of it comes back up to the health you had when you linked, and you hit harder while it lasts. What enemies take does not come back."},
+            {"TF_POWERLINX", "Powerlinx", "Original: it uses up your health as on the console, and only half of that comes back. Improved: it uses 15% less, all of it comes back up to the health you had when you linked, and you hit harder while it lasts. Transform while linked and the car charges: 1.5 seconds of turbo and three times the ramming damage."},
             {"TF_POWERLINX_DAMAGE", "Powerlinx damage", "How much more damage your hits do while you are linked, with the improved Powerlinx. The original adds none: it only slows down everything around you."},
             {"TF_OBJECTIVE_GUIDE", "Objective guide", "An arrow at the bottom of the screen to the level's next story place, with its name and distance."},
             {"PS2X_THREAD_PLACEMENT", "CPU thread placement", "Auto: the busiest threads each get a core, the ones that share work on cores that share a cache. Can steady the frame rate on 6+ core CPUs, Ryzen especially. Off: Windows decides. Takes a restart."},

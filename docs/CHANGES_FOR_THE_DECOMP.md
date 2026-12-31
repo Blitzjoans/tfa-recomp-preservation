@@ -299,16 +299,22 @@ without a restart. The upscaling can be left to SteamOS. The Steam Machine has a
 
 ### G4. Improved Powerlinx 🟡
 **Not in the original**: an option, off by default. It uses 15% less, gives back all the health it used up to what there was when linking, and the
-player's hits do more damage while it lasts (+20%, adjustable).
+player's hits do more damage while it lasts (+20%, adjustable). Transforming with the link on makes the car charge: 1.5 s of turbo and three times the
+ramming damage.
 
 - **About the game:** its per-frame update is `0x34FFE0` (the player's record at `0x716FB0`: the link at `+0x2`, the health at `+0x4`, what is owed back
   at `+0xA8`). The numbers are in each Autobot's record in the MetaGame data: `SidekickDrainRate` 10 (`+0x220`), `SidekickDrainRateHurt` 3.3
   (`+0x224`), `SidekickEnergyRetentionLevel` 0.5 (`+0x22C`) and `SidekickEnergyRecoverRatePerSecond` 3 (`+0x230`).
 - While it lasts the world runs at 45% and the player does not; the cost is counted in that time, so it is 4.5 in a real second. There is no damage
-  multiplier: slow time is its only advantage.
+  multiplier: slow time is its only advantage. Three Mini-Cons of one team take 10 to 50% off the cost (the team's record, `0x717430 + 16 * team`, `+0x8`).
+- **The turbo is the game's, and out of reach:** `taTransformerStateCar`'s update (`0x46F0D0`) asks for a boost (the controls' `+0x21`) while a linked
+  Autobot accelerates, but the function of the link button (`0x28D0F0`) breaks the link on the way into the car. The charge shows that update the link
+  for 1.5 s from the first acceleration; the link itself breaks as in the original.
+- **Ramming** is a hit of kind 64 (`+0x44` of its details), 50 at the most; the light Decepticon has 50 health (the creature's `+0x28`).
 - The damage is raised in `taCreatureBase::TakeDamage` (`0x2A6300`; the drop ship has its own, `0x3E29A0`) for the length of the call.
 
-**Where:** `src/powerlinx.cpp`. **Settings:** `TF_POWERLINX`, `TF_POWERLINX_DAMAGE`. **Edition:** 0.27. **In the decomp:** three numbers and a condition.
+**Where:** `src/powerlinx.cpp`. **Settings:** `TF_POWERLINX`, `TF_POWERLINX_DAMAGE`. **Edition:** 0.27, the charge 0.28. **In the decomp:** three numbers, a condition
+and a timer.
 
 ## H. Sound and films
 

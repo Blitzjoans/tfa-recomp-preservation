@@ -1,6 +1,6 @@
 #pragma once
-// The Powerlinx as a player option (powerlinx.cpp): it costs less health, gives back all it cost, and the Autobot hits
-// harder while it lasts. F1 > Gameplay, TF_POWERLINX (off: the game's own) and TF_POWERLINX_DAMAGE.
+// The Powerlinx as a player option (powerlinx.cpp): it costs less health, gives back all it cost, the Autobot hits
+// harder while it lasts, and transforming with it on makes the car charge. F1 > Gameplay, TF_POWERLINX (off: the game's own) and TF_POWERLINX_DAMAGE.
 
 class PS2Runtime;
 

@@ -278,6 +278,10 @@ Volume, from Off to full.
   4.5 health a second (1.5 below 30% of the health), and once off, half of that comes back, at 1.5 a second.
 - **Powerlinx, Improved:** it uses 15% less (3.8 and 1.3 a second), and all of it comes back, at 3 a second, up to the health you had when
   you linked. Link again before it is all back, and the health you have then is the new top. What enemies take does not come back.
+  Transform into the car while linked and the link breaks as ever, but the car charges: from when you first accelerate (within two seconds),
+  1.5 seconds of turbo and three times the damage to what you run into.
+- **Mini-Con teams and the Powerlinx:** three Mini-Cons of one team make it use less health (10% green, 20% blue, 30% red, 40% purple, 50%
+  gold), in both. They make it last longer; they do not add damage.
 - **Powerlinx damage** (with Improved): how much more damage your shots and blows do while it lasts, +20% unless you change it. The
   original adds none.
 

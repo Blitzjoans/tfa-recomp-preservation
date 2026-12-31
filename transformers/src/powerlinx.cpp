@@ -9,7 +9,11 @@
 //   - what it cost is added up (the record's +0xA8), and once unlinked it is worked off at
 //     SidekickEnergyRecoverRatePerSecond (+0x230, 3) a second, SidekickEnergyRetentionLevel of it (+0x22C, 0.5) given back
 //     as health: half of what the link cost comes back, at 1.5 a second. What enemies took meanwhile never does;
-//   - there is no change of the damage dealt or taken anywhere: the slow time is all the link gives.
+//   - three Mini-Cons of one team make the link cost less (the team's record, 0x717430 + 16 * team, +8: 10% green, 20 blue,
+//     30 red, 40 purple, 50 gold); two of them raise the most health there is and four the Mini-Cons' recharge;
+//   - there is no change of the damage dealt or taken anywhere: the slow time is all the link gives. Its car has a boost for a
+//     linked Autobot (the car state's update asks for it, 0x46F0D0; 50000 N forward, none from 200 km/h), which nobody ever
+//     sees: what reads the link button (0x28D0F0) breaks the link on the way into the car.
 //
 // With the option on: the two drains at 0.85 of theirs, all of the cost given back (the same time to work it off, so 3
 // health a second), never past the health there was when the link began; and a link begun while it is still coming back
@@ -18,9 +22,13 @@
 // switched off). And the hits of the player's Autobot take TF_POWERLINX_DAMAGE per cent more from a Decepticon while the
 // link lasts: the amount is raised where the creature loses its health, after the game has decided how he reacts to the
 // hit (a stagger, a knock-down) by the hit's own amount. A shield's strength is not health: it takes the hit's own.
-// TF_POWERLINX_TRACE=1: the link's beginning and end, and every hit raised (or, off, seen).
+// Transforming into the car with the link on breaks it as ever, and leaves a charge: the car's own boost for a second and a
+// half from when the player first accelerates (within two seconds), and three times the damage the game's car does to what it
+// runs into (17 at a touch, 50 at the most; the light Decepticon has 50 health).
+// TF_POWERLINX_TRACE=1: the link's beginning and end, the charge's, the car's speed, and every hit raised (or, off, seen).
 //
-// Decomp equivalent: taPlayerData's Update (0x34FFE0) and taCreatureBase::TakeDamage (0x2A6300).
+// Decomp equivalent: taPlayerData's Update (0x34FFE0), taCreatureBase::TakeDamage (0x2A6300), the Transformer's link button
+// (0x28D0F0) and taTransformerStateCar's Update (0x46F0D0).
 
 #include "powerlinx.h"
 
@@ -51,14 +59,24 @@ namespace powerlinx
         constexpr uint32_t kDrain = 0x220u, kDrainHurt = 0x224u, kGivenBack = 0x22Cu;                          // (an Autobot's)
         constexpr uint32_t kAmount = 0x54u, kWeapon = 0x34u, kAuthor = 0x30u;                                   // (a hit's details)
         constexpr float kLessDrain = 0.85f;
+        constexpr uint32_t kLinkButton = 0x0028D0F0u;        // (the player's Transformer: his link button, and what breaks the link)
+        constexpr uint32_t kCarUpdate = TF_GA(0x0046F0D0u);  // taTransformerStateCar's update(state, context, f12 seconds)
+        constexpr uint32_t kState = 0xF8u, kStateCar = 8u, kStateToCar = 13u;
+        constexpr uint32_t kHitKind = 0x44u, kRunOver = 64u; // (a hit's kind: a car's)
+        constexpr uint32_t kCreatureHealth = 0x28u;          // (a creature's)
+        constexpr float kChargeSeconds = 1.5f, kChargeWait = 2.0f, kChargeDamage = 3.0f;
 
         std::atomic<bool> g_on{false};
         std::atomic<float> g_moreDamage{0.20f};
-        PS2Runtime::RecompiledFunction g_update = nullptr, g_takeDamage = nullptr, g_shipTakeDamage = nullptr;
+        PS2Runtime::RecompiledFunction g_update = nullptr, g_takeDamage = nullptr, g_shipTakeDamage = nullptr, g_linkButton = nullptr, g_carUpdate = nullptr;
 
         bool g_wasLinked = false;
         float g_from = -1.0f; // the health the link began at (-1: not seen)
         float g_owedSeen = 0.0f;
+
+        float g_chargeReady = 0.0f; // the change into the car broke a link: seconds left to begin the charge in
+        float g_charge = 0.0f;      // seconds left of the charge
+        bool charging() { return g_chargeReady > 0.0f || g_charge > 0.0f; }
 
         bool traceOn()
         {
@@ -150,7 +168,8 @@ namespace powerlinx
         {
             const uint32_t creature = getRegU32(ctx, 4), details = getRegU32(ctx, 5);
             const bool on = g_on.load(std::memory_order_relaxed);
-            if (ctx->pc != entry || (!on && !traceOn()) || read<uint8_t>(rdram, kPlayerRecord + kLinked) == 0u)
+            const bool linked = read<uint8_t>(rdram, kPlayerRecord + kLinked) != 0u;
+            if (ctx->pc != entry || (!traceOn() && !(on && (linked || charging()))))
                 return original(rdram, ctx, runtime);
             const uint32_t player = playerCreature(rdram);
             const uint32_t weapon = read<uint32_t>(rdram, details + kWeapon);
@@ -161,10 +180,11 @@ namespace powerlinx
             // (the author is the creature itself, or a body whose creature is at +0x18)
             const bool his = player && author && creature != player && (author == player || read<uint32_t>(rdram, author + 0x18u) == player);
             const float amount = read<float>(rdram, details + kAmount);
-            const float raised = on ? amount * (1.0f + g_moreDamage.load(std::memory_order_relaxed)) : amount;
+            const bool charge = on && charging() && read<uint32_t>(rdram, details + kHitKind) == kRunOver;
+            const float raised = charge ? amount * kChargeDamage : on && linked ? amount * (1.0f + g_moreDamage.load(std::memory_order_relaxed)) : amount;
             if (traceOn())
-                std::fprintf(stderr, "[powerlinx] hit: creature %08x (class %08x) by %08x%s, %.2f -> %.2f\n", creature, read<uint32_t>(rdram, creature),
-                             author, his ? " (the player)" : "", amount, his ? raised : amount);
+                std::fprintf(stderr, "[powerlinx] hit: creature %08x (class %08x, health %.2f) by %08x%s, %.2f -> %.2f (kind %u)\n", creature, read<uint32_t>(rdram, creature),
+                             read<float>(rdram, creature + kCreatureHealth), author, his ? " (the player)" : "", amount, his ? raised : amount, read<uint32_t>(rdram, details + kHitKind));
             if (!his || !amountAt || !(amount > 0.0f) || !std::isfinite(raised) || raised == amount)
                 return original(rdram, ctx, runtime);
             std::memcpy(amountAt, &raised, sizeof(raised));
@@ -173,6 +193,60 @@ namespace powerlinx
         }
         void takeDamage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) { hit(rdram, ctx, runtime, kTakeDamage, g_takeDamage); }
         void shipTakeDamage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) { hit(rdram, ctx, runtime, kShipTakeDamage, g_shipTakeDamage); }
+
+        // The link button's own function, each frame. It breaks the link in the car and on the way into it - which leaves the
+        // boost the game's car has for a linked Autobot out of reach. The link breaks here too; what was left of it is the charge.
+        void linkButton(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t state = read<uint32_t>(rdram, getRegU32(ctx, 4) + kState);
+            const bool car = state == kStateCar || state == kStateToCar, linked = read<uint8_t>(rdram, kPlayerRecord + kLinked) != 0u;
+            g_linkButton(rdram, ctx, runtime);
+            if (!car || !g_on.load(std::memory_order_relaxed))
+                g_chargeReady = g_charge = 0.0f;
+            else if (linked && read<uint8_t>(rdram, kPlayerRecord + kLinked) == 0u)
+                g_chargeReady = kChargeWait;
+        }
+
+        // The car's update: it asks for the boost (the controls' +0x21) while the player accelerates with the link on. For the
+        // charge it finds the link on: from the first time he accelerates, a second and a half.
+        void carUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            uint8_t *link = getMemPtr(rdram, kPlayerRecord + kLinked);
+            if (ctx->pc != kCarUpdate || !link || (!charging() && !traceOn()))
+                return g_carUpdate(rdram, ctx, runtime);
+            const uint32_t context = getRegU32(ctx, 5);
+            const float seconds = ctx->f[12];
+            const bool charge = charging();
+            const uint8_t linked = *link;
+            if (charge)
+                *link = 1u;
+            g_carUpdate(rdram, ctx, runtime);
+            if (charge)
+                *link = linked;
+            const uint32_t car = read<uint32_t>(rdram, read<uint32_t>(rdram, context + 4u) + 0xD0u);
+            const uint32_t controls = car ? read<uint32_t>(rdram, car + 0x40u) : 0u;
+            const bool boost = controls && read<uint8_t>(rdram, controls + 0x21u) != 0u;
+            const float speed = read<float>(rdram, context + 0x44u);
+            if (g_charge > 0.0f)
+            {
+                g_charge -= seconds;
+                if (g_charge <= 0.0f && traceOn())
+                    std::fprintf(stderr, "[powerlinx] the charge ends at %.2f m/s\n", speed);
+            }
+            else if (g_chargeReady > 0.0f)
+            {
+                g_chargeReady -= seconds;
+                if (boost)
+                {
+                    g_chargeReady = 0.0f;
+                    g_charge = kChargeSeconds;
+                    if (traceOn())
+                        std::fprintf(stderr, "[powerlinx] the charge begins at %.2f m/s\n", speed);
+                }
+            }
+            if (static uint32_t frame = 0u; traceOn() && frame++ % 15u == 0u)
+                std::fprintf(stderr, "[powerlinx] car: %.2f m/s, boost %u, charge %.2f, health %.2f\n", speed, boost ? 1u : 0u, g_charge, read<float>(rdram, kPlayerRecord + kHealth));
+        }
 
         float moreOf(const std::string &value) { return std::clamp(static_cast<float>(std::atof(value.c_str())) / 100.0f, 0.0f, 1.0f); }
     }
@@ -185,6 +259,10 @@ namespace powerlinx
             runtime.registerFunction(kTakeDamage, takeDamage);
         if ((g_shipTakeDamage = runtime.lookupFunction(kShipTakeDamage)) != nullptr)
             runtime.registerFunction(kShipTakeDamage, shipTakeDamage);
+        if ((g_linkButton = runtime.lookupFunction(kLinkButton)) != nullptr)
+            runtime.registerFunction(kLinkButton, linkButton);
+        if ((g_carUpdate = runtime.lookupFunction(kCarUpdate)) != nullptr)
+            runtime.registerFunction(kCarUpdate, carUpdate);
     }
 
     void addSettings()
@@ -198,8 +276,8 @@ namespace powerlinx
         s.section = "Gameplay";
         s.label = "Powerlinx";
         s.help = "Original: it uses up your health as on the console, and only half of that comes back. Improved: it uses 15% less, "
-                 "all of it comes back up to the health you had when you linked, and you hit harder while it lasts. What enemies "
-                 "take does not come back.";
+                 "all of it comes back up to the health you had when you linked, and you hit harder while it lasts. Transform "
+                 "while linked and the car charges: 1.5 seconds of turbo and three times the ramming damage.";
         s.choices = {{"0", "Original"}, {"1", "Improved"}};
         s.defaultValue = "0";
         s.apply = [](const std::string &value)
