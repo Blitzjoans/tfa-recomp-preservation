@@ -7,7 +7,7 @@ Everything this fork adds to or changes in
 version made from the decompilation. Each change has a code (A1, C2...) so that it can be talked about.
 
 - **Starting point:** the original's commit `93e53aa` (version 1.0.9, 23 December 2026).
-- **Up to:** this fork's edition 0.25, 31 December 2026.
+- **Up to:** this fork's edition 0.26, 31 December 2026.
 - **Tried with** the European disc (SLES-52388) on a Windows PC (Direct3D 12 and Vulkan), a Steam Deck and one Android phone. Nobody has
   tried it with the American disc.
 - **The native decomp:** on 31 December 2026 it has no public code or downloads. What is said here about how each change would fit comes from

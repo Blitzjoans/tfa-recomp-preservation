@@ -7,7 +7,7 @@ Inventario de todo lo que este fork añade o cambia sobre
 versión hecha desde la decompilación. Cada cambio tiene un código (A1, C2...) para poder hablar de él.
 
 - **Punto de partida:** el commit `93e53aa` del original (versión 1.0.9, 23 de diciembre de 2026).
-- **Hasta aquí:** la edición 0.25 del fork, 31 de diciembre de 2026.
+- **Hasta aquí:** la edición 0.26 del fork, 31 de diciembre de 2026.
 - **Probado con** el disco europeo (SLES-52388) en un PC con Windows (Direct3D 12 y Vulkan), una Steam Deck y un móvil Android. Con el
   disco americano nadie lo ha probado.
 - **La decomp nativa:** a 31 de diciembre de 2026 no tiene código ni descargas públicas. Lo que se dice aquí de cómo encajaría cada cambio
