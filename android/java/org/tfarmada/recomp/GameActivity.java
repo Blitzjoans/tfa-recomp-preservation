@@ -21,6 +21,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 
@@ -177,6 +178,12 @@ public class GameActivity extends SDLActivity {
         return sPhone;
     }
 
+    /** The keyboard and the mouse connected and how they reach the game, for its log ("" with none). */
+    public static String deskText() {
+        final SurfaceView picture = mSurface;
+        return picture == null ? "" : Desk.text(picture);
+    }
+
     /** What the screen said at the last screenRate, for the game's log. */
     public static String screenText() {
         return sScreen;
@@ -204,6 +211,7 @@ public class GameActivity extends SDLActivity {
         if (!Desk.is(e) || !mouse()) {
             return false;
         }
+        Desk.hold(mSurface); // (its pointer on the screen though the game took it: asked for again)
         final int[] at = new int[2];
         mSurface.getLocationInWindow(at);
         Desk.pointer(e, at[0], at[1]);
@@ -218,6 +226,32 @@ public class GameActivity extends SDLActivity {
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
         return pointer(e) || super.dispatchGenericMotionEvent(e);
+    }
+
+    /** A captured mouse's event that found no view to take it (none had the focus): the game's all the same. */
+    @Override
+    public boolean dispatchTrackballEvent(MotionEvent e) {
+        return e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE) && mouse() && Desk.captured(e) || super.dispatchTrackballEvent(e);
+    }
+
+    @Override
+    public void onPointerCaptureChanged(boolean has) {
+        super.onPointerCaptureChanged(has);
+        if (mSurface != null) {
+            Desk.hold(mSurface);
+        }
+        if (!has) {
+            Desk.letGo(); // (a button held down would never be let go)
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has); // (SDL asks for the mouse again, for a moment too soon on some phones)
+        if (has && mSurface != null) {
+            mSurface.requestFocus();
+            mSurface.postDelayed(() -> Desk.hold(mSurface), 600);
+        }
     }
 
     /** The phone's back button or gesture opens and closes the port's menu (a gamepad's keys go to SDL). */

@@ -122,7 +122,7 @@ original buttons.)
 ### Keyboard and mouse
 
 Click into the game window to give the mouse to the game. **Esc** gives it back. A phone with a keyboard and a mouse connected
-plays the same way: its touch controls go away, and a finger on the screen brings them back.
+plays the same way, with no click needed: its touch controls go away, and a finger on the screen brings them back.
 
 | Action | Keys |
 |---|---|

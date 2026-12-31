@@ -33,6 +33,7 @@
 #include "screen_rate.h"
 #include "setup_screen.h"
 #include "play_mode.h"
+#include "phone.h"
 #include "playrec.h"
 #include "start_screens.h"
 #include "save_io.h"
@@ -435,6 +436,7 @@ int main(int argc, char *argv[])
     // The settings panel's choices (settings.ini, F5 while playing) into the environment before
     // anything reads it: a variable already set wins (ps2_settings.h).
     play_mode::select(); // (the mode's own file: settings.ini, or settings_ps2.ini)
+    ps2_host_input::setPhone(phone::on());
     ps2_settings::loadFile();
     deck::prepare(); // (the Steam Deck and Steam Machine modes' window and prompts, over what a file says of them)
     startStep("settings read");
@@ -490,8 +492,12 @@ int main(int argc, char *argv[])
     // A scripted test run's start screens said in the environment, so a play recording keeps them (start_screens.h).
     start_screens::noteScriptedRun();
     // (TODO 298) The HD set's index on a thread of its own, while the window opens (nr_install.h).
-    startStep("the HD textures' index read in the background");
-    nr::prepareHires();
+    // (a program without the game in it: once the game's folder is known, below - its buttons and sharp letters are there)
+    if (!game_module::needed())
+    {
+        startStep("the HD textures' index read in the background");
+        nr::prepareHires();
+    }
     // Play recording on (TF_PLAY_RECORDING / TF_PLAY_RECORD): VIF1 on the game's thread for the session (playrec.h).
     playrec::prepareRecord();
 
@@ -644,6 +650,11 @@ int main(int argc, char *argv[])
 
         disc_art::playing(elfPath.parent_path());
         setup_work::useFonts(elfPath.parent_path());
+        if (game_module::needed())
+        {
+            startStep("the HD textures' index read in the background");
+            nr::prepareHires();
+        }
         PS2Runtime runtime;
         // (game_module.h) The game's own code, made on this device from the player's disc, when the program does not have it in itself.
         if (std::string error; !game_module::load(runtime, elfPath.parent_path(), error))

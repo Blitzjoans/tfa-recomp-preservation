@@ -216,6 +216,8 @@ namespace nr
             if (const char *k = std::getenv("TF_KEY_PROMPTS"); !(k && *k == '0') || !g.ps2Symbols)
             {
                 g.keysSet = text ? "text_keys" : "keys";
+                if (!text && !fs::is_directory(g.crisp / g.keysSet, ec))
+                    g.keysSet = "text_keys"; // (a phone's pictures from before 0.24: the keys the same, the letters beside them sharp)
                 if (!fs::is_directory(g.crisp / g.keysSet, ec))
                     g.keysSet.clear();
                 else
@@ -386,7 +388,7 @@ namespace nr
                     (rel.rfind("TFA2/FONTS/", 0) != 0 || (crispImage(rel, g.crispSet).empty() && crispImage(rel, g.xboxSet).empty())))
                     continue; // (with a pack: its images and the sharp fonts)
                 if (g.fontsOnly && (rel.rfind("TFA2/FONTS/", 0) != 0 ||
-                    (crispImage(rel, g.crispSet).empty() && crispImage(rel, g.xboxSet).empty()))) continue;
+                    (crispImage(rel, g.crispSet).empty() && crispImage(rel, g.xboxSet).empty() && crispImage(rel, g.keysSet).empty()))) continue;
                 std::string stem = upper(it->path().stem().string());
                 if (const size_t pal = stem.rfind("_PAL"); pal != std::string::npos && pal + 4 < stem.size() &&
                                                            std::all_of(stem.begin() + pal + 4, stem.end(), ::isdigit))
@@ -1260,6 +1262,8 @@ namespace nr
                             std::const_pointer_cast<Texture>(large->nintendo)->fallback = game;
                         if (large->steam)
                             std::const_pointer_cast<Texture>(large->steam)->fallback = game;
+                        if (g.fontsOnly && g.crispSet.empty() && g.xboxSet.empty())
+                            large->plain = game; // (the PS2 mode with a keyboard: only the keys are drawn large)
                         done.large = std::move(large);
                     }
                     else

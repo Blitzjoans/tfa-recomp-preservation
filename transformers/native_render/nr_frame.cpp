@@ -874,6 +874,8 @@ namespace nr::frame
                 return textureFor(texture->steam, standInOk);
             if (texture->xbox && xboxPromptsShown())
                 return textureFor(texture->xbox360 && xbox360PromptsShown() ? texture->xbox360 : texture->xbox, standInOk);
+            if (texture->plain)
+                return textureFor(texture->plain, standInOk);
             auto it = g.textures.find(texture->id);
             if (it != g.textures.end())
                 return &it->second;

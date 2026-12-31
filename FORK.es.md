@@ -1,6 +1,6 @@
 # Qué cambia en este fork
 
-[English](FORK.md) · [README, con imágenes](README.es.md)
+[English](FORK.md) · [README, con imágenes](README.es.md) · [Cada cambio, para desarrolladores](docs/CHANGES_FOR_THE_DECOMP.es.md)
 
 Esto es un fork de [kayliox/transformers-armada-recomp](https://github.com/kayliox/transformers-armada-recomp), la recompilación
 estática de *Transformers* (PlayStation 2, 2004). Parte de la versión 1.0.9 del original. La recompilación, el motor gráfico y el
@@ -52,8 +52,8 @@ guarda sus propios ajustes y todos comparten las partidas.
 - El tamaño del dibujo se ajusta solo a lo que da la gráfica, y cada pasada carga únicamente la parte de la imagen que toca.
 - Le pide menos al móvil cuando se templa, antes de que el móvil se frene solo.
 - Los controles táctiles enseñan los botones del mando de la PS2. Al conectar un mando, salen los suyos.
-- Con teclado y ratón conectados se juega como en el PC: se quitan los controles táctiles, la cámara va con el ratón y los avisos
-  enseñan las teclas. Al tocar la pantalla con el dedo, los controles vuelven.
+- Con teclado y ratón conectados se juega como en el PC, también en el modo PS2: se quitan los controles táctiles, el ratón mueve la
+  cámara y señala en los menús, y los avisos enseñan las teclas. Al tocar la pantalla con el dedo, los controles vuelven.
 - El juego se instala dentro de la app con la imagen de tu disco o con un `.zip` que la lleve.
 - Sonido hasta el 200 % con limitador, y un registro que se puede compartir si algo falla.
 - Necesita Android 13 y una gráfica con lo que pide [android/README.md](android/README.md). A casi todas las Mali les falta algo.

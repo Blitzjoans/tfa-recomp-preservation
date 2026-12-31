@@ -1,8 +1,10 @@
 package org.libsdl.app;
 
+import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 
 /**
  * A real keyboard and mouse: which of Android's devices are one, and the mouse's movement, buttons and wheel for SDL, so that
@@ -14,6 +16,8 @@ public class Desk {
     private static int sButtons;          // (MotionEvent's bits, as SDL was last told)
     private static int sPad = -1;         // (a captured touchpad: the finger followed, and where it was)
     private static float sPadX, sPadY;
+    private static long sAsked;           // (when the pointer was last asked for again)
+    private static int sKeys, sPointer, sCaptured; // (what came of each kind, for the game's log)
 
     /** A keyboard with letters, or a mouse or touchpad, that the player connected: not the phone's own keys, nor a gamepad's extras. */
     public static boolean is(int deviceId) {
@@ -39,7 +43,58 @@ public class Desk {
 
     /** A key of such a keyboard. */
     public static boolean is(KeyEvent e) {
-        return e.getAction() == KeyEvent.ACTION_DOWN && is(e.getDeviceId());
+        if (e.getAction() != KeyEvent.ACTION_DOWN || !is(e.getDeviceId())) {
+            return false;
+        }
+        sKeys++;
+        return true;
+    }
+
+    /** Whether the game has asked for the mouse (its view turns with it), given by Android or not. */
+    public static boolean wanted() {
+        return SDLActivity.getMotionListener().inRelativeMode();
+    }
+
+    /**
+     * The mouse the game has asked for, asked of Android again if it does not have it: Android takes it back by itself (another
+     * window for a moment, a device that comes or goes) and says no while the window is not the one in front. What it captures it
+     * gives to the view with the focus: the game's picture.
+     */
+    public static void hold(View picture) {
+        if (!wanted()) {
+            return;
+        }
+        if (!picture.isFocused()) {
+            picture.requestFocus();
+        }
+        final long now = SystemClock.uptimeMillis();
+        if (!picture.hasPointerCapture() && picture.hasWindowFocus() && now - sAsked > 500) {
+            sAsked = now;
+            picture.requestPointerCapture();
+        }
+    }
+
+    /** For the game's log: the keyboards and mice there are, what has come from them, and who has the pointer. */
+    public static String text(View picture) {
+        final StringBuilder s = new StringBuilder();
+        for (int id : InputDevice.getDeviceIds()) {
+            final InputDevice d = InputDevice.getDevice(id);
+            if (d == null || d.isVirtual() || !d.isExternal()) {
+                continue;
+            }
+            s.append(s.length() == 0 ? "" : ", ").append(String.format("%04x:%04x", d.getVendorId(), d.getProductId()))
+                .append(d.supportsSource(InputDevice.SOURCE_MOUSE) ? " mouse" : "")
+                .append(d.supportsSource(InputDevice.SOURCE_TOUCHPAD) ? " touchpad" : "")
+                .append(d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC ? " keyboard" : "")
+                .append(TouchJoystick.isGamepad(id) ? " gamepad" : "").append(is(id) ? "" : " (not used as one)");
+        }
+        if (s.length() == 0) {
+            return "";
+        }
+        return s.append("; keys ").append(sKeys > 0 ? "yes" : "none yet").append(", pointer ").append(sPointer > 0 ? "yes" : "none yet")
+            .append(", taken ").append(sCaptured > 0 ? "yes" : "none yet").append("; the game ").append(wanted() ? "wants" : "leaves")
+            .append(" the mouse, it ").append(picture.hasPointerCapture() ? "has" : "does not have").append(" it; focus: window ")
+            .append(picture.hasWindowFocus() ? "yes" : "no").append(", picture ").append(picture.isFocused() ? "yes" : "no").toString();
     }
 
     /** A mouse's event (or a touchpad's, which Android turns into one), not a finger's on the screen. */
@@ -49,6 +104,7 @@ public class Desk {
 
     /** The mouse with its pointer on the screen: `x0`, `y0` is where the game's picture starts in the window. */
     public static void pointer(MotionEvent e, float x0, float y0) {
+        sPointer++;
         final float x = e.getX() - x0, y = e.getY() - y0;
         switch (e.getActionMasked()) {
         case MotionEvent.ACTION_HOVER_MOVE:
@@ -74,6 +130,7 @@ public class Desk {
 
     /** The mouse taken by the game (the pointer captured): its events say how far it moved. */
     public static boolean captured(MotionEvent e) {
+        sCaptured++;
         final int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_SCROLL) {
             wheel(e);

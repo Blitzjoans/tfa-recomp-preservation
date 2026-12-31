@@ -1,0 +1,232 @@
+A phone's keyboard and mouse, as a PC's
+
+ps2_platform::takeMouseClicks: the presses and the wheel of a real mouse, counted from SDL's own events - for a game's
+menus, which counted them in GLFW's callbacks; under SDL's window those never come. A finger's are not among them.
+ps2_host_input::setPhone: the mouse is taken for the view at its first movement, with no click asked for (Esc gives it
+back until a click), and with no gamepad connected the keyboard is the device used last from the start.
+PS2X_TEST_MOUSE=<seconds>:<what>[;...] (tests, SDL3's platform): a real mouse's events at those times.
+Nothing changes unless a game calls them.
+
+diff --git a/ps2xRuntime/include/runtime/ps2_host_input.h b/ps2xRuntime/include/runtime/ps2_host_input.h
+--- a/ps2xRuntime/include/runtime/ps2_host_input.h
++++ b/ps2xRuntime/include/runtime/ps2_host_input.h
+@@ -108,6 +108,10 @@ namespace ps2_host_input
+     enum class Handheld { No, MouseIgnored, GamepadOnly };
+     void setHandheld(Handheld handheld);
+     Handheld handheld();
++    // A phone, where the game is the whole screen and a keyboard or a mouse is there only because the player connected it: the
++    // mouse is the game's from its first movement (no click asked for; Esc gives it back until the next click), and with no
++    // gamepad left the prompts are the keyboard's at once. Off elsewhere.
++    void setPhone(bool on);
+     enum class PadStyle { PlayStation, Xbox };
+     // Unknown and Steam Input virtual pads use Xbox labels. Native Sony bypasses this test.
+     inline PadStyle padStyleForName(const char *name)
+diff --git a/ps2xRuntime/include/runtime/ps2_platform.h b/ps2xRuntime/include/runtime/ps2_platform.h
+--- a/ps2xRuntime/include/runtime/ps2_platform.h
++++ b/ps2xRuntime/include/runtime/ps2_platform.h
+@@ -90,6 +90,9 @@ namespace ps2_platform
+     // Whether the mouse's last movement or click was a finger's (or a pen's) on a touch screen: SDL makes a mouse's of it,
+     // for the menus. It is no mouse to turn the view with (ps2_pad.cpp does not take it).
+     bool mouseIsTouch();
++    // The real mouse's presses (left, right) and wheel notches since the last call, every one of them: raylib's own are the
++    // last poll's only. A finger's are left out. Any thread.
++    void takeMouseClicks(int &left, int &right, float &wheel);
+ 
+     // ---- the screen's refresh (kayliox's Linux note: there may be no vertical blank timing) ---------------------
+     // The refresh rate of the screen the window is on (SDL's display mode), 0 when not known.
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -691,11 +691,20 @@ namespace ps2_host_input
+     }
+     Handheld handheld() { return g_handheld.load(std::memory_order_relaxed); }
+ 
++    // (ps2_host_input.h)
++    namespace
++    {
++        std::atomic<bool> g_phone{false};
++    }
++    void setPhone(bool on) { g_phone.store(on, std::memory_order_relaxed); }
++
+     Device lastDevice()
+     {
+         if (handheld() == Handheld::GamepadOnly)
+             return Device::Gamepad;
+         const int d = g_lastDevice.load(std::memory_order_relaxed);
++        if (g_phone.load(std::memory_order_relaxed) && !g_gamepadConnected.load(std::memory_order_relaxed))
++            return Device::Keyboard; // (the touch controls gone, and no pad: the player's keyboard or mouse)
+         if (d >= 0)
+             return static_cast<Device>(d);
+         return g_gamepadConnected.load(std::memory_order_relaxed) ? Device::Gamepad : Device::Keyboard;
+@@ -869,15 +878,22 @@ namespace ps2_host_input
+         // (a window of the runtime's own over the game needs the cursor too)
+         const bool allowed = g_mouseCaptureAllowed.load(std::memory_order_relaxed) && !g_gameInputBlocked.load(std::memory_order_relaxed);
+         const bool focused = IsWindowFocused();
++        static bool givenBack = false; // (a phone: Esc pressed, the pointer is the player's until a click)
++        if (!allowed)
++            givenBack = false; // (a menu came up, with its own pointer: after it the mouse is the game's again)
++        const Vector2 moved = GetMouseDelta();
++        const bool byMoving = g_phone.load(std::memory_order_relaxed) && !givenBack && (moved.x != 0.0f || moved.y != 0.0f);
+         if (captured && (!focused || !allowed || IsKeyPressed(KEY_ESCAPE)))
+         {
++            givenBack = IsKeyPressed(KEY_ESCAPE);
+             EnableCursor();
+             captured = false;
+             clearMouseMotion();
+             showMouseState(false);
+         }
+-        else if (!captured && focused && allowed && !ps2_platform::mouseIsTouch() && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)))
++        else if (!captured && focused && allowed && !ps2_platform::mouseIsTouch() && (byMoving || IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)))
+         {
++            givenBack = false;
+             // (patch 0155: the right button takes the mouse too, and its click counts - the game's recon mode on it -
+             // where the left one's is only the click that takes the mouse, not a shot)
+             if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
+diff --git a/ps2xRuntime/src/lib/ps2_platform.cpp b/ps2xRuntime/src/lib/ps2_platform.cpp
+--- a/ps2xRuntime/src/lib/ps2_platform.cpp
++++ b/ps2xRuntime/src/lib/ps2_platform.cpp
+@@ -67,6 +67,7 @@ namespace ps2_platform
+     const char *gamepadType(int) { return ""; }
+     float windowScreenHz() { return 0.0f; }
+     bool mouseIsTouch() { return false; }
++    void takeMouseClicks(int &left, int &right, float &wheel) { left = right = 0, wheel = 0.0f; }
+ }
+ #else
+ 
+@@ -296,6 +297,8 @@ namespace
+         uint8_t mouseCurrent[kMouseButtons] = {}, mousePrevious[kMouseButtons] = {};
+         Vector2 mouse{0.0f, 0.0f}, mousePrev{0.0f, 0.0f}, wheel{0.0f, 0.0f};
+         bool mouseTouch = false; // (the last of its events was a finger's or a pen's: mouseIsTouch)
++        std::atomic<int> clicksLeft{0}, clicksRight{0};
++        std::atomic<float> clickWheel{0.0f}; // (takeMouseClicks)
+         Pad pads[kPads];
+         // drawing
+         bool inFrame = false;
+@@ -555,12 +558,20 @@ namespace
+                 s.mouseTouch = touch(e.button.which);
+             if (const int b = mouseButtonOf(e.button.button); b >= 0)
+                 s.mouseCurrent[b] = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 1u : 0u;
++            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !touch(e.button.which))
++            {
++                if (e.button.button == SDL_BUTTON_LEFT)
++                    s.clicksLeft.fetch_add(1, std::memory_order_relaxed);
++                else if (e.button.button == SDL_BUTTON_RIGHT)
++                    s.clicksRight.fetch_add(1, std::memory_order_relaxed);
++            }
+             break;
+         case SDL_EVENT_MOUSE_WHEEL:
+         {
+             const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+             s.wheel.x += e.wheel.x * flip;
+             s.wheel.y += e.wheel.y * flip;
++            s.clickWheel.store(s.clickWheel.load(std::memory_order_relaxed) + e.wheel.y * flip, std::memory_order_relaxed);
+             break;
+         }
+         case SDL_EVENT_WINDOW_MOUSE_ENTER: s.cursorOnScreen = true; break;
+@@ -610,12 +621,93 @@ namespace
+         s.screenHz.store(hz, std::memory_order_relaxed);
+     }
+ 
++    // PS2X_TEST_MOUSE=<seconds>:<what>[;...] (tests): a real mouse's events at that time of the window's, whether it is seen or
++    // not: to<x>,<y> (the pointer there), by<x>,<y> (moved so much), left, right (a click), wheel<notches>.
++    void testMouse()
++    {
++        static const char *spec = std::getenv("PS2X_TEST_MOUSE");
++        if (!spec || !*spec)
++            return;
++        struct Step
++        {
++            double at = 0.0;
++            std::string what;
++        };
++        static std::vector<Step> steps = []
++        {
++            std::vector<Step> out;
++            std::string all(spec);
++            for (size_t from = 0; from < all.size();)
++            {
++                const size_t end = std::min(all.find(';', from), all.size()), colon = all.find(':', from);
++                if (colon < end)
++                {
++                    const std::string what = all.substr(colon + 1, end - colon - 1);
++                    const double at = std::atof(all.c_str() + from);
++                    out.push_back({at, what});
++                    if (what == "left" || what == "right")
++                        out.push_back({at + 0.08, what + "-up"});
++                }
++                from = end + 1;
++            }
++            return out;
++        }();
++        State &s = S();
++        s.focused = s.cursorOnScreen = true;
++        const double now = static_cast<double>(nowNs() - s.startNs) / 1e9;
++        for (size_t i = 0; i < steps.size();)
++        {
++            if (now < steps[i].at)
++            {
++                ++i;
++                continue;
++            }
++            const std::string what = steps[i].what;
++            steps.erase(steps.begin() + static_cast<std::ptrdiff_t>(i));
++            std::fprintf(stderr, "[platform] PS2X_TEST_MOUSE: %s\n", what.c_str());
++            SDL_Event e{};
++            float x = 0.0f, y = 0.0f;
++            if (std::sscanf(what.c_str(), "to%f,%f", &x, &y) == 2 || std::sscanf(what.c_str(), "by%f,%f", &x, &y) == 2)
++            {
++                const bool to = what[0] == 't';
++                e.type = SDL_EVENT_MOUSE_MOTION;
++                e.motion.windowID = SDL_GetWindowID(s.window);
++                e.motion.which = 1;
++                e.motion.x = to ? x : s.mouse.x + x;
++                e.motion.y = to ? y : s.mouse.y + y;
++                e.motion.xrel = to ? x - s.mouse.x : x;
++                e.motion.yrel = to ? y - s.mouse.y : y;
++            }
++            else if (std::sscanf(what.c_str(), "wheel%f", &y) == 1)
++            {
++                e.type = SDL_EVENT_MOUSE_WHEEL;
++                e.wheel.windowID = SDL_GetWindowID(s.window);
++                e.wheel.which = 1;
++                e.wheel.y = y;
++            }
++            else
++            {
++                const bool up = what.size() > 3u && what.compare(what.size() - 3u, 3u, "-up") == 0;
++                e.type = up ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN;
++                e.button.windowID = SDL_GetWindowID(s.window);
++                e.button.which = 1;
++                e.button.button = what[0] == 'r' ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
++                e.button.down = !up;
++                e.button.clicks = 1;
++                e.button.x = s.mouse.x;
++                e.button.y = s.mouse.y;
++            }
++            SDL_PushEvent(&e);
++        }
++    }
++
+     // raylib's PollInputEvents: this poll's presses only (the queues, the wheel and "pressed" against the last poll).
+     void pump()
+     {
+         State &s = S();
+         if (!s.window)
+             return;
++        testMouse();
+         s.keyQueue.clear();
+         s.charQueue.clear();
+         std::memcpy(s.keyPrevious, s.keyCurrent, sizeof(s.keyCurrent));
+@@ -1049,6 +1141,12 @@ namespace ps2_platform
+     }
+ 
+     bool mouseIsTouch() { return on() && S().mouseTouch; }
++    void takeMouseClicks(int &left, int &right, float &wheel)
++    {
++        left = S().clicksLeft.exchange(0, std::memory_order_relaxed);
++        right = S().clicksRight.exchange(0, std::memory_order_relaxed);
++        wheel = S().clickWheel.exchange(0.0f, std::memory_order_relaxed);
++    }
+ 
+     float windowScreenHz()
+     {

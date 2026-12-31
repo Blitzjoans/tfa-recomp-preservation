@@ -231,7 +231,7 @@ namespace setup_work
     {
         if (!game_module::needed())
             return;
-        if (disc_art::fontsMade(gameFolder))
+        if (disc_art::fontsThere(gameFolder))
         {
             const std::string folder = disc_art::fontsOf(gameFolder).string();
 #if defined(_WIN32)
@@ -239,7 +239,8 @@ namespace setup_work
 #else
             setenv("TF_ART_HD", folder.c_str(), 1);
 #endif
-            return;
+            if (disc_art::fontsMade(gameFolder))
+                return;
         }
         std::thread([gameFolder]
         {
@@ -250,6 +251,10 @@ namespace setup_work
 #endif
             static const std::atomic<bool> stop{false};
             makeFonts({gameFolder, {}}, tools, stop);
+#if defined(__ANDROID__)
+            std::error_code e;
+            fs::remove_all(tools, e); // (out of the app again)
+#endif
         }).detach();
     }
 

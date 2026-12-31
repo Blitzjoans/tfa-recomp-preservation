@@ -27,6 +27,8 @@ namespace disc_art
     // (assets/crisp_fonts); `steam`: the folder of Steam's own pictures of the buttons, on a device that has it. Half a minute.
     std::filesystem::path fontsOf(const std::filesystem::path &gameFolder);
     bool fontsMade(const std::filesystem::path &gameFolder);
+    // Whether there is a whole set, this version's or one before it: good to draw with while makeFonts adds what is new.
+    bool fontsThere(const std::filesystem::path &gameFolder);
     std::string makeFonts(setup_disc::Disc &disc, const std::filesystem::path &gameFolder, const std::filesystem::path &own, const std::filesystem::path &steam,
                           const std::atomic<bool> &stop);
 

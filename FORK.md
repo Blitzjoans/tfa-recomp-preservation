@@ -1,6 +1,6 @@
 # What this fork changes
 
-[Español](FORK.es.md) · [README, with pictures](README.md)
+[Español](FORK.es.md) · [README, with pictures](README.md) · [Every change, for developers](docs/CHANGES_FOR_THE_DECOMP.md)
 
 This is a fork of [kayliox/transformers-armada-recomp](https://github.com/kayliox/transformers-armada-recomp), the static
 recompilation of *Transformers* (PlayStation 2, 2004). It starts from the original's version 1.0.9. The recompilation, the
@@ -52,8 +52,8 @@ its own settings, and all of them share the saved games.
 - The picture's size follows what the graphics chip manages, and each pass loads only the part of the picture it touches.
 - It asks less of the phone when it gets warm, before the phone slows itself down.
 - The touch controls show the PS2 pad's buttons. A connected gamepad shows its own.
-- With a keyboard and a mouse connected it plays as on the PC: the touch controls go away, the mouse turns the view and the
-  hints show the keys. A finger on the screen brings the touch controls back.
+- With a keyboard and a mouse connected it plays as on the PC, in the PS2 mode too: the touch controls go away, the mouse turns
+  the view and points in the menus, and the hints show the keys. A finger on the screen brings the touch controls back.
 - The game is installed inside the app from your disc's image, or from a `.zip` that holds it.
 - Sound up to 200 % with a limiter, and a log you can share after a crash.
 - Needs Android 13 and a GPU with the Vulkan features listed in [android/README.md](android/README.md). Most Mali GPUs lack one.

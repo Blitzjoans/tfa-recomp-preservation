@@ -281,6 +281,26 @@ int androidScreenRate(int limit)
     }
     if (env->ExceptionCheck())
         env->ExceptionClear();
+    // (the same of the keyboard and the mouse connected: which they are, and whether what they send reaches the game)
+    if (jmethodID m = env->GetStaticMethodID(c, "deskText", "()Ljava/lang/String;"))
+    {
+        if (auto text = static_cast<jstring>(env->CallStaticObjectMethod(c, m)); text && !env->ExceptionCheck())
+        {
+            static std::string told;
+            if (const char *now = env->GetStringUTFChars(text, nullptr))
+            {
+                if (told != now)
+                {
+                    told = now;
+                    std::fprintf(stderr, "[desk] %s\n", *now ? now : "no keyboard or mouse connected");
+                }
+                env->ReleaseStringUTFChars(text, now);
+            }
+            env->DeleteLocalRef(text);
+        }
+    }
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
     // (and what the phone says of itself, every ten seconds: phone::note, in the log's line of how it goes)
     if (jmethodID m = env->GetStaticMethodID(c, "phoneText", "()Ljava/lang/String;"))
     {

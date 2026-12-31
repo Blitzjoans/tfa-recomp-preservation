@@ -51,9 +51,16 @@ namespace play_mode
             const char *title;
             std::vector<Value> values;
         };
+        // A phone's keyboard and mouse are there because the player connected them: the PS2 mode takes them as the other mode does,
+        // and its hints show their keys while they are the ones used. (With none, nothing of this is seen: the touch controls and
+        // a gamepad have the console's buttons as before.)
+        constexpr Value kPhoneDesk[] = {{"TF_KEY_PROMPTS", "1"}, {"TF_MOUSE", "1"}, {"TF_MENU_MOUSE", "1"}, {"TF_CAR_KEYS", "1"}};
+        constexpr const char *kPhoneDeskDone = "TF_PHONE_DESK_DONE"; // (a file made before 0.24 had them off: phoneDesk)
+
         const std::vector<Part> &ps2Values()
         {
-            static const std::vector<Part> parts = {
+            static const std::vector<Part> parts = [] {
+                std::vector<Part> all = {
                 {"The picture",
                  {{"PS2X_TEXTURE_PACK", "0"},
                   {"PS2X_WIDESCREEN", "0"},
@@ -122,7 +129,15 @@ namespace play_mode
                   {"TF_NATIVE_SOUND_LOOPS", "0"}}},
                 {"The cheats, as the console has them", {{"TF_ONEHIT_BOSSES", "1"}, {"TF_PLANET_GRAVITY_ANYWHERE", "1"}}},
                 {"Nothing over the network", {{"TF_UPDATE_CHECK", "0"}, {"TF_DISCORD", "0"}}},
-            };
+                };
+                if (phone::on())
+                    for (Part &part : all)
+                        for (Value &v : part.values)
+                            for (const Value &desk : kPhoneDesk)
+                                if (std::string(v.key) == desk.key)
+                                    v.value = desk.value;
+                return all;
+            }();
             return parts;
         }
 
@@ -294,6 +309,8 @@ namespace play_mode
                     for (const Value &v : part.values)
                         lines.push_back(std::string(v.key) + "=" + v.value);
                 }
+            if (ps2 && phone::on())
+                lines.push_back(std::string(kPhoneDeskDone) + "=1");
             if (machine)
             {
                 section("The graphics: High (F1 > Graphics), and FSR 3 / 4 on a 4K screen");
@@ -348,6 +365,21 @@ namespace play_mode
                 lines.insert(lines.end(), kept.begin(), kept.end());
             }
             return lines;
+        }
+
+        // A phone's PS2 mode file from before kPhoneDesk: its keyboard and mouse on, once (what the player picks afterwards stays).
+        void phoneDesk(const fs::path &file)
+        {
+            std::vector<std::string> lines = readLines(file);
+            if (std::any_of(lines.begin(), lines.end(), [](const std::string &l) { return keyOf(l) == kPhoneDeskDone; }))
+                return;
+            for (std::string &line : lines)
+                for (const Value &desk : kPhoneDesk)
+                    if (keyOf(line) == desk.key)
+                        line = std::string(desk.key) + "=" + desk.value;
+            lines.push_back(std::string(kPhoneDeskDone) + "=1");
+            if (writeLines(file, lines))
+                std::fprintf(stderr, "[play mode] %s: a keyboard and a mouse connected to the phone are used in this mode too\n", file.string().c_str());
         }
 
         // `mode`'s file set back to its first values, the one there kept as <file>.bak-restaurar.
@@ -462,6 +494,8 @@ namespace play_mode
             }
             std::fprintf(stderr, "[play mode] %s made: the %s mode's first values\n", file.string().c_str(), nameOf(g_mode));
         }
+        else if (g_mode == Mode::Ps2 && phone::on())
+            phoneDesk(file);
         if (g_mode != Mode::Pc)
             setVariable(kFileVariable, file.string());
         std::fprintf(stderr, "[play mode] %s\n", nameOf(g_mode));

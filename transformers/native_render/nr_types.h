@@ -115,6 +115,9 @@ namespace nr
         std::shared_ptr<const Texture> steam;
         // (and with the console's own pad's: ps2PromptsShown)
         std::shared_ptr<const Texture> ps2;
+        // (this image is the game's own, large only to bring its twins above: with none of them shown the game's texture itself
+        // is drawn, as if there were no large one)
+        std::shared_ptr<const Texture> plain;
         // (TODO 164) Set while a worker converts it: its pixels are not there until pending->done (waitTexture).
         std::shared_ptr<TexturePending> pending;
         // (TODO 164) Its texels' hash (pixelHash, nr_texture.cpp), made where it was converted; 0 = not made yet.

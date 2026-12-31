@@ -13,8 +13,10 @@
 // Before windows.h, whose macros clash with names in the runtime headers.
 #include "disc_art.h"
 #include "install_layout.h"
+#include "phone.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
+#include "runtime/ps2_platform.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -1539,6 +1541,8 @@ void tfOverlayTakeInput(std::vector<uint32_t> &chars, std::vector<int> &keys, fl
 // (TODO 175) The game menus' clicks and wheel notches since the last call; the cursor hidden (a controller used) or not.
 void tfTakeMenuMouse(int &left, int &right, float &wheel)
 {
+    if (phone::on() && ps2_platform::sdl3()) // (TF_PHONE=1, a test of the phone's way: below)
+        return ps2_platform::takeMouseClicks(left, right, wheel);
     std::lock_guard<std::mutex> lock(g_overlayMutex);
     left = g_menuLeftClicks, right = g_menuRightClicks, wheel = g_menuWheel;
     g_menuLeftClicks = g_menuRightClicks = 0;
@@ -1627,6 +1631,7 @@ bool tfRaiseThreadPriority()
 #include <execinfo.h>
 #define TF_HAS_BACKTRACE 1
 #endif
+#include "runtime/ps2_platform.h"
 #include <unistd.h>
 
 #include <atomic>
@@ -1796,6 +1801,8 @@ void tfOverlayTakeInput(std::vector<uint32_t> &chars, std::vector<int> &keys, fl
 
 void tfTakeMenuMouse(int &left, int &right, float &wheel)
 {
+    if (ps2_platform::sdl3()) // (SDL's window: there are no callbacks of GLFW's to count them)
+        return ps2_platform::takeMouseClicks(left, right, wheel);
     std::lock_guard<std::mutex> lock(g_inputMutex);
     left = g_menuLeftClicks, right = g_menuRightClicks, wheel = g_menuWheel;
     g_menuLeftClicks = g_menuRightClicks = 0;

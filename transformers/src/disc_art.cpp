@@ -1068,18 +1068,24 @@ namespace
             fail("a font's picture could not be made");
     }
 
+#if defined(__ANDROID__)
+    constexpr int kFontsVersion = 2; // (2: the keys beside the game's own letters too, for the PS2 mode)
+#else
     constexpr int kFontsVersion = 1;
+#endif
     constexpr const char *kAtlases[] = {"DECK", "USUZUFONT", "HUDFONT", "LITTLEFONT", "TARGW24", "6MILL", "6MILL_COL", "BANKGOTHIC", "UIFONT", "WHITE18"};
 
-    void fonts(const std::string &name, const DiscPicture &picture, const fs::path &own, const fs::path &steam, const fs::path &out, const std::atomic<bool> &stop)
+    // (`more`: the letters' images are there from the version before: only the game's own letters' sets are made)
+    void fonts(const std::string &name, const DiscPicture &picture, const fs::path &own, const fs::path &steam, const fs::path &out, const std::atomic<bool> &stop, bool more)
     {
         const fs::path rel = fs::path("TFA2") / "FONTS" / (name + ".png");
         const Sheet game = sheetOf(picture);
-        saveSheet(out / "converted" / "textures" / rel, game);
-        Sheet text = sharp(game);
+        if (!more)
+            saveSheet(out / "converted" / "textures" / rel, game);
+        Sheet text = more ? Sheet() : sharp(game);
         std::vector<Cell> buttons, arrows;
         std::ifstream list(own / "cells.txt");
-        const std::optional<Sheet> letters = ownSheet(own / ("text_" + name + ".png"));
+        const std::optional<Sheet> letters = more ? std::nullopt : ownSheet(own / ("text_" + name + ".png"));
         for (std::string line; std::getline(list, line);)
         {
             std::istringstream in(line);
@@ -1106,6 +1112,8 @@ namespace
         {
             if (stop)
                 fail("Stopped.");
+            if (more && &base == &text)
+                return;
             Sheet s = base;
             const std::optional<Sheet> drawn = look == "ps2" ? plain : ownSheet(own / (look + "_" + name + ".png"));
             if (drawn && !buttons.empty())
@@ -1126,6 +1134,7 @@ namespace
 #if defined(__ANDROID__)
         for (const char *look : {"xbox", "switch", "keys"})
             make(std::string("text_") + look, text, look);
+        make("keys", plain, "keys");
 #else
         make("ps5", plain, "ps5");
         for (const char *look : {"xbox", "xbox360", "switch", "steam", "keys"})
@@ -1195,12 +1204,17 @@ namespace disc_art
 
     fs::path fontsOf(const fs::path &gameFolder) { return folderOf(gameFolder) / "hd_textures"; }
 
-    bool fontsMade(const fs::path &gameFolder)
+    namespace
     {
-        std::ifstream note(fontsOf(gameFolder) / "fonts.txt");
-        int version = 0;
-        return note >> version && version == kFontsVersion;
+        int fontsVersion(const fs::path &gameFolder)
+        {
+            std::ifstream note(fontsOf(gameFolder) / "fonts.txt");
+            int version = 0;
+            return note >> version ? version : 0;
+        }
     }
+    bool fontsMade(const fs::path &gameFolder) { return fontsVersion(gameFolder) == kFontsVersion; }
+    bool fontsThere(const fs::path &gameFolder) { return fontsVersion(gameFolder) > 0; }
 
     std::string makeFonts(Disc &disc, const fs::path &gameFolder, const fs::path &own, const fs::path &steam, const std::atomic<bool> &stop)
     {
@@ -1213,7 +1227,7 @@ namespace disc_art
                 names.push_back(std::string("FONTS/") + atlas + ".ITF");
             const auto files = entries(disc, "TFA2.ZIP", names);
             for (const char *atlas : kAtlases)
-                fonts(atlas, texture(files.at(std::string("FONTS/") + atlas + ".ITF")), own, steam, fontsOf(gameFolder), stop);
+                fonts(atlas, texture(files.at(std::string("FONTS/") + atlas + ".ITF")), own, steam, fontsOf(gameFolder), stop, fontsThere(gameFolder));
             const std::string note = std::to_string(kFontsVersion) + "\n";
             write(fontsOf(gameFolder) / "fonts.txt", note.data(), note.size());
             return {};
